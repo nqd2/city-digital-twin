@@ -59,12 +59,24 @@ namespace Project.Runtime.Traffic
             }
 
             var junctionIdToIndex = new Dictionary<ulong, int>(roadNetwork.Junctions.Count);
+            var laneIdToDownstreamJunctionIndex = new Dictionary<string, int>();
             for (int i = 0; i < roadNetwork.Junctions.Count; i++)
             {
                 var junc = roadNetwork.Junctions[i];
                 if (junc != null)
                 {
                     junctionIdToIndex[junc.JunctionId] = i;
+
+                    if (junc.IncomingLaneIds != null)
+                    {
+                        foreach (var incLaneId in junc.IncomingLaneIds)
+                        {
+                            if (!string.IsNullOrEmpty(incLaneId))
+                            {
+                                laneIdToDownstreamJunctionIndex[incLaneId] = i;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -157,6 +169,10 @@ namespace Project.Runtime.Traffic
                 blobLanes[i].ExitPosition = (float3)srcLane.ExitPosition;
                 blobLanes[i].EntryForward = (float3)srcLane.EntryForward;
                 blobLanes[i].ExitForward = (float3)srcLane.ExitForward;
+
+                blobLanes[i].DownstreamJunctionIndex = laneIdToDownstreamJunctionIndex.TryGetValue(srcLane.LaneId, out int jIdx)
+                    ? jIdx
+                    : -1;
 
                 // Centerline
                 int ptCount = srcLane.Centerline != null ? srcLane.Centerline.Length : 0;

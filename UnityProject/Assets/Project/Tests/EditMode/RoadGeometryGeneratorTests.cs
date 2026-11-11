@@ -216,5 +216,21 @@ namespace Project.Tests.EditMode
             Assert.AreEqual(2, mapReader.ways.Count);
             Assert.GreaterOrEqual(mapReader.nodes.Count, 3);
         }
+
+        [Test]
+        public void NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes()
+        {
+            // M5-01 / F-07: Verify programmatic NavMeshData bake
+            var roadRoot = _generator.Generate(_sampleData);
+            Assert.IsNotNull(roadRoot);
+
+            var navData = NavMeshRoadBaker.BakeRoadNavMesh(roadRoot);
+            Assert.IsNotNull(navData, "NavMeshData must be successfully built.");
+            Assert.Greater(navData.sourceBounds.size.sqrMagnitude, 0, "NavMesh source bounds must be non-zero.");
+
+            var surface = NavMeshRoadBaker.AddNavMeshSurfaceComponent(roadRoot);
+            Assert.IsNotNull(surface, "NavMeshSurface component must be added.");
+            Assert.IsNotNull(surface.navMeshData, "NavMeshSurface must have baked NavMeshData.");
+        }
     }
 }

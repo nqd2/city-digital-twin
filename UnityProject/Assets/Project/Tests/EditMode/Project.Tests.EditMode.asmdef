@@ -9,7 +9,8 @@
         "OSM2Unity.Editor",
         "Unity.Collections",
         "Unity.Entities",
-        "Unity.Mathematics"
+        "Unity.Mathematics",
+        "Unity.AI.Navigation"
     ],
     "includePlatforms": [
         "Editor"

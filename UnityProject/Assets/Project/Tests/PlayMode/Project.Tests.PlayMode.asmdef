@@ -1,0 +1,26 @@
+{
+    "name": "Project.Tests.PlayMode",
+    "rootNamespace": "Project.Tests.PlayMode",
+    "references": [
+        "Project.Runtime.MapData",
+        "Project.Runtime.Traffic",
+        "Unity.Collections",
+        "Unity.Entities",
+        "Unity.Mathematics",
+        "Unity.Transforms"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

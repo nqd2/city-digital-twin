@@ -1,0 +1,481 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f4c847ae71846fc458747945aaa1185e, type: 3}
+  m_Name: DemoRoadNetwork
+  m_EditorClassIdentifier: 
+  _data:
+    Metadata:
+      SourceHash: 047bbc01
+      TimestampUtc: 2026-11-11T20:49:59.3645170Z
+      OriginLatitude: 50.775
+      OriginLongitude: 6.08375
+      OriginElevation: 0
+      ScaleCorrection: 0.6323674
+      BoundingBoxLocal:
+        m_Center: {x: 10.559219, y: 0, z: 0.0011901855}
+        m_Extent: {x: 111.2238, y: 0, z: 111.31949}
+      SegmentCount: 4
+      LaneCount: 8
+      JunctionCount: 1
+      RestrictionCount: 0
+      AttributionNotice: "\xA9 OpenStreetMap contributors (ODbL)"
+    Segments:
+    - SegmentId: 6619136
+      OsmWayId: 101
+      SubSegmentIndex: 0
+      RoadName: North-South Avenue
+      RoadClass: 6
+      Oneway: 0
+      ForwardLaneCount: 1
+      BackwardLaneCount: 1
+      TotalLaneCount: 2
+      TotalWidth: 6.5
+      ForwardWidth: 3.25
+      BackwardWidth: 3.25
+      SpeedLimitMps: 13.888889
+      Layer: 0
+      IsBridge: 0
+      IsTunnel: 0
+      IsRoundabout: 0
+      Polyline:
+      - {x: 10.559222, y: 0, z: -111.3183}
+      - {x: 10.559222, y: 0, z: 0}
+      OsmNodeIds: 01000000000000000200000000000000
+      Length: 111.3183
+      ForwardLaneIds:
+      - 6619136_fwd_0
+      BackwardLaneIds:
+      - 6619136_bwd_0
+      LaneConfidence: 0
+      WidthConfidence: 1
+      SpeedConfidence: 0
+    - SegmentId: 6619137
+      OsmWayId: 101
+      SubSegmentIndex: 1
+      RoadName: North-South Avenue
+      RoadClass: 6
+      Oneway: 0
+      ForwardLaneCount: 1
+      BackwardLaneCount: 1
+      TotalLaneCount: 2
+      TotalWidth: 6.5
+      ForwardWidth: 3.25
+      BackwardWidth: 3.25
+      SpeedLimitMps: 13.888889
+      Layer: 0
+      IsBridge: 0
+      IsTunnel: 0
+      IsRoundabout: 0
+      Polyline:
+      - {x: 10.559222, y: 0, z: 0}
+      - {x: 10.559222, y: 0, z: 111.32068}
+      OsmNodeIds: 02000000000000000300000000000000
+      Length: 111.32068
+      ForwardLaneIds:
+      - 6619137_fwd_0
+      BackwardLaneIds:
+      - 6619137_bwd_0
+      LaneConfidence: 0
+      WidthConfidence: 1
+      SpeedConfidence: 0
+    - SegmentId: 6684672
+      OsmWayId: 102
+      SubSegmentIndex: 0
+      RoadName: East-West Street
+      RoadClass: 8
+      Oneway: 0
+      ForwardLaneCount: 1
+      BackwardLaneCount: 1
+      TotalLaneCount: 2
+      TotalWidth: 6
+      ForwardWidth: 3
+      BackwardWidth: 3
+      SpeedLimitMps: 8.333334
+      Layer: 0
+      IsBridge: 0
+      IsTunnel: 0
+      IsRoundabout: 0
+      Polyline:
+      - {x: -100.66458, y: 0, z: 0}
+      - {x: 10.559222, y: 0, z: 0}
+      OsmNodeIds: 04000000000000000200000000000000
+      Length: 111.2238
+      ForwardLaneIds:
+      - 6684672_fwd_0
+      BackwardLaneIds:
+      - 6684672_bwd_0
+      LaneConfidence: 0
+      WidthConfidence: 1
+      SpeedConfidence: 0
+    - SegmentId: 6684673
+      OsmWayId: 102
+      SubSegmentIndex: 1
+      RoadName: East-West Street
+      RoadClass: 8
+      Oneway: 0
+      ForwardLaneCount: 1
+      BackwardLaneCount: 1
+      TotalLaneCount: 2
+      TotalWidth: 6
+      ForwardWidth: 3
+      BackwardWidth: 3
+      SpeedLimitMps: 8.333334
+      Layer: 0
+      IsBridge: 0
+      IsTunnel: 0
+      IsRoundabout: 0
+      Polyline:
+      - {x: 10.559222, y: 0, z: 0}
+      - {x: 121.78303, y: 0, z: 0}
+      OsmNodeIds: 02000000000000000500000000000000
+      Length: 111.22381
+      ForwardLaneIds:
+      - 6684673_fwd_0
+      BackwardLaneIds:
+      - 6684673_bwd_0
+      LaneConfidence: 0
+      WidthConfidence: 1
+      SpeedConfidence: 0
+    Lanes:
+    - LaneId: 6619136_fwd_0
+      ParentSegmentId: 6619136
+      OsmWayId: 101
+      RelativeLaneIndex: 0
+      TravelDirection: 1
+      Width: 3.25
+      SpeedLimitMps: 13.888889
+      TurnMask: 255
+      Centerline:
+      - {x: 12.184222, y: 0, z: -111.3183}
+      - {x: 12.184222, y: 0, z: 0}
+      Length: 111.3183
+      SuccessorLaneIds:
+      - 6619137_fwd_0
+      - 6684672_bwd_0
+      - 6684673_fwd_0
+      PredecessorLaneIds: []
+      Confidence: 0
+    - LaneId: 6619136_bwd_0
+      ParentSegmentId: 6619136
+      OsmWayId: 101
+      RelativeLaneIndex: 0
+      TravelDirection: -1
+      Width: 3.25
+      SpeedLimitMps: 13.888889
+      TurnMask: 255
+      Centerline:
+      - {x: 8.934222, y: 0, z: 0}
+      - {x: 8.934222, y: 0, z: -111.3183}
+      Length: 111.3183
+      SuccessorLaneIds: []
+      PredecessorLaneIds:
+      - 6619137_bwd_0
+      - 6684672_fwd_0
+      - 6684673_bwd_0
+      Confidence: 0
+    - LaneId: 6619137_fwd_0
+      ParentSegmentId: 6619137
+      OsmWayId: 101
+      RelativeLaneIndex: 0
+      TravelDirection: 1
+      Width: 3.25
+      SpeedLimitMps: 13.888889
+      TurnMask: 255
+      Centerline:
+      - {x: 12.184222, y: 0, z: 0}
+      - {x: 12.184222, y: 0, z: 111.32068}
+      Length: 111.32068
+      SuccessorLaneIds: []
+      PredecessorLaneIds:
+      - 6619136_fwd_0
+      - 6684672_fwd_0
+      - 6684673_bwd_0
+      Confidence: 0
+    - LaneId: 6619137_bwd_0
+      ParentSegmentId: 6619137
+      OsmWayId: 101
+      RelativeLaneIndex: 0
+      TravelDirection: -1
+      Width: 3.25
+      SpeedLimitMps: 13.888889
+      TurnMask: 255
+      Centerline:
+      - {x: 8.934222, y: 0, z: 111.32068}
+      - {x: 8.934222, y: 0, z: 0}
+      Length: 111.32068
+      SuccessorLaneIds:
+      - 6619136_bwd_0
+      - 6684672_bwd_0
+      - 6684673_fwd_0
+      PredecessorLaneIds: []
+      Confidence: 0
+    - LaneId: 6684672_fwd_0
+      ParentSegmentId: 6684672
+      OsmWayId: 102
+      RelativeLaneIndex: 0
+      TravelDirection: 1
+      Width: 3
+      SpeedLimitMps: 8.333334
+      TurnMask: 255
+      Centerline:
+      - {x: -100.66458, y: 0, z: -1.5}
+      - {x: 10.559222, y: 0, z: -1.5}
+      Length: 111.2238
+      SuccessorLaneIds:
+      - 6619136_bwd_0
+      - 6619137_fwd_0
+      - 6684673_fwd_0
+      PredecessorLaneIds: []
+      Confidence: 0
+    - LaneId: 6684672_bwd_0
+      ParentSegmentId: 6684672
+      OsmWayId: 102
+      RelativeLaneIndex: 0
+      TravelDirection: -1
+      Width: 3
+      SpeedLimitMps: 8.333334
+      TurnMask: 255
+      Centerline:
+      - {x: 10.559222, y: 0, z: 1.5}
+      - {x: -100.66458, y: 0, z: 1.5}
+      Length: 111.2238
+      SuccessorLaneIds: []
+      PredecessorLaneIds:
+      - 6619136_fwd_0
+      - 6619137_bwd_0
+      - 6684673_bwd_0
+      Confidence: 0
+    - LaneId: 6684673_fwd_0
+      ParentSegmentId: 6684673
+      OsmWayId: 102
+      RelativeLaneIndex: 0
+      TravelDirection: 1
+      Width: 3
+      SpeedLimitMps: 8.333334
+      TurnMask: 255
+      Centerline:
+      - {x: 10.559222, y: 0, z: -1.5}
+      - {x: 121.78303, y: 0, z: -1.5}
+      Length: 111.22381
+      SuccessorLaneIds: []
+      PredecessorLaneIds:
+      - 6619136_fwd_0
+      - 6619137_bwd_0
+      - 6684672_fwd_0
+      Confidence: 0
+    - LaneId: 6684673_bwd_0
+      ParentSegmentId: 6684673
+      OsmWayId: 102
+      RelativeLaneIndex: 0
+      TravelDirection: -1
+      Width: 3
+      SpeedLimitMps: 8.333334
+      TurnMask: 255
+      Centerline:
+      - {x: 121.78303, y: 0, z: 1.5}
+      - {x: 10.559222, y: 0, z: 1.5}
+      Length: 111.22381
+      SuccessorLaneIds:
+      - 6619136_bwd_0
+      - 6619137_fwd_0
+      - 6684672_bwd_0
+      PredecessorLaneIds: []
+      Confidence: 0
+    Junctions:
+    - JunctionId: 2
+      OsmNodeId: 2
+      Position: {x: 10.559222, y: 0, z: 0}
+      Layer: 0
+      ControlType: 0
+      SignalCycleTime: 60
+      ConnectedSegmentIds: 0000650000000000010065000000000000006600000000000100660000000000
+      IncomingLaneIds:
+      - 6619136_fwd_0
+      - 6619137_bwd_0
+      - 6684672_fwd_0
+      - 6684673_bwd_0
+      OutgoingLaneIds:
+      - 6619136_bwd_0
+      - 6619137_fwd_0
+      - 6684672_bwd_0
+      - 6684673_fwd_0
+      TurnConnections:
+      - ConnectionId: 6619136_fwd_0->6619137_fwd_0
+        FromLaneId: 6619136_fwd_0
+        ToLaneId: 6619137_fwd_0
+        TurnType: 1
+        CurveGeometry:
+        - {x: 12.184222, y: 0, z: 0}
+        - {x: 12.184222, y: 0, z: 0}
+        - {x: 12.184221, y: 0, z: 0}
+        - {x: 12.184221, y: 0, z: 0}
+        - {x: 12.184223, y: 0, z: 0}
+        - {x: 12.184222, y: 0, z: 0}
+        - {x: 12.184222, y: 0, z: 0}
+        Length: 0.0000038146973
+        ConflictGroup: 0
+      - ConnectionId: 6619136_fwd_0->6684672_bwd_0
+        FromLaneId: 6619136_fwd_0
+        ToLaneId: 6684672_bwd_0
+        TurnType: 2
+        CurveGeometry:
+        - {x: 12.184222, y: 0, z: 0}
+        - {x: 12.125281, y: 0, z: 0.41826054}
+        - {x: 11.959501, y: 0, z: 0.7820401}
+        - {x: 11.703444, y: 0, z: 1.0817213}
+        - {x: 11.373671, y: 0, z: 1.3076868}
+        - {x: 10.986742, y: 0, z: 1.4503188}
+        - {x: 10.559222, y: 0, z: 1.5}
+        Length: 2.4588823
+        ConflictGroup: 0
+      - ConnectionId: 6619136_fwd_0->6684673_fwd_0
+        FromLaneId: 6619136_fwd_0
+        ToLaneId: 6684673_fwd_0
+        TurnType: 4
+        CurveGeometry:
+        - {x: 12.184222, y: 0, z: 0}
+        - {x: 12.002421, y: 0, z: 0.19603829}
+        - {x: 11.56635, y: 0, z: 0.0042623207}
+        - {x: 11.040001, y: 0, z: -0.41827863}
+        - {x: 10.587368, y: 0, z: -0.9145355}
+        - {x: 10.372443, y: 0, z: -1.327459}
+        - {x: 10.559222, y: 0, z: -1.5}
+        Length: 2.8101714
+        ConflictGroup: 0
+      - ConnectionId: 6619137_bwd_0->6619136_bwd_0
+        FromLaneId: 6619137_bwd_0
+        ToLaneId: 6619136_bwd_0
+        TurnType: 1
+        CurveGeometry:
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.934221, y: 0, z: 0}
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.934222, y: 0, z: 0}
+        Length: 0.0000019073486
+        ConflictGroup: 0
+      - ConnectionId: 6619137_bwd_0->6684672_bwd_0
+        FromLaneId: 6619137_bwd_0
+        ToLaneId: 6684672_bwd_0
+        TurnType: 4
+        CurveGeometry:
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 9.116022, y: 0, z: -0.19603829}
+        - {x: 9.5520935, y: 0, z: -0.0042623207}
+        - {x: 10.078444, y: 0, z: 0.41827863}
+        - {x: 10.531076, y: 0, z: 0.9145355}
+        - {x: 10.746001, y: 0, z: 1.327459}
+        - {x: 10.559222, y: 0, z: 1.5}
+        Length: 2.8101714
+        ConflictGroup: 0
+      - ConnectionId: 6619137_bwd_0->6684673_fwd_0
+        FromLaneId: 6619137_bwd_0
+        ToLaneId: 6684673_fwd_0
+        TurnType: 2
+        CurveGeometry:
+        - {x: 8.934222, y: 0, z: 0}
+        - {x: 8.993162, y: 0, z: -0.41826054}
+        - {x: 9.158943, y: 0, z: -0.7820401}
+        - {x: 9.415001, y: 0, z: -1.0817213}
+        - {x: 9.744776, y: 0, z: -1.3076868}
+        - {x: 10.131702, y: 0, z: -1.4503188}
+        - {x: 10.559222, y: 0, z: -1.5}
+        Length: 2.4588823
+        ConflictGroup: 0
+      - ConnectionId: 6684672_fwd_0->6619136_bwd_0
+        FromLaneId: 6684672_fwd_0
+        ToLaneId: 6619136_bwd_0
+        TurnType: 4
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: -1.5}
+        - {x: 10.746, y: 0, z: -1.327459}
+        - {x: 10.531076, y: 0, z: -0.9145353}
+        - {x: 10.078444, y: 0, z: -0.41827863}
+        - {x: 9.5520935, y: 0, z: 0.0042623878}
+        - {x: 9.116022, y: 0, z: 0.1960383}
+        - {x: 8.934222, y: 0, z: 0}
+        Length: 2.8101702
+        ConflictGroup: 0
+      - ConnectionId: 6684672_fwd_0->6619137_fwd_0
+        FromLaneId: 6684672_fwd_0
+        ToLaneId: 6619137_fwd_0
+        TurnType: 2
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: -1.5}
+        - {x: 10.986742, y: 0, z: -1.4503187}
+        - {x: 11.373669, y: 0, z: -1.3076866}
+        - {x: 11.703444, y: 0, z: -1.0817213}
+        - {x: 11.959501, y: 0, z: -0.7820401}
+        - {x: 12.125281, y: 0, z: -0.41826057}
+        - {x: 12.184222, y: 0, z: 0}
+        Length: 2.4588819
+        ConflictGroup: 0
+      - ConnectionId: 6684672_fwd_0->6684673_fwd_0
+        FromLaneId: 6684672_fwd_0
+        ToLaneId: 6684673_fwd_0
+        TurnType: 1
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: -1.5}
+        - {x: 10.559221, y: 0, z: -1.4999999}
+        - {x: 10.559222, y: 0, z: -1.4999999}
+        - {x: 10.559221, y: 0, z: -1.5}
+        - {x: 10.559223, y: 0, z: -1.5}
+        - {x: 10.559222, y: 0, z: -1.5}
+        - {x: 10.559222, y: 0, z: -1.5}
+        Length: 0.0000057368893
+        ConflictGroup: 0
+      - ConnectionId: 6684673_bwd_0->6619136_bwd_0
+        FromLaneId: 6684673_bwd_0
+        ToLaneId: 6619136_bwd_0
+        TurnType: 2
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: 1.5}
+        - {x: 10.131701, y: 0, z: 1.4503187}
+        - {x: 9.744774, y: 0, z: 1.3076866}
+        - {x: 9.415001, y: 0, z: 1.0817213}
+        - {x: 9.158943, y: 0, z: 0.7820401}
+        - {x: 8.993162, y: 0, z: 0.41826057}
+        - {x: 8.934222, y: 0, z: 0}
+        Length: 2.4588823
+        ConflictGroup: 0
+      - ConnectionId: 6684673_bwd_0->6619137_fwd_0
+        FromLaneId: 6684673_bwd_0
+        ToLaneId: 6619137_fwd_0
+        TurnType: 4
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: 1.5}
+        - {x: 10.372443, y: 0, z: 1.327459}
+        - {x: 10.587366, y: 0, z: 0.9145353}
+        - {x: 11.040001, y: 0, z: 0.41827863}
+        - {x: 11.566351, y: 0, z: -0.0042623878}
+        - {x: 12.002422, y: 0, z: -0.1960383}
+        - {x: 12.184222, y: 0, z: 0}
+        Length: 2.8101718
+        ConflictGroup: 0
+      - ConnectionId: 6684673_bwd_0->6684672_bwd_0
+        FromLaneId: 6684673_bwd_0
+        ToLaneId: 6684672_bwd_0
+        TurnType: 1
+        CurveGeometry:
+        - {x: 10.559222, y: 0, z: 1.5}
+        - {x: 10.559221, y: 0, z: 1.4999999}
+        - {x: 10.559222, y: 0, z: 1.4999999}
+        - {x: 10.559221, y: 0, z: 1.5}
+        - {x: 10.559223, y: 0, z: 1.5}
+        - {x: 10.559222, y: 0, z: 1.5}
+        - {x: 10.559222, y: 0, z: 1.5}
+        Length: 0.0000057368893
+        ConflictGroup: 0
+      Confidence: 0
+    Restrictions: []

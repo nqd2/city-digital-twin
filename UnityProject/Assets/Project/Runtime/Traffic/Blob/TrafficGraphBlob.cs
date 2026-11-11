@@ -50,6 +50,7 @@ namespace Project.Runtime.Traffic
         public float3 ExitPosition;
         public float3 EntryForward;
         public float3 ExitForward;
+        public int DownstreamJunctionIndex; // Index into Nodes array (-1 if none)
 
         public BlobArray<float3> Centerline;
         public BlobArray<int> SuccessorLaneIndices;

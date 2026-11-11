@@ -14,6 +14,7 @@ namespace Project.Editor
         private bool _generateColliders = true;
         private bool _generateMarkings = true;
         private bool _generateJunctions = true;
+        private bool _bakeNavMesh = true;
         private float _meshSpacing = 5.0f;
         private Vector2 _scrollPos;
 
@@ -46,6 +47,7 @@ namespace Project.Editor
             _generateColliders = EditorGUILayout.Toggle("Generate MeshColliders", _generateColliders);
             _generateMarkings = EditorGUILayout.Toggle("Generate Lane Markings", _generateMarkings);
             _generateJunctions = EditorGUILayout.Toggle("Generate Junctions", _generateJunctions);
+            _bakeNavMesh = EditorGUILayout.Toggle("Bake NavMesh (F-07)", _bakeNavMesh);
             _meshSpacing = EditorGUILayout.Slider("Mesh Spacing (m)", _meshSpacing, 2.0f, 20.0f);
 
             EditorGUILayout.Space(12);
@@ -95,6 +97,11 @@ namespace Project.Editor
             var root = _generator.Generate(_networkAsset.Data);
             if (root != null)
             {
+                if (_bakeNavMesh)
+                {
+                    NavMeshRoadBaker.AddNavMeshSurfaceComponent(root);
+                }
+
                 Selection.activeGameObject = root;
                 EditorUtility.DisplayDialog("Generation Complete",
                     $"Successfully generated road geometry:\n- {_networkAsset.Data.Segments.Count} segments\n- {_networkAsset.Data.Lanes.Count} lanes\n- {_networkAsset.Data.Junctions.Count} junctions",

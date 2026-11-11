@@ -3,8 +3,11 @@
     "rootNamespace": "Project.Editor",
     "references": [
         "Project.Runtime.MapData",
+        "Project.Runtime.Traffic",
         "OSM2Unity",
-        "OSM2Unity.Editor"
+        "OSM2Unity.Editor",
+        "Unity.AI.Navigation",
+        "Unity.AI.Navigation.Editor"
     ],
     "includePlatforms": [
         "Editor"

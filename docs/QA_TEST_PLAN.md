@@ -200,16 +200,21 @@ Khi hệ thống bước vào giai đoạn M6, Agent F sẽ kích hoạt quy tr�
 
 ## 8. Bằng chứng Thực thi Kiểm thử Thực tế (Execution Evidence)
 
-### 8.1 Lần chạy EditMode Test Suite mới nhất (12/11/2026)
-- **Lệnh thực thi:** `.\scripts\run-tests.ps1 -TestPlatform EditMode`
+### 8.1 Lần chạy Toàn bộ Test Suite mới nhất (EditMode + PlayMode — 12/11/2026)
+- **Lệnh thực thi:** `.\scripts\run-tests.ps1 -TestPlatform Both`
 - **Phiên bản Unity:** Unity 2022.3.62f3 (Personal License, batchmode)
-- **File nhật ký (Log):** `TestResults/Logs/unity-EditMode-20261112-031017.log`
-- **File kết quả NUnit:** `TestResults/results-EditMode.xml`
-- **Thời gian hoàn thành:** 15.37 giây (Thời gian test code: 0.201 giây)
 - **Mã thoát (Exit Code):** `0` (Success)
-- **Tổng số test:** 15 | **Passed:** 15 | **Failed:** 0 | **Skipped:** 0 (Tỷ lệ đạt: **100%**)
+- **Tổng số test:** **19** | **Passed:** **19** | **Failed:** **0** | **Skipped:** **0** (Tỷ lệ đạt: **100%**)
+- **Thời gian chạy EditMode:** 15.91 giây (16/16 passed)
+- **Thời gian chạy PlayMode:** 17.17 giây (3/3 passed)
+- **File nhật ký (Log):**
+  - EditMode: `TestResults/Logs/unity-EditMode-20261112-033516.log`
+  - PlayMode: `TestResults/Logs/unity-PlayMode-20261112-033532.log`
+- **File kết quả NUnit XML:**
+  - EditMode: `TestResults/results-EditMode.xml`
+  - PlayMode: `TestResults/results-PlayMode.xml`
 
-### 8.2 Bảng chi tiết kết quả từng ca kiểm thử
+### 8.2 Bảng chi tiết kết quả từng ca kiểm thử EditMode (16/16 Passed)
 
 | STT | Tên phương thức kiểm thử (Test Case) | Hạng mục / Tiêu chí nghiệm thu | Kết quả | Thời gian (s) |
 |---|---|---|---|---|
@@ -228,4 +233,14 @@ Khi hệ thống bước vào giai đoạn M6, Agent F sẽ kích hoạt quy tr�
 | 13 | `TrafficGraphBaker_BannedTurn_RestrictedInBlob` | M4-03 / T-09 Banned turn pruned in ECS BlobAsset | **Passed** | 0.0207s |
 | 14 | `TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob` | M4-03 / T-12 Grade separation preserved in ECS BlobAsset | **Passed** | 0.0021s |
 | 15 | `TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob` | M4-03 / T-04 / T-05 One-way flow preserved in ECS BlobAsset | **Passed** | 0.0024s |
+| 16 | `T15_NavMeshBake_ProducesValidDrivableNavMeshData` | F-07 / T-15 NavMeshRoadBaker generates valid NavMeshData | **Passed** | 0.0182s |
+
+### 8.3 Bảng chi tiết kết quả từng ca kiểm thử PlayMode (3/3 Passed)
+
+| STT | Tên phương thức kiểm thử (Test Case) | Hạng mục / Tiêu chí nghiệm thu | Kết quả | Thời gian (s) |
+|---|---|---|---|---|
+| 1 | `T17_VehicleSimulation_SpawnsAndMovesOnValidLanes` | F-06 / T-17 20 vehicle agents spawn & navigate on lane centerlines | **Passed** | 0.0354s |
+| 2 | `T13_TrafficLight_CyclesPhases` | T-13 TrafficLightCycleSystem runs & updates signal countdown | **Passed** | 0.3121s |
+| 3 | `T16_Regeneration_TenCycles_ZeroBlobLeak` | M5-05 / T-16 10 consecutive spawn/clear cycles with zero entity/Blob leak | **Passed** | 0.0042s |
+
 
