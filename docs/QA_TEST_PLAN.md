@@ -195,3 +195,37 @@ Khi hệ thống bước vào giai đoạn M6, Agent F sẽ kích hoạt quy tr�
    - **ECS System Execution Time (ms):** Thời gian chạy của CarFollowingSystem, MovementSystem, TrafficLightSystem.
    - **GC Alloc / Frame:** Lượng rác cấp phát bộ nhớ mỗi frame (Mục tiêu: 0 KB GC Alloc trong vòng lặp mô phỏng chính nhờ Burst/Unsafe code).
    - **Bộ nhớ tiêu thụ:** Bộ nhớ native của BlobAssets và Entities.
+
+---
+
+## 8. Bằng chứng Thực thi Kiểm thử Thực tế (Execution Evidence)
+
+### 8.1 Lần chạy EditMode Test Suite mới nhất (12/11/2026)
+- **Lệnh thực thi:** `.\scripts\run-tests.ps1 -TestPlatform EditMode`
+- **Phiên bản Unity:** Unity 2022.3.62f3 (Personal License, batchmode)
+- **File nhật ký (Log):** `TestResults/Logs/unity-EditMode-20261112-031017.log`
+- **File kết quả NUnit:** `TestResults/results-EditMode.xml`
+- **Thời gian hoàn thành:** 15.37 giây (Thời gian test code: 0.201 giây)
+- **Mã thoát (Exit Code):** `0` (Success)
+- **Tổng số test:** 15 | **Passed:** 15 | **Failed:** 0 | **Skipped:** 0 (Tỷ lệ đạt: **100%**)
+
+### 8.2 Bảng chi tiết kết quả từng ca kiểm thử
+
+| STT | Tên phương thức kiểm thử (Test Case) | Hạng mục / Tiêu chí nghiệm thu | Kết quả | Thời gian (s) |
+|---|---|---|---|---|
+| 1 | `Generate_CreatesValidHierarchyAndMeshes` | M3-01 / M3-02 Road mesh generation & colliders | **Passed** | 0.0404s |
+| 2 | `GradeSeparation_ElevatesBridgeByLayerStep` | T-12 Bridge elevation by layer step | **Passed** | 0.0018s |
+| 3 | `MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader` | M3-01 Backwards compatibility OSM export | **Passed** | 0.0244s |
+| 4 | `RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans` | M3-04 / T-16 10x regeneration memory leak check | **Passed** | 0.0051s |
+| 5 | `T04_OnewayYes_OnlyForwardFlow` | T-04 `oneway=yes` strictly forward flow | **Passed** | 0.0263s |
+| 6 | `T05_OnewayMinusOne_OnlyReverseFlow` | T-05 `oneway=-1` reverse flow & inverted centerline | **Passed** | 0.0040s |
+| 7 | `T06_Multilane_ForwardBackwardSplit` | T-06 Asymmetric multilane & turn:lanes bitmasks | **Passed** | 0.0040s |
+| 8 | `T07_ExplicitWidth_MatchesSpecification` | T-07 Explicit 10.5m road width & lane dimensions | **Passed** | 0.0034s |
+| 9 | `T08_MissingLaneAndWidth_InferredDefaults` | T-08 Inferred profile fallback & confidence flags | **Passed** | 0.0030s |
+| 10 | `T09_BannedTurn_LeftTurnRestricted` | T-09 OSM `no_left_turn` relation bans left turn | **Passed** | 0.0035s |
+| 11 | `T10_SimpleCrossroad_FourWayJunctionLinks` | T-10 4-way orthogonal junction & turn curves | **Passed** | 0.0025s |
+| 12 | `T12_GradeSeparation_NoJunctionAcrossLayers` | T-12 Bridge layer=1 vs ground layer=0 no-junction | **Passed** | 0.0034s |
+| 13 | `TrafficGraphBaker_BannedTurn_RestrictedInBlob` | M4-03 / T-09 Banned turn pruned in ECS BlobAsset | **Passed** | 0.0207s |
+| 14 | `TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob` | M4-03 / T-12 Grade separation preserved in ECS BlobAsset | **Passed** | 0.0021s |
+| 15 | `TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob` | M4-03 / T-04 / T-05 One-way flow preserved in ECS BlobAsset | **Passed** | 0.0024s |
+

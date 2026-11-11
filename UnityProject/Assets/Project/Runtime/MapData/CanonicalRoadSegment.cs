@@ -101,6 +101,7 @@ namespace Project.Runtime.MapData
         /// Ordered according to the original OSM Way node sequence.
         /// </summary>
         public Vector3[] Polyline;
+        public Vector3[] PolylineLocal { get => Polyline; set => Polyline = value; }
 
         /// <summary>
         /// Corresponding OSM Node IDs for each polyline point.

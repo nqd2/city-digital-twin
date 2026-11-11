@@ -1,0 +1,78 @@
+// ==============================================================================
+// OSMTrafficSim & OSM2Unity Integration — Traffic Runtime
+// File: BitonicSortJob.cs
+// License: GNU General Public License v3.0 (GPL-3.0)
+// Upstream Provenance: maajor/OSMTrafficSim (commit 8d7fc0bac15f1920bcb9dba1786a87443eba3ba8)
+// ==============================================================================
+
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
+
+namespace Project.Runtime.Traffic.BVH
+{
+    [BurstCompile]
+    public struct BitonicMergeJob : IJobParallelFor
+    {
+        [NativeDisableParallelForRestriction]
+        public NativeArray<uint> values;
+
+        [NativeDisableParallelForRestriction]
+        public NativeArray<int> indexConverter;
+
+        public int strideSwap;
+        public int strideRisingGroup;
+
+        public void Execute(int index)
+        {
+            int swapPairId = index / strideSwap;
+            int swapGroupId = index - swapPairId * strideSwap;
+            int swapGroupStartId = swapPairId * 2 * strideSwap;
+            int swapIdFirst = swapGroupStartId + swapGroupId;
+            int swapIdSecond = swapIdFirst + strideSwap;
+            int risingGroupId = swapPairId / strideRisingGroup;
+            bool rising = risingGroupId % 2 == 0;
+
+            if ((values[swapIdFirst] > values[swapIdSecond]) == rising)
+            {
+                uint tempValue = values[swapIdFirst];
+                int tempId = indexConverter[swapIdFirst];
+                values[swapIdFirst] = values[swapIdSecond];
+                indexConverter[swapIdFirst] = indexConverter[swapIdSecond];
+                values[swapIdSecond] = tempValue;
+                indexConverter[swapIdSecond] = tempId;
+            }
+        }
+    }
+
+    [BurstCompile]
+    public struct BitonicSortJob : IJobParallelFor
+    {
+        [NativeDisableParallelForRestriction]
+        public NativeArray<uint> values;
+
+        [NativeDisableParallelForRestriction]
+        public NativeArray<int> indexConverter;
+
+        public int strideSwap;
+
+        public void Execute(int index)
+        {
+            int swapPairId = index / strideSwap;
+            int swapGroupId = index - swapPairId * strideSwap;
+            int swapGroupStartId = swapPairId * 2 * strideSwap;
+            int swapIdFirst = swapGroupStartId + swapGroupId;
+            int swapIdSecond = swapIdFirst + strideSwap;
+
+            if (values[swapIdFirst] > values[swapIdSecond])
+            {
+                uint tempValue = values[swapIdFirst];
+                int tempId = indexConverter[swapIdFirst];
+                values[swapIdFirst] = values[swapIdSecond];
+                indexConverter[swapIdFirst] = indexConverter[swapIdSecond];
+                values[swapIdSecond] = tempValue;
+                indexConverter[swapIdSecond] = tempId;
+            }
+        }
+    }
+}

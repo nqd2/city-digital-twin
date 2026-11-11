@@ -43,6 +43,33 @@ namespace Project.Runtime.MapData
         [NonSerialized] private Dictionary<string, CanonicalLane> _laneMap;
         [NonSerialized] private Dictionary<ulong, CanonicalJunction> _junctionMap;
 
+        public IReadOnlyDictionary<long, CanonicalRoadSegment> SegmentMap
+        {
+            get
+            {
+                if (_segmentMap == null) BuildIndexes();
+                return _segmentMap;
+            }
+        }
+
+        public IReadOnlyDictionary<string, CanonicalLane> LaneMap
+        {
+            get
+            {
+                if (_laneMap == null) BuildIndexes();
+                return _laneMap;
+            }
+        }
+
+        public IReadOnlyDictionary<ulong, CanonicalJunction> JunctionMap
+        {
+            get
+            {
+                if (_junctionMap == null) BuildIndexes();
+                return _junctionMap;
+            }
+        }
+
         public void BuildIndexes()
         {
             _segmentMap = new Dictionary<long, CanonicalRoadSegment>(Segments.Count);

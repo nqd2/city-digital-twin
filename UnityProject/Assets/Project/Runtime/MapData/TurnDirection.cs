@@ -11,6 +11,7 @@ namespace Project.Runtime.MapData
     {
         None = 0,
         Straight = 1 << 0,
+        Through = Straight,
         Left = 1 << 1,
         Right = 1 << 2,
         SlightLeft = 1 << 3,
