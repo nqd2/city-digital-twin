@@ -1,0 +1,55 @@
+{
+    "Results": [
+        {
+            "VehicleCount": 50,
+            "FixtureName": "Arterial Grid (50 Vehicles)",
+            "MeasuredFrames": 200,
+            "MeanFrameTimeMs": 0.3507,
+            "MinFrameTimeMs": 0.173,
+            "MaxFrameTimeMs": 0.4889,
+            "P95FrameTimeMs": 0.4352,
+            "P99FrameTimeMs": 0.483,
+            "SimulationFps": 2851.3,
+            "ThroughputVehiclesPerSec": 142564.9,
+            "GcAllocKbPerFrame": 0.0,
+            "GcCollectionCount": 0,
+            "TotalMemoryBytes": 639754240,
+            "HardwareSummary": "AMD Ryzen 7 7840H w/ Radeon 780M Graphics  | 40130 MB RAM | NVIDIA GeForce RTX 4050 Laptop GPU",
+            "TimestampUtc": "2026-11-11T20:59:38.4111725Z"
+        },
+        {
+            "VehicleCount": 100,
+            "FixtureName": "Arterial Grid (100 Vehicles)",
+            "MeasuredFrames": 200,
+            "MeanFrameTimeMs": 0.3629,
+            "MinFrameTimeMs": 0.1242,
+            "MaxFrameTimeMs": 0.8247,
+            "P95FrameTimeMs": 0.4528,
+            "P99FrameTimeMs": 0.6567,
+            "SimulationFps": 2755.6,
+            "ThroughputVehiclesPerSec": 275559.9,
+            "GcAllocKbPerFrame": 0.0,
+            "GcCollectionCount": 0,
+            "TotalMemoryBytes": 639721472,
+            "HardwareSummary": "AMD Ryzen 7 7840H w/ Radeon 780M Graphics  | 40130 MB RAM | NVIDIA GeForce RTX 4050 Laptop GPU",
+            "TimestampUtc": "2026-11-11T20:59:38.9656687Z"
+        },
+        {
+            "VehicleCount": 500,
+            "FixtureName": "Arterial Grid (500 Vehicles)",
+            "MeasuredFrames": 200,
+            "MeanFrameTimeMs": 0.3761,
+            "MinFrameTimeMs": 0.1301,
+            "MaxFrameTimeMs": 0.627,
+            "P95FrameTimeMs": 0.4515,
+            "P99FrameTimeMs": 0.5491,
+            "SimulationFps": 2659.0,
+            "ThroughputVehiclesPerSec": 1329476.1,
+            "GcAllocKbPerFrame": 0.0,
+            "GcCollectionCount": 0,
+            "TotalMemoryBytes": 639746048,
+            "HardwareSummary": "AMD Ryzen 7 7840H w/ Radeon 780M Graphics  | 40130 MB RAM | NVIDIA GeForce RTX 4050 Laptop GPU",
+            "TimestampUtc": "2026-11-11T20:59:39.5173769Z"
+        }
+    ]
+}
