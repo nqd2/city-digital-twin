@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Project.Runtime.MapData
+{
+    /// <summary>
+    /// Metadata header recording coordinate origin, bounding box, timestamps, and provenance hashes.
+    /// </summary>
+    [Serializable]
+    public class MapMetadata
+    {
+        public string SourceHash = "";
+        public string TimestampUtc = "";
+        public double OriginLatitude;
+        public double OriginLongitude;
+        public double OriginElevation;
+        public float ScaleCorrection = 1.0f;
+        public Bounds BoundingBoxLocal;
+        public int SegmentCount;
+        public int LaneCount;
+        public int JunctionCount;
+        public int RestrictionCount;
+        public string AttributionNotice = "© OpenStreetMap contributors (ODbL)";
+    }
+
+    /// <summary>
+    /// Top-level canonical map data contract (F-04).
+    /// Acts as the single source of truth between the OSM Importer, RoadMesh Renderer,
+    /// TrafficSim Directed Lane Graph Baker, and NavMesh Baker.
+    /// </summary>
+    [Serializable]
+    public class RoadNetworkData
+    {
+        public MapMetadata Metadata = new MapMetadata();
+        public List<CanonicalRoadSegment> Segments = new List<CanonicalRoadSegment>();
+        public List<CanonicalLane> Lanes = new List<CanonicalLane>();
+        public List<CanonicalJunction> Junctions = new List<CanonicalJunction>();
+        public List<TurnRestriction> Restrictions = new List<TurnRestriction>();
+
+        // Fast runtime lookup dictionaries (populated via BuildIndexes)
+        [NonSerialized] private Dictionary<long, CanonicalRoadSegment> _segmentMap;
+        [NonSerialized] private Dictionary<string, CanonicalLane> _laneMap;
+        [NonSerialized] private Dictionary<ulong, CanonicalJunction> _junctionMap;
+
+        public void BuildIndexes()
+        {
+            _segmentMap = new Dictionary<long, CanonicalRoadSegment>(Segments.Count);
+            foreach (var seg in Segments)
+            {
+                if (seg != null)
+                {
+                    _segmentMap[seg.SegmentId] = seg;
+                }
+            }
+
+            _laneMap = new Dictionary<string, CanonicalLane>(Lanes.Count);
+            foreach (var lane in Lanes)
+            {
+                if (lane != null && !string.IsNullOrEmpty(lane.LaneId))
+                {
+                    _laneMap[lane.LaneId] = lane;
+                }
+            }
+
+            _junctionMap = new Dictionary<ulong, CanonicalJunction>(Junctions.Count);
+            foreach (var junc in Junctions)
+            {
+                if (junc != null)
+                {
+                    _junctionMap[junc.JunctionId] = junc;
+                }
+            }
+
+            // Sync metadata counts
+            Metadata.SegmentCount = Segments.Count;
+            Metadata.LaneCount = Lanes.Count;
+            Metadata.JunctionCount = Junctions.Count;
+            Metadata.RestrictionCount = Restrictions.Count;
+        }
+
+        public bool TryGetSegment(long segmentId, out CanonicalRoadSegment segment)
+        {
+            if (_segmentMap == null) BuildIndexes();
+            return _segmentMap.TryGetValue(segmentId, out segment);
+        }
+
+        public bool TryGetLane(string laneId, out CanonicalLane lane)
+        {
+            if (string.IsNullOrEmpty(laneId))
+            {
+                lane = null;
+                return false;
+            }
+
+            if (_laneMap == null) BuildIndexes();
+            return _laneMap.TryGetValue(laneId, out lane);
+        }
+
+        public bool TryGetJunction(ulong junctionId, out CanonicalJunction junction)
+        {
+            if (_junctionMap == null) BuildIndexes();
+            return _junctionMap.TryGetValue(junctionId, out junction);
+        }
+
+        public void Clear()
+        {
+            Segments.Clear();
+            Lanes.Clear();
+            Junctions.Clear();
+            Restrictions.Clear();
+            _segmentMap?.Clear();
+            _laneMap?.Clear();
+            _junctionMap?.Clear();
+        }
+    }
+}

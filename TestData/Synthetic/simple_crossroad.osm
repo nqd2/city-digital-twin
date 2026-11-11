@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Unity_Synthetic_Fixture">
+  <bounds minlat="50.7735000" minlon="6.0815000" maxlat="50.7765000" maxlon="6.0860000"/>
+  <!-- South endpoint of North-South Avenue -->
+  <node id="1" lat="50.7740000" lon="6.0839000" version="1" visible="true"/>
+  <!-- Central 4-way intersection junction node shared by both ways -->
+  <node id="2" lat="50.7750000" lon="6.0839000" version="1" visible="true">
+    <tag k="highway" v="crossing"/>
+  </node>
+  <!-- North endpoint of North-South Avenue -->
+  <node id="3" lat="50.7760000" lon="6.0839000" version="1" visible="true"/>
+  <!-- West endpoint of East-West Street -->
+  <node id="4" lat="50.7750000" lon="6.0823200" version="1" visible="true"/>
+  <!-- East endpoint of East-West Street -->
+  <node id="5" lat="50.7750000" lon="6.0854800" version="1" visible="true"/>
+
+  <!-- North-South two-way road passing through central junction node 2 -->
+  <way id="101" version="1" visible="true">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="North-South Avenue"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+
+  <!-- East-West two-way road intersecting at central junction node 2 -->
+  <way id="102" version="1" visible="true">
+    <nd ref="4"/>
+    <nd ref="2"/>
+    <nd ref="5"/>
+    <tag k="highway" v="tertiary"/>
+    <tag k="name" v="East-West Street"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="30"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+</osm>
