@@ -263,6 +263,7 @@ namespace Project.Runtime.MapData
                 TimestampUtc = DateTime.UtcNow.ToString("o"),
                 OriginLatitude = originLat,
                 OriginLongitude = originLon,
+                RadiusMeters = request.HasValue ? request.Value.RadiusMeters : Mathf.Max(localBounds.extents.x, localBounds.extents.z),
                 ScaleCorrection = transform.ScaleCorrectionFactor,
                 BoundingBoxLocal = localBounds
             };

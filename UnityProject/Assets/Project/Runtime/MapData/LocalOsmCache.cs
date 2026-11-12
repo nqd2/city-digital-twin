@@ -36,9 +36,9 @@ namespace Project.Runtime.MapData
             }
             else
             {
-                // In Editor, place under Project/Cache/OSM; in Player, use persistentDataPath
+                // In Editor, place under Assets/Project/Cache/OSM; in Player, use persistentDataPath
                 string root = Application.isEditor
-                    ? Path.Combine(Directory.GetCurrentDirectory(), "UnityProject", "Assets", "Project", "Cache", "OSM")
+                    ? Path.Combine(Application.dataPath, "Project", "Cache", "OSM")
                     : Path.Combine(Application.persistentDataPath, "OSMCache");
 
                 _cacheDirectory = root;

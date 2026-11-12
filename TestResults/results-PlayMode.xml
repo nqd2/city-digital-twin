@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.352181">
-  <test-suite type="TestSuite" id="1000" name="UnityProject" fullname="UnityProject" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.352181" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.3466865">
+  <test-suite type="TestSuite" id="1000" name="UnityProject" fullname="UnityProject" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.346687" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
     <properties />
-    <test-suite type="Assembly" id="1005" name="Project.Tests.PlayMode.dll" fullname="C:/Users/ducnq/Code/new-project/UnityProject/Library/ScriptAssemblies/Project.Tests.PlayMode.dll" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.346629" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1005" name="Project.Tests.PlayMode.dll" fullname="C:/Users/ducnq/Code/new-project/UnityProject/Library/ScriptAssemblies/Project.Tests.PlayMode.dll" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.341282" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
       <properties>
-        <property name="_PID" value="36276" />
+        <property name="_PID" value="41584" />
         <property name="_APPDOMAIN" value="Unity Child Domain" />
         <property name="platform" value="PlayMode" />
       </properties>
-      <test-suite type="TestSuite" id="1006" name="Project" fullname="Project" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.345530" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestSuite" id="1006" name="Project" fullname="Project" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.340465" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
         <properties />
-        <test-suite type="TestSuite" id="1007" name="Tests" fullname="Project.Tests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.345123" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-suite type="TestSuite" id="1007" name="Tests" fullname="Project.Tests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.340189" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
           <properties />
-          <test-suite type="TestSuite" id="1008" name="PlayMode" fullname="Project.Tests.PlayMode" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.344524" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <test-suite type="TestSuite" id="1008" name="PlayMode" fullname="Project.Tests.PlayMode" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.339929" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
             <properties />
-            <test-suite type="TestFixture" id="1001" name="TrafficSimulationPlayModeTests" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.343094" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <test-suite type="TestFixture" id="1001" name="TrafficSimulationPlayModeTests" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.338926" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
               <properties />
-              <test-case id="1003" name="T13_TrafficLight_CyclesPhases" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T13_TrafficLight_CyclesPhases" methodname="T13_TrafficLight_CyclesPhases" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="1521743869" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.312188" asserts="0">
+              <test-case id="1003" name="T13_TrafficLight_CyclesPhases" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T13_TrafficLight_CyclesPhases" methodname="T13_TrafficLight_CyclesPhases" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="1958590385" result="Passed" start-time="2026-11-12 02:44:10Z" end-time="2026-11-12 02:44:11Z" duration="0.311236" asserts="0">
                 <properties>
                   <property name="_JOINTYPE" value="UnityCombinatorial" />
                   <property name="Description" value="T-13: Traffic light cycle system runs and updates phase countdown at signaled junctions" />
@@ -24,7 +24,7 @@
                 <output><![CDATA[[TrafficSimulationManager] Simulation initialized successfully: 5 vehicles spawned, 1 signals active.
 ]]></output>
               </test-case>
-              <test-case id="1004" name="T16_Regeneration_TenCycles_ZeroBlobLeak" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T16_Regeneration_TenCycles_ZeroBlobLeak" methodname="T16_Regeneration_TenCycles_ZeroBlobLeak" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="405820045" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.013062" asserts="0">
+              <test-case id="1004" name="T16_Regeneration_TenCycles_ZeroBlobLeak" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T16_Regeneration_TenCycles_ZeroBlobLeak" methodname="T16_Regeneration_TenCycles_ZeroBlobLeak" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="1601127173" result="Passed" start-time="2026-11-12 02:44:11Z" end-time="2026-11-12 02:44:11Z" duration="0.011652" asserts="0">
                 <properties>
                   <property name="_JOINTYPE" value="UnityCombinatorial" />
                   <property name="Description" value="T-16: Ten consecutive Initialize/Clear cycles leave zero leaked BlobAssets or orphaned entities" />
@@ -41,7 +41,7 @@
 [TrafficSimulationManager] Simulation initialized successfully: 15 vehicles spawned, 1 signals active.
 ]]></output>
               </test-case>
-              <test-case id="1002" name="T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" methodname="T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="1939226711" result="Passed" start-time="2026-11-11 20:59:56Z" end-time="2026-11-11 20:59:56Z" duration="0.007297" asserts="0">
+              <test-case id="1002" name="T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" fullname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" methodname="T17_VehicleSimulation_SpawnsAndMovesOnValidLanes" classname="Project.Tests.PlayMode.TrafficSimulationPlayModeTests" runstate="Runnable" seed="1845931312" result="Passed" start-time="2026-11-12 02:44:11Z" end-time="2026-11-12 02:44:11Z" duration="0.006726" asserts="0">
                 <properties>
                   <property name="_JOINTYPE" value="UnityCombinatorial" />
                   <property name="Description" value="T-17: Spawns 20 vehicle agents, executes ECS simulation, and verifies active movement" />

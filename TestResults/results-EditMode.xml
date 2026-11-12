@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<test-run id="2" testcasecount="20" result="Passed" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.9652302">
-  <test-suite type="TestSuite" id="1035" name="UnityProject" fullname="UnityProject" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.965230" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
+<test-run id="2" testcasecount="20" result="Passed" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.8862297">
+  <test-suite type="TestSuite" id="1035" name="UnityProject" fullname="UnityProject" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.886230" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
     <properties />
-    <test-suite type="Assembly" id="1060" name="Project.Tests.EditMode.dll" fullname="C:/Users/ducnq/Code/new-project/UnityProject/Library/ScriptAssemblies/Project.Tests.EditMode.dll" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.955401" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1060" name="Project.Tests.EditMode.dll" fullname="C:/Users/ducnq/Code/new-project/UnityProject/Library/ScriptAssemblies/Project.Tests.EditMode.dll" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.877351" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
       <properties>
-        <property name="_PID" value="37512" />
+        <property name="_PID" value="21260" />
         <property name="_APPDOMAIN" value="Unity Child Domain" />
         <property name="platform" value="EditMode" />
       </properties>
-      <test-suite type="TestSuite" id="1061" name="Project" fullname="Project" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.954851" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestSuite" id="1061" name="Project" fullname="Project" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.876932" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
         <properties />
-        <test-suite type="TestSuite" id="1062" name="Tests" fullname="Project.Tests" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.951415" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-suite type="TestSuite" id="1062" name="Tests" fullname="Project.Tests" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.874305" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
           <properties />
-          <test-suite type="TestSuite" id="1063" name="EditMode" fullname="Project.Tests.EditMode" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.948355" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <test-suite type="TestSuite" id="1063" name="EditMode" fullname="Project.Tests.EditMode" runstate="Runnable" testcasecount="20" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.870231" total="20" passed="20" failed="0" inconclusive="0" skipped="0" asserts="0">
             <properties />
-            <test-suite type="TestFixture" id="1036" name="NavMeshRoadBakerTests" fullname="Project.Tests.EditMode.NavMeshRoadBakerTests" classname="Project.Tests.EditMode.NavMeshRoadBakerTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.105489" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <test-suite type="TestFixture" id="1036" name="NavMeshRoadBakerTests" fullname="Project.Tests.EditMode.NavMeshRoadBakerTests" classname="Project.Tests.EditMode.NavMeshRoadBakerTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.113064" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
               <properties>
                 <property name="Category" value="NavMesh" />
               </properties>
-              <test-case id="1037" name="T15_NavMeshBake_ProducesValidDrivableNavMeshData" fullname="Project.Tests.EditMode.NavMeshRoadBakerTests.T15_NavMeshBake_ProducesValidDrivableNavMeshData" methodname="T15_NavMeshBake_ProducesValidDrivableNavMeshData" classname="Project.Tests.EditMode.NavMeshRoadBakerTests" runstate="Runnable" seed="982117596" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.095234" asserts="0">
+              <test-case id="1037" name="T15_NavMeshBake_ProducesValidDrivableNavMeshData" fullname="Project.Tests.EditMode.NavMeshRoadBakerTests.T15_NavMeshBake_ProducesValidDrivableNavMeshData" methodname="T15_NavMeshBake_ProducesValidDrivableNavMeshData" classname="Project.Tests.EditMode.NavMeshRoadBakerTests" runstate="Runnable" seed="1004161438" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.101907" asserts="0">
                 <properties>
                   <property name="Description" value="T-15: NavMeshRoadBaker bakes valid NavMeshData from generated road and junction meshes" />
                 </properties>
@@ -26,117 +26,117 @@
 ]]></output>
               </test-case>
             </test-suite>
-            <test-suite type="TestFixture" id="1038" name="RoadGeometryGeneratorTests" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.026569" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <test-suite type="TestFixture" id="1038" name="RoadGeometryGeneratorTests" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.026460" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
               <properties>
                 <property name="Category" value="RoadGeometry" />
               </properties>
-              <test-case id="1039" name="Generate_CreatesValidHierarchyAndMeshes" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.Generate_CreatesValidHierarchyAndMeshes" methodname="Generate_CreatesValidHierarchyAndMeshes" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="474076489" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.003019" asserts="0">
+              <test-case id="1039" name="Generate_CreatesValidHierarchyAndMeshes" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.Generate_CreatesValidHierarchyAndMeshes" methodname="Generate_CreatesValidHierarchyAndMeshes" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="25473376" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.003337" asserts="0">
                 <properties />
               </test-case>
-              <test-case id="1040" name="GradeSeparation_ElevatesBridgeByLayerStep" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.GradeSeparation_ElevatesBridgeByLayerStep" methodname="GradeSeparation_ElevatesBridgeByLayerStep" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="1204653980" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.001354" asserts="0">
+              <test-case id="1040" name="GradeSeparation_ElevatesBridgeByLayerStep" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.GradeSeparation_ElevatesBridgeByLayerStep" methodname="GradeSeparation_ElevatesBridgeByLayerStep" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="1029590344" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.001238" asserts="0">
                 <properties />
               </test-case>
-              <test-case id="1042" name="MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" methodname="MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="796626497" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.008340" asserts="0">
+              <test-case id="1042" name="MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" methodname="MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="1971360545" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.007904" asserts="0">
                 <properties />
                 <output><![CDATA[Missing XML attribute: visible
 Missing XML attribute: visible
 ]]></output>
               </test-case>
-              <test-case id="1043" name="NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" methodname="NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="319379893" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.007018" asserts="0">
+              <test-case id="1043" name="NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" methodname="NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="1254309201" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.008720" asserts="0">
                 <properties />
                 <output><![CDATA[[NavMeshRoadBaker] Successfully baked NavMeshData covering 2 meshes, Bounds: Center: (0.00, 0.00, 47.50), Extents: (55.00, 10.00, 57.50)
 ]]></output>
               </test-case>
-              <test-case id="1041" name="RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" methodname="RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="999253968" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.003181" asserts="0">
+              <test-case id="1041" name="RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" fullname="Project.Tests.EditMode.RoadGeometryGeneratorTests.RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" methodname="RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans" classname="Project.Tests.EditMode.RoadGeometryGeneratorTests" runstate="Runnable" seed="258870880" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.003478" asserts="0">
                 <properties />
               </test-case>
             </test-suite>
-            <test-suite type="TestFixture" id="1044" name="SyntheticFixtureTests" fullname="Project.Tests.EditMode.SyntheticFixtureTests" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.026741" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <test-suite type="TestFixture" id="1044" name="SyntheticFixtureTests" fullname="Project.Tests.EditMode.SyntheticFixtureTests" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.029018" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
               <properties>
                 <property name="Category" value="OsmTopology" />
               </properties>
-              <test-case id="1045" name="T04_OnewayYes_OnlyForwardFlow" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T04_OnewayYes_OnlyForwardFlow" methodname="T04_OnewayYes_OnlyForwardFlow" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="240588024" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.001999" asserts="0">
+              <test-case id="1045" name="T04_OnewayYes_OnlyForwardFlow" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T04_OnewayYes_OnlyForwardFlow" methodname="T04_OnewayYes_OnlyForwardFlow" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="952317292" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.002368" asserts="0">
                 <properties>
                   <property name="Description" value="T-04: OSM oneway=yes strictly permits forward vehicular traffic" />
                 </properties>
               </test-case>
-              <test-case id="1046" name="T05_OnewayMinusOne_OnlyReverseFlow" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T05_OnewayMinusOne_OnlyReverseFlow" methodname="T05_OnewayMinusOne_OnlyReverseFlow" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="490795329" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000843" asserts="0">
+              <test-case id="1046" name="T05_OnewayMinusOne_OnlyReverseFlow" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T05_OnewayMinusOne_OnlyReverseFlow" methodname="T05_OnewayMinusOne_OnlyReverseFlow" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="174925445" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.001044" asserts="0">
                 <properties>
                   <property name="Description" value="T-05: OSM oneway=-1 strictly reverses flow against way node sequence" />
                 </properties>
               </test-case>
-              <test-case id="1047" name="T06_Multilane_ForwardBackwardSplit" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T06_Multilane_ForwardBackwardSplit" methodname="T06_Multilane_ForwardBackwardSplit" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="145884842" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.001095" asserts="0">
+              <test-case id="1047" name="T06_Multilane_ForwardBackwardSplit" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T06_Multilane_ForwardBackwardSplit" methodname="T06_Multilane_ForwardBackwardSplit" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="586652516" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.001636" asserts="0">
                 <properties>
                   <property name="Description" value="T-06: Asymmetric two-way road with lanes:forward and lanes:backward" />
                 </properties>
               </test-case>
-              <test-case id="1048" name="T07_ExplicitWidth_MatchesSpecification" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T07_ExplicitWidth_MatchesSpecification" methodname="T07_ExplicitWidth_MatchesSpecification" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1199370174" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000782" asserts="0">
+              <test-case id="1048" name="T07_ExplicitWidth_MatchesSpecification" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T07_ExplicitWidth_MatchesSpecification" methodname="T07_ExplicitWidth_MatchesSpecification" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1840530276" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.000837" asserts="0">
                 <properties>
                   <property name="Description" value="T-07: Explicit road width tag parsing and lane carriageway dimensioning" />
                 </properties>
               </test-case>
-              <test-case id="1049" name="T08_MissingLaneAndWidth_InferredDefaults" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T08_MissingLaneAndWidth_InferredDefaults" methodname="T08_MissingLaneAndWidth_InferredDefaults" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1821137822" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000677" asserts="0">
+              <test-case id="1049" name="T08_MissingLaneAndWidth_InferredDefaults" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T08_MissingLaneAndWidth_InferredDefaults" methodname="T08_MissingLaneAndWidth_InferredDefaults" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1116536568" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.000694" asserts="0">
                 <properties>
                   <property name="Description" value="T-08: Inferred profile fallbacks for missing width and lane tags with confidence tracking" />
                 </properties>
               </test-case>
-              <test-case id="1050" name="T09_BannedTurn_LeftTurnRestricted" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T09_BannedTurn_LeftTurnRestricted" methodname="T09_BannedTurn_LeftTurnRestricted" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="779866679" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.001761" asserts="0">
+              <test-case id="1050" name="T09_BannedTurn_LeftTurnRestricted" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T09_BannedTurn_LeftTurnRestricted" methodname="T09_BannedTurn_LeftTurnRestricted" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="687874753" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.002439" asserts="0">
                 <properties>
                   <property name="Description" value="T-09: Turn restriction relation (no_left_turn) bans illegal successor transition" />
                 </properties>
               </test-case>
-              <test-case id="1052" name="T10_SimpleCrossroad_FourWayJunctionLinks" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T10_SimpleCrossroad_FourWayJunctionLinks" methodname="T10_SimpleCrossroad_FourWayJunctionLinks" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="36228744" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000892" asserts="0">
+              <test-case id="1052" name="T10_SimpleCrossroad_FourWayJunctionLinks" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T10_SimpleCrossroad_FourWayJunctionLinks" methodname="T10_SimpleCrossroad_FourWayJunctionLinks" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1188596777" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.000929" asserts="0">
                 <properties>
                   <property name="Description" value="T-10: 4-way orthogonal intersection links all legal incoming and outgoing lane pairs" />
                 </properties>
               </test-case>
-              <test-case id="1051" name="T12_GradeSeparation_NoJunctionAcrossLayers" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T12_GradeSeparation_NoJunctionAcrossLayers" methodname="T12_GradeSeparation_NoJunctionAcrossLayers" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1772971988" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.001286" asserts="0">
+              <test-case id="1051" name="T12_GradeSeparation_NoJunctionAcrossLayers" fullname="Project.Tests.EditMode.SyntheticFixtureTests.T12_GradeSeparation_NoJunctionAcrossLayers" methodname="T12_GradeSeparation_NoJunctionAcrossLayers" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1485464366" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.001329" asserts="0">
                 <properties>
                   <property name="Description" value="T-12: Grade separation enforces bridge layer=1 and ground road layer=0 do not connect" />
                 </properties>
               </test-case>
-              <test-case id="1054" name="TrafficGraphBaker_BannedTurn_RestrictedInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_BannedTurn_RestrictedInBlob" methodname="TrafficGraphBaker_BannedTurn_RestrictedInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1079095729" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.013815" asserts="0">
+              <test-case id="1054" name="TrafficGraphBaker_BannedTurn_RestrictedInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_BannedTurn_RestrictedInBlob" methodname="TrafficGraphBaker_BannedTurn_RestrictedInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1578540164" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.013875" asserts="0">
                 <properties>
                   <property name="Description" value="M4-03 / T-09: TrafficGraphBaker prunes banned turn connections in unmanaged Blob" />
                 </properties>
               </test-case>
-              <test-case id="1055" name="TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" methodname="TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1041595999" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000860" asserts="0">
+              <test-case id="1055" name="TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" methodname="TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="826774461" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.000925" asserts="0">
                 <properties>
                   <property name="Description" value="M4-03 / T-12: TrafficGraphBaker preserves grade separation between bridge and ground in Blob" />
                 </properties>
               </test-case>
-              <test-case id="1053" name="TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" methodname="TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1360515548" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:37Z" duration="0.000856" asserts="0">
+              <test-case id="1053" name="TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" fullname="Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" methodname="TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob" classname="Project.Tests.EditMode.SyntheticFixtureTests" runstate="Runnable" seed="1858685531" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.000851" asserts="0">
                 <properties>
                   <property name="Description" value="M4-03 / T-04 / T-05: TrafficGraphBaker compiles unmanaged Blob with strict one-way flow" />
                 </properties>
               </test-case>
             </test-suite>
-            <test-suite type="TestFixture" id="1056" name="TrafficBenchmarkTests" fullname="Project.Tests.EditMode.TrafficBenchmarkTests" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:39Z" duration="1.784480" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <test-suite type="TestFixture" id="1056" name="TrafficBenchmarkTests" fullname="Project.Tests.EditMode.TrafficBenchmarkTests" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="1.696511" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
               <properties>
                 <property name="Category" value="Benchmark" />
               </properties>
-              <test-case id="1057" name="Benchmark_050_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_050_Vehicles" methodname="Benchmark_050_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="1921774850" result="Passed" start-time="2026-11-11 20:59:37Z" end-time="2026-11-11 20:59:38Z" duration="0.675958" asserts="0">
+              <test-case id="1057" name="Benchmark_050_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_050_Vehicles" methodname="Benchmark_050_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="1318107168" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:55Z" duration="0.646142" asserts="0">
                 <properties>
                   <property name="Description" value="M6-03: Baseline stress benchmark under 50 active vehicle agents" />
                 </properties>
                 <output><![CDATA[[TrafficSimulationManager] Simulation initialized successfully: 50 vehicles spawned, 0 signals active.
-[BENCHMARK] 50 Vehicles | Mean: 0.3507 ms (2851.3 FPS) | P95: 0.4352 ms | GC: 0 KB/f | Throughput: 142564.9 veh/s
+[BENCHMARK] 50 Vehicles | Mean: 0.3663 ms (2729.9 FPS) | P95: 0.5047 ms | GC: 0 KB/f | Throughput: 136494.7 veh/s
 ]]></output>
               </test-case>
-              <test-case id="1058" name="Benchmark_100_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_100_Vehicles" methodname="Benchmark_100_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="1373653441" result="Passed" start-time="2026-11-11 20:59:38Z" end-time="2026-11-11 20:59:38Z" duration="0.552259" asserts="0">
+              <test-case id="1058" name="Benchmark_100_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_100_Vehicles" methodname="Benchmark_100_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="359485117" result="Passed" start-time="2026-11-12 02:42:55Z" end-time="2026-11-12 02:42:56Z" duration="0.520106" asserts="0">
                 <properties>
                   <property name="Description" value="M6-03: Medium load benchmark under 100 active vehicle agents" />
                 </properties>
                 <output><![CDATA[[TrafficSimulationManager] Simulation initialized successfully: 100 vehicles spawned, 0 signals active.
-[BENCHMARK] 100 Vehicles | Mean: 0.3629 ms (2755.6 FPS) | P95: 0.4528 ms | GC: 0 KB/f | Throughput: 275559.9 veh/s
+[BENCHMARK] 100 Vehicles | Mean: 0.3521 ms (2840 FPS) | P95: 0.4745 ms | GC: 0 KB/f | Throughput: 283997.7 veh/s
 ]]></output>
               </test-case>
-              <test-case id="1059" name="Benchmark_500_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_500_Vehicles" methodname="Benchmark_500_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="1773040905" result="Passed" start-time="2026-11-11 20:59:38Z" end-time="2026-11-11 20:59:39Z" duration="0.551974" asserts="0">
+              <test-case id="1059" name="Benchmark_500_Vehicles" fullname="Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_500_Vehicles" methodname="Benchmark_500_Vehicles" classname="Project.Tests.EditMode.TrafficBenchmarkTests" runstate="Runnable" seed="32537109" result="Passed" start-time="2026-11-12 02:42:56Z" end-time="2026-11-12 02:42:56Z" duration="0.525484" asserts="0">
                 <properties>
                   <property name="Description" value="M6-03: High stress benchmark under 500 active vehicle agents" />
                 </properties>
                 <output><![CDATA[[TrafficSimulationManager] Simulation initialized successfully: 500 vehicles spawned, 0 signals active.
-[BENCHMARK] 500 Vehicles | Mean: 0.3761 ms (2659 FPS) | P95: 0.4515 ms | GC: 0 KB/f | Throughput: 1329476.1 veh/s
+[BENCHMARK] 500 Vehicles | Mean: 0.3847 ms (2599.4 FPS) | P95: 0.5076 ms | GC: 0 KB/f | Throughput: 1299697.2 veh/s
 [TrafficBenchmarkTests] Benchmark results saved to: C:\Users\ducnq\Code\new-project\UnityProject\TestResults\benchmark_results.json
 Executing cleanup for: Unity.PerformanceTesting.Editor.TestRunBuilder
 ]]></output>

@@ -15,6 +15,7 @@ namespace Project.Runtime.MapData
         public double OriginLatitude;
         public double OriginLongitude;
         public double OriginElevation;
+        public float RadiusMeters;
         public float ScaleCorrection = 1.0f;
         public Bounds BoundingBoxLocal;
         public int SegmentCount;

@@ -1,92 +1,522 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 using Project.Runtime.MapData;
+using Project.Runtime.Traffic;
 
 namespace Project.Editor
 {
     /// <summary>
-    /// Editor Window for generating and inspecting procedural road geometry from canonical RoadNetworkData (F-08).
+    /// Editor Window for configuring center coordinates (lat/lon), radius, Overpass API import,
+    /// local OSM parsing, and generating procedural road meshes, colliders, and NavMesh (F-01, F-08).
     /// </summary>
     public class RoadNetworkEditorWindow : EditorWindow
     {
-        private RoadNetworkAsset _networkAsset;
-        private RoadGeometryGenerator _generator;
-        private bool _generateColliders = true;
-        private bool _generateMarkings = true;
-        private bool _generateJunctions = true;
-        private bool _bakeNavMesh = true;
-        private float _meshSpacing = 5.0f;
-        private Vector2 _scrollPos;
+        private struct LocationPreset
+        {
+            public string Name;
+            public double Latitude;
+            public double Longitude;
+            public float Radius;
 
-        [MenuItem("OSM2Unity/Road Geometry Generator")]
+            public LocationPreset(string name, double lat, double lon, float radius)
+            {
+                Name = name;
+                Latitude = lat;
+                Longitude = lon;
+                Radius = radius;
+            }
+        }
+
+        private static readonly LocationPreset[] Presets = new[]
+        {
+            new LocationPreset("Custom Coordinates...", 21.028511, 105.854444, 500f),
+            new LocationPreset("Hà Nội — Hồ Hoàn Kiếm", 21.028511, 105.854444, 500f),
+            new LocationPreset("Hà Nội — Ngã Tư Sở (Nút giao nhiều tầng)", 21.003112, 105.820123, 600f),
+            new LocationPreset("TP. Hồ Chí Minh — Chợ Bến Thành / Vòng xoay", 10.772535, 106.698032, 500f),
+            new LocationPreset("Đà Nẵng — Cầu Rồng", 16.061100, 108.223900, 500f),
+            new LocationPreset("Paris — Arc de Triomphe (Roundabout)", 48.873792, 2.295028, 450f),
+            new LocationPreset("Aachen — RWTH Campus (OSM2Unity Base)", 50.778800, 6.064500, 500f),
+            new LocationPreset("Tokyo — Shibuya Crossing", 35.659500, 139.700500, 400f),
+            new LocationPreset("New York — Times Square", 40.758000, -73.985500, 450f)
+        };
+
+        private static string[] _presetNames;
+
+        // Input Source Mode
+        private int _inputMode = 0; // 0: GPS Coordinates & Radius, 1: Local OSM XML File, 2: Road Network Asset
+        private readonly string[] _inputModeTabs = new[]
+        {
+            "GPS & Radius (Overpass)",
+            "Local OSM File",
+            "Saved Asset"
+        };
+
+        // Coordinates & Radius (F-01)
+        [SerializeField] private double _latitude = 21.028511;
+        [SerializeField] private double _longitude = 105.854444;
+        [SerializeField] private float _radiusMeters = 500.0f;
+        [SerializeField] private int _selectedPresetIndex = 1;
+        [SerializeField] private bool _forceRefresh = false;
+        [SerializeField] private bool _includeBuildings = false;
+
+        // Local File Mode
+        [SerializeField] private string _localFilePath = "";
+
+        // Saved Asset Mode
+        [SerializeField] private RoadNetworkAsset _networkAsset;
+
+        // Active Parsed Model
+        private RoadNetworkData _currentData;
+
+        // Generation Options (F-02, F-07)
+        private RoadGeometryGenerator _generator;
+        [SerializeField] private bool _generateColliders = true;
+        [SerializeField] private bool _generateMarkings = true;
+        [SerializeField] private bool _generateJunctions = true;
+        [SerializeField] private bool _bakeNavMesh = true;
+        [SerializeField] private float _meshSpacing = 5.0f;
+
+        private LocalOsmCache _cache;
+        private Vector2 _scrollPos;
+        private bool _isBusy = false;
+
+        [MenuItem("OSM2Unity/Road Geometry Generator", false, 10)]
         public static void OpenWindow()
         {
             var window = GetWindow<RoadNetworkEditorWindow>("Road Geometry");
-            window.minSize = new Vector2(360, 420);
+            window.minSize = new Vector2(420, 520);
             window.Show();
         }
 
         private void OnEnable()
         {
             _generator = new RoadGeometryGenerator();
+            _cache = new LocalOsmCache();
+
+            if (_presetNames == null)
+            {
+                _presetNames = new string[Presets.Length];
+                for (int i = 0; i < Presets.Length; i++)
+                {
+                    _presetNames[i] = Presets[i].Name;
+                }
+            }
         }
 
         private void OnGUI()
         {
             _scrollPos = EditorGUILayout.BeginScrollView(_scrollPos);
 
+            EditorGUILayout.Space(6);
+            EditorGUILayout.LabelField("OSM2Unity Road Geometry Generator", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Nhập tọa độ trung tâm (Lat/Lon) và bán kính (Radius) để tải dữ liệu OpenStreetMap hoặc chọn file cục bộ, sinh lưới đường 3D, vạch kẻ làn và bake NavMesh.", MessageType.Info);
+
+            EditorGUILayout.Space(6);
+            _inputMode = GUILayout.Toolbar(_inputMode, _inputModeTabs, GUILayout.Height(26));
             EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Procedural Road Geometry (M3)", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Generates road meshes, colliders, and markings from canonical RoadNetworkData adhering to exact widths, lane counts, and vertical grade layers.", MessageType.Info);
 
-            EditorGUILayout.Space(8);
-            _networkAsset = (RoadNetworkAsset)EditorGUILayout.ObjectField("Road Network Asset", _networkAsset, typeof(RoadNetworkAsset), false);
-
-            EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("Generation Options", EditorStyles.boldLabel);
-            _generateColliders = EditorGUILayout.Toggle("Generate MeshColliders", _generateColliders);
-            _generateMarkings = EditorGUILayout.Toggle("Generate Lane Markings", _generateMarkings);
-            _generateJunctions = EditorGUILayout.Toggle("Generate Junctions", _generateJunctions);
-            _bakeNavMesh = EditorGUILayout.Toggle("Bake NavMesh (F-07)", _bakeNavMesh);
-            _meshSpacing = EditorGUILayout.Slider("Mesh Spacing (m)", _meshSpacing, 2.0f, 20.0f);
-
-            EditorGUILayout.Space(12);
-
-            EditorGUI.BeginDisabledGroup(_networkAsset == null || _networkAsset.Data == null);
-            if (GUILayout.Button("Generate Road Geometry", GUILayout.Height(36)))
+            switch (_inputMode)
             {
-                Generate();
-            }
-            EditorGUI.EndDisabledGroup();
-
-            EditorGUILayout.Space(4);
-            if (GUILayout.Button("Clear Generated Roads", GUILayout.Height(28)))
-            {
-                RoadGeometryGenerator.Clear();
-                EditorUtility.DisplayDialog("Clear", "Cleared all generated road network objects.", "OK");
+                case 0:
+                    DrawCoordinatesPanel();
+                    break;
+                case 1:
+                    DrawLocalFilePanel();
+                    break;
+                case 2:
+                    DrawAssetPanel();
+                    break;
             }
 
-            if (_networkAsset != null && _networkAsset.Data != null)
-            {
-                EditorGUILayout.Space(12);
-                EditorGUILayout.LabelField("Dataset Summary", EditorStyles.boldLabel);
-                var meta = _networkAsset.Data.Metadata;
-                EditorGUILayout.LabelField("Segments:", _networkAsset.Data.Segments.Count.ToString());
-                EditorGUILayout.LabelField("Lanes:", _networkAsset.Data.Lanes.Count.ToString());
-                EditorGUILayout.LabelField("Junctions:", _networkAsset.Data.Junctions.Count.ToString());
-                EditorGUILayout.LabelField("Restrictions:", _networkAsset.Data.Restrictions.Count.ToString());
-                if (meta != null)
-                {
-                    EditorGUILayout.LabelField("Origin Lat/Lon:", $"{meta.OriginLatitude:F6}, {meta.OriginLongitude:F6}");
-                }
-            }
+            EditorGUILayout.Space(10);
+            DrawGenerationOptionsPanel();
+
+            EditorGUILayout.Space(10);
+            DrawActionButtons();
+
+            EditorGUILayout.Space(10);
+            DrawDataSummaryPanel();
 
             EditorGUILayout.EndScrollView();
         }
 
+        private void DrawCoordinatesPanel()
+        {
+            EditorGUILayout.LabelField("1. Geographic Area & Coordinates (F-01)", EditorStyles.boldLabel);
+
+            // Preset Selector
+            EditorGUI.BeginChangeCheck();
+            int newPreset = EditorGUILayout.Popup("Location Preset", _selectedPresetIndex, _presetNames);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _selectedPresetIndex = newPreset;
+                if (_selectedPresetIndex > 0 && _selectedPresetIndex < Presets.Length)
+                {
+                    _latitude = Presets[_selectedPresetIndex].Latitude;
+                    _longitude = Presets[_selectedPresetIndex].Longitude;
+                    _radiusMeters = Presets[_selectedPresetIndex].Radius;
+                    GUI.FocusControl(null);
+                }
+            }
+
+            EditorGUILayout.Space(4);
+
+            // Latitude Input
+            EditorGUI.BeginChangeCheck();
+            _latitude = EditorGUILayout.DoubleField("Center Latitude (°)", _latitude);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _selectedPresetIndex = 0; // Set to custom
+            }
+
+            // Longitude Input
+            EditorGUI.BeginChangeCheck();
+            _longitude = EditorGUILayout.DoubleField("Center Longitude (°)", _longitude);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _selectedPresetIndex = 0;
+            }
+
+            // Radius Input
+            EditorGUI.BeginChangeCheck();
+            _radiusMeters = EditorGUILayout.Slider("Radius (Meters)", _radiusMeters, 100.0f, 3000.0f);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _selectedPresetIndex = 0;
+            }
+
+            // Quick Radius buttons
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.PrefixLabel("Quick Radius");
+            if (GUILayout.Button("250m", EditorStyles.miniButtonLeft)) { _radiusMeters = 250f; _selectedPresetIndex = 0; }
+            if (GUILayout.Button("500m", EditorStyles.miniButtonMid)) { _radiusMeters = 500f; _selectedPresetIndex = 0; }
+            if (GUILayout.Button("1000m", EditorStyles.miniButtonMid)) { _radiusMeters = 1000f; _selectedPresetIndex = 0; }
+            if (GUILayout.Button("1500m", EditorStyles.miniButtonRight)) { _radiusMeters = 1500f; _selectedPresetIndex = 0; }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(4);
+            _forceRefresh = EditorGUILayout.Toggle("Force Refresh (Bypass Cache)", _forceRefresh);
+            _includeBuildings = EditorGUILayout.Toggle("Include Building Footprints", _includeBuildings);
+
+            // Cache status
+            if (_cache != null)
+            {
+                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings);
+                bool hasCache = _cache.HasValidCache(req);
+                if (hasCache)
+                {
+                    EditorGUILayout.HelpBox("✓ Local Cache: Đã có sẵn file OSM trong cache (tải tức thì & hoạt động offline).", MessageType.Info);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox("🌐 Sẽ tải dữ liệu bản đồ trực tiếp từ Overpass API và lưu vào cache.", MessageType.None);
+                }
+            }
+
+            EditorGUILayout.Space(6);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUI.BeginDisabledGroup(_isBusy);
+            if (GUILayout.Button("Fetch OSM from Overpass", GUILayout.Height(30)))
+            {
+                FetchFromOverpass(andGenerate: false);
+            }
+            if (GUILayout.Button("Fetch & Generate All-in-One", GUILayout.Height(30)))
+            {
+                FetchFromOverpass(andGenerate: true);
+            }
+            EditorGUI.EndDisabledGroup();
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawLocalFilePanel()
+        {
+            EditorGUILayout.LabelField("1. Local OpenStreetMap XML File", EditorStyles.boldLabel);
+
+            EditorGUILayout.BeginHorizontal();
+            _localFilePath = EditorGUILayout.TextField("OSM File Path", _localFilePath);
+            if (GUILayout.Button("Browse...", GUILayout.Width(70)))
+            {
+                string path = EditorUtility.OpenFilePanel("Select OSM XML File", "Assets", "osm,xml");
+                if (!string.IsNullOrEmpty(path))
+                {
+                    _localFilePath = path;
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(4);
+            EditorGUILayout.LabelField("Quick Golden Synthetic Fixtures:", EditorStyles.miniBoldLabel);
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Crossroad (T-10)", EditorStyles.miniButtonLeft)) LoadSyntheticFixture("simple_crossroad.osm");
+            if (GUILayout.Button("Oneway -1 (T-05)", EditorStyles.miniButtonMid)) LoadSyntheticFixture("oneway_reverse.osm");
+            if (GUILayout.Button("Banned Turn (T-09)", EditorStyles.miniButtonMid)) LoadSyntheticFixture("banned_turn.osm");
+            if (GUILayout.Button("Multi-lane (T-06)", EditorStyles.miniButtonMid)) LoadSyntheticFixture("multilane_split.osm");
+            if (GUILayout.Button("Bridge Layer (T-12)", EditorStyles.miniButtonRight)) LoadSyntheticFixture("grade_separation.osm");
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(6);
+            EditorGUI.BeginDisabledGroup(string.IsNullOrEmpty(_localFilePath) || !File.Exists(_localFilePath) || _isBusy);
+            if (GUILayout.Button("Parse Local OSM File", GUILayout.Height(30)))
+            {
+                ParseLocalFile(_localFilePath, andGenerate: false);
+            }
+            EditorGUI.EndDisabledGroup();
+        }
+
+        private void DrawAssetPanel()
+        {
+            EditorGUILayout.LabelField("1. Existing RoadNetworkAsset", EditorStyles.boldLabel);
+            _networkAsset = (RoadNetworkAsset)EditorGUILayout.ObjectField("Road Network Asset", _networkAsset, typeof(RoadNetworkAsset), false);
+
+            if (_networkAsset != null && _networkAsset.Data != null)
+            {
+                _currentData = _networkAsset.Data;
+                if (_networkAsset.Data.Metadata != null)
+                {
+                    _latitude = _networkAsset.Data.Metadata.OriginLatitude;
+                    _longitude = _networkAsset.Data.Metadata.OriginLongitude;
+                    _radiusMeters = _networkAsset.Data.Metadata.RadiusMeters > 0 ? _networkAsset.Data.Metadata.RadiusMeters : _radiusMeters;
+                }
+            }
+        }
+
+        private void DrawGenerationOptionsPanel()
+        {
+            EditorGUILayout.LabelField("2. Procedural Road & NavMesh Options", EditorStyles.boldLabel);
+            _generateColliders = EditorGUILayout.Toggle("Generate MeshColliders", _generateColliders);
+            _generateMarkings = EditorGUILayout.Toggle("Generate Lane Markings", _generateMarkings);
+            _generateJunctions = EditorGUILayout.Toggle("Generate Junction Surfaces", _generateJunctions);
+            _bakeNavMesh = EditorGUILayout.Toggle("Bake NavMesh (F-07)", _bakeNavMesh);
+            _meshSpacing = EditorGUILayout.Slider("Ribbon Spacing (m)", _meshSpacing, 2.0f, 20.0f);
+        }
+
+        private void DrawActionButtons()
+        {
+            EditorGUILayout.LabelField("3. Execution & Scene Actions", EditorStyles.boldLabel);
+
+            EditorGUI.BeginDisabledGroup(_currentData == null || _isBusy);
+            GUI.backgroundColor = new Color(0.35f, 0.75f, 0.35f);
+            if (GUILayout.Button("Generate Road Geometry", GUILayout.Height(36)))
+            {
+                Generate();
+            }
+            GUI.backgroundColor = Color.white;
+            EditorGUI.EndDisabledGroup();
+
+            EditorGUILayout.Space(4);
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Clear Generated Roads", GUILayout.Height(28)))
+            {
+                RoadGeometryGenerator.Clear();
+                EditorUtility.DisplayDialog("Clear", "Đã xóa toàn bộ lưới đường được sinh trong Scene.", "OK");
+            }
+
+            if (GUILayout.Button("Open Demo Scene", GUILayout.Height(28)))
+            {
+                string demoPath = "Assets/Project/Scenes/TrafficSimulationDemo.unity";
+                if (File.Exists(Path.Combine(Application.dataPath, "Project/Scenes/TrafficSimulationDemo.unity")))
+                {
+                    UnityEditor.SceneManagement.EditorSceneManager.OpenScene(demoPath);
+                }
+                else
+                {
+                    EditorUtility.DisplayDialog("Demo Scene", $"Scene not found at {demoPath}", "OK");
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawDataSummaryPanel()
+        {
+            if (_currentData == null)
+            {
+                EditorGUILayout.HelpBox("Chưa có dữ liệu bản đồ nào được nạp. Hãy nhập tọa độ và nhấn 'Fetch OSM' hoặc chọn file OSM.", MessageType.Warning);
+                return;
+            }
+
+            EditorGUILayout.LabelField("4. Loaded Road Network Summary", EditorStyles.boldLabel);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+
+            var meta = _currentData.Metadata;
+            if (meta != null)
+            {
+                EditorGUILayout.LabelField("Center Coordinates:", $"{meta.OriginLatitude:F6}°, {meta.OriginLongitude:F6}°");
+                EditorGUILayout.LabelField("Radius:", $"{meta.RadiusMeters:F0} m");
+                if (!string.IsNullOrEmpty(meta.SourceHash))
+                {
+                    EditorGUILayout.LabelField("Source Hash:", meta.SourceHash.Substring(0, Math.Min(16, meta.SourceHash.Length)) + "...");
+                }
+            }
+            else
+            {
+                EditorGUILayout.LabelField("Center Coordinates:", $"{_latitude:F6}°, {_longitude:F6}°");
+                EditorGUILayout.LabelField("Radius:", $"{_radiusMeters:F0} m");
+            }
+
+            EditorGUILayout.LabelField("Total Segments:", _currentData.Segments.Count.ToString());
+            EditorGUILayout.LabelField("Total Lanes:", _currentData.Lanes.Count.ToString());
+            EditorGUILayout.LabelField("Total Junctions:", _currentData.Junctions.Count.ToString());
+            EditorGUILayout.LabelField("Turn Restrictions:", _currentData.Restrictions.Count.ToString());
+
+            EditorGUILayout.Space(4);
+            if (GUILayout.Button("Save RoadNetworkData as Asset...", GUILayout.Height(24)))
+            {
+                SaveCurrentDataAsAsset();
+            }
+
+            EditorGUILayout.EndVertical();
+        }
+
+        private void FetchFromOverpass(bool andGenerate)
+        {
+            var request = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, false, "Default", _forceRefresh);
+
+            try
+            {
+                request.Validate();
+            }
+            catch (Exception ex)
+            {
+                EditorUtility.DisplayDialog("Tọa độ không hợp lệ", ex.Message, "OK");
+                return;
+            }
+
+            _isBusy = true;
+            EditorUtility.DisplayProgressBar("Overpass API", $"Đang chuẩn bị tải dữ liệu bản đồ ({_latitude:F4}, {_longitude:F4}, R={_radiusMeters:F0}m)...", 0.1f);
+
+            var client = new OverpassClient(_cache);
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    string xml = await client.FetchOsmDataAsync(request);
+
+                    var parser = new OsmToRoadNetworkParser();
+                    var data = parser.Parse(xml, request);
+
+                    EditorApplication.delayCall += () =>
+                    {
+                        EditorUtility.ClearProgressBar();
+                        _isBusy = false;
+                        _currentData = data;
+                        Repaint();
+
+                        if (andGenerate)
+                        {
+                            Generate();
+                        }
+                        else
+                        {
+                            EditorUtility.DisplayDialog("Tải OSM Thành Công",
+                                $"Đã tải và phân tích dữ liệu OpenStreetMap thành công:\n\n" +
+                                $"- Tọa độ trung tâm: ({request.Latitude:F6}°, {request.Longitude:F6}°)\n" +
+                                $"- Bán kính: {request.RadiusMeters:F0} m\n" +
+                                $"- Số đoạn đường (Segments): {data.Segments.Count}\n" +
+                                $"- Số làn đường (Lanes): {data.Lanes.Count}\n" +
+                                $"- Số nút giao (Junctions): {data.Junctions.Count}\n\n" +
+                                $"Bây giờ bạn có thể nhấn 'Generate Road Geometry' để dựng mô hình 3D trong Scene.",
+                                "OK");
+                        }
+                    };
+                }
+                catch (Exception ex)
+                {
+                    EditorApplication.delayCall += () =>
+                    {
+                        EditorUtility.ClearProgressBar();
+                        _isBusy = false;
+                        EditorUtility.DisplayDialog("Lỗi Tải Overpass API",
+                            $"Không thể tải hoặc phân tích dữ liệu OSM từ Overpass API:\n\n{ex.Message}\n\n" +
+                            "Gợi ý: Kiểm tra kết nối Internet, thử giảm bán kính (Radius) hoặc chọn các Preset có sẵn.",
+                            "OK");
+                    };
+                }
+            });
+        }
+
+        private void ParseLocalFile(string path, bool andGenerate)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                EditorUtility.DisplayDialog("File không tồn tại", $"Không tìm thấy file: {path}", "OK");
+                return;
+            }
+
+            try
+            {
+                EditorUtility.DisplayProgressBar("Đọc File OSM", $"Đang phân tích file {Path.GetFileName(path)}...", 0.4f);
+
+                var parser = new OsmToRoadNetworkParser();
+                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters);
+                var data = parser.ParseFile(path, req);
+
+                _currentData = data;
+                if (_currentData.Metadata != null)
+                {
+                    _latitude = _currentData.Metadata.OriginLatitude;
+                    _longitude = _currentData.Metadata.OriginLongitude;
+                    _radiusMeters = _currentData.Metadata.RadiusMeters > 0 ? _currentData.Metadata.RadiusMeters : _radiusMeters;
+                }
+
+                EditorUtility.ClearProgressBar();
+                Repaint();
+
+                if (andGenerate)
+                {
+                    Generate();
+                }
+                else
+                {
+                    EditorUtility.DisplayDialog("Phân Tích Thành Công",
+                        $"Đã đọc thành công file {Path.GetFileName(path)}:\n\n" +
+                        $"- Số đoạn đường (Segments): {data.Segments.Count}\n" +
+                        $"- Số làn đường (Lanes): {data.Lanes.Count}\n" +
+                        $"- Số nút giao (Junctions): {data.Junctions.Count}\n\n" +
+                        $"Bây giờ bạn có thể nhấn 'Generate Road Geometry' để dựng mô hình 3D.",
+                        "OK");
+                }
+            }
+            catch (Exception ex)
+            {
+                EditorUtility.ClearProgressBar();
+                EditorUtility.DisplayDialog("Lỗi Phân Tích File", $"Lỗi khi đọc file OSM XML:\n\n{ex.Message}", "OK");
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private void LoadSyntheticFixture(string filename)
+        {
+            // Project root is parent of UnityProject
+            string assetsDir = Application.dataPath;
+            string unityProjectDir = Path.GetDirectoryName(assetsDir);
+            string projectRoot = Path.GetDirectoryName(unityProjectDir);
+            string fixturePath = Path.Combine(projectRoot, "TestData", "Synthetic", filename);
+
+            if (File.Exists(fixturePath))
+            {
+                _localFilePath = fixturePath;
+                ParseLocalFile(fixturePath, andGenerate: false);
+            }
+            else
+            {
+                EditorUtility.DisplayDialog("Không tìm thấy Fixture", $"Không tìm thấy fixture tại: {fixturePath}", "OK");
+            }
+        }
+
         private void Generate()
         {
-            if (_networkAsset == null || _networkAsset.Data == null) return;
+            if (_currentData == null)
+            {
+                EditorUtility.DisplayDialog("Thiếu Dữ Liệu", "Vui lòng tải hoặc phân tích dữ liệu OSM trước khi sinh hình học đường.", "OK");
+                return;
+            }
 
             if (_generator == null) _generator = new RoadGeometryGenerator();
             _generator.GenerateColliders = _generateColliders;
@@ -94,18 +524,58 @@ namespace Project.Editor
             _generator.GenerateJunctions = _generateJunctions;
             _generator.MeshSpacing = _meshSpacing;
 
-            var root = _generator.Generate(_networkAsset.Data);
-            if (root != null)
-            {
-                if (_bakeNavMesh)
-                {
-                    NavMeshRoadBaker.AddNavMeshSurfaceComponent(root);
-                }
+            EditorUtility.DisplayProgressBar("Sinh Lưới Đường", "Đang tạo lưới 3D, MeshColliders và vạch kẻ làn...", 0.5f);
 
-                Selection.activeGameObject = root;
-                EditorUtility.DisplayDialog("Generation Complete",
-                    $"Successfully generated road geometry:\n- {_networkAsset.Data.Segments.Count} segments\n- {_networkAsset.Data.Lanes.Count} lanes\n- {_networkAsset.Data.Junctions.Count} junctions",
-                    "OK");
+            try
+            {
+                var root = _generator.Generate(_currentData);
+                if (root != null)
+                {
+                    if (_bakeNavMesh)
+                    {
+                        EditorUtility.DisplayProgressBar("Bake NavMesh", "Đang tính toán NavMeshData trên mặt đường...", 0.8f);
+                        NavMeshRoadBaker.AddNavMeshSurfaceComponent(root);
+                    }
+
+                    Selection.activeGameObject = root;
+
+                    EditorUtility.ClearProgressBar();
+                    EditorUtility.DisplayDialog("Sinh Bản Đồ Thành Công",
+                        $"Đã sinh hoàn tất hệ thống đường bộ 3D:\n\n" +
+                        $"- Số đoạn đường (Segments): {_currentData.Segments.Count}\n" +
+                        $"- Số làn đường (Lanes): {_currentData.Lanes.Count}\n" +
+                        $"- Số nút giao (Junctions): {_currentData.Junctions.Count}\n" +
+                        $"- MeshColliders: {(_generateColliders ? "Bật" : "Tắt")}\n" +
+                        $"- Vạch kẻ làn: {(_generateMarkings ? "Bật" : "Tắt")}\n" +
+                        $"- NavMesh: {(_bakeNavMesh ? "Đã Bake" : "Tắt")}",
+                        "OK");
+                }
+            }
+            catch (Exception ex)
+            {
+                EditorUtility.ClearProgressBar();
+                EditorUtility.DisplayDialog("Lỗi Sinh Hình Học", $"Lỗi trong quá trình sinh lưới đường:\n\n{ex.Message}", "OK");
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private void SaveCurrentDataAsAsset()
+        {
+            if (_currentData == null) return;
+
+            string defaultName = $"RoadNetwork_Lat{_latitude:F4}_Lon{_longitude:F4}_R{_radiusMeters:F0}";
+            string path = EditorUtility.SaveFilePanelInProject("Lưu RoadNetworkAsset", defaultName, "asset", "Chọn vị trí lưu asset bản đồ");
+            if (!string.IsNullOrEmpty(path))
+            {
+                var asset = CreateInstance<RoadNetworkAsset>();
+                asset.Data = _currentData;
+                AssetDatabase.CreateAsset(asset, path);
+                AssetDatabase.SaveAssets();
+                _networkAsset = asset;
+                EditorUtility.DisplayDialog("Đã Lưu Asset", $"Đã lưu RoadNetworkAsset thành công tại:\n{path}", "OK");
             }
         }
     }
