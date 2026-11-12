@@ -27,3 +27,4 @@ sysinfo.txt
 *.stackdump
 CrashReports/
 ThirdParty/
+UnityProject/Assets/Project/Cache/

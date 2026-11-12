@@ -66,6 +66,28 @@ namespace Project.Editor
                 }
             }
 
+            if (data.Buildings != null)
+            {
+                foreach (var b in data.Buildings)
+                {
+                    if (b.OsmNodeIds == null || b.FootprintLocal == null) continue;
+                    int count = Mathf.Min(b.OsmNodeIds.Length, b.FootprintLocal.Length);
+                    for (int i = 0; i < count; i++)
+                    {
+                        ulong nodeId = b.OsmNodeIds[i];
+                        if (writtenNodes.Add(nodeId))
+                        {
+                            Vector3 pos = b.FootprintLocal[i];
+                            double nodeLat = originLat + (pos.z / 111320.0);
+                            double nodeLon = originLon + (pos.x / (111320.0 * Mathf.Cos((float)(originLat * Mathf.Deg2Rad))));
+                            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                                "  <node id=\"{0}\" lat=\"{1}\" lon=\"{2}\" version=\"1\"/>",
+                                nodeId, nodeLat, nodeLon));
+                        }
+                    }
+                }
+            }
+
             // 3. Ways
             foreach (var segment in data.Segments)
             {
@@ -122,6 +144,51 @@ namespace Project.Editor
                 }
 
                 sb.AppendLine("  </way>");
+            }
+
+            // 4. Buildings (F-02)
+            if (data.Buildings != null)
+            {
+                foreach (var b in data.Buildings)
+                {
+                    if (b.OsmNodeIds == null || b.OsmNodeIds.Length < 3) continue;
+
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "  <way id=\"{0}\" version=\"1\">", b.OsmWayId));
+
+                    foreach (var nodeId in b.OsmNodeIds)
+                    {
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "    <nd ref=\"{0}\"/>", nodeId));
+                    }
+
+                    // Ensure closed polygon
+                    if (b.OsmNodeIds.Length > 0 && b.OsmNodeIds[0] != b.OsmNodeIds[b.OsmNodeIds.Length - 1])
+                    {
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "    <nd ref=\"{0}\"/>", b.OsmNodeIds[0]));
+                    }
+
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "    <tag k=\"building\" v=\"{0}\"/>", string.IsNullOrEmpty(b.BuildingType) ? "yes" : b.BuildingType));
+
+                    if (!string.IsNullOrEmpty(b.Name))
+                    {
+                        sb.AppendLine($"    <tag k=\"name\" v=\"{System.Security.SecurityElement.Escape(b.Name)}\"/>");
+                    }
+
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "    <tag k=\"building:levels\" v=\"{0}\"/>", b.BuildingLevels));
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "    <tag k=\"height\" v=\"{0}\"/>", b.Height));
+
+                    if (!string.IsNullOrEmpty(b.RoofShape))
+                    {
+                        sb.AppendLine($"    <tag k=\"roof:shape\" v=\"{b.RoofShape}\"/>");
+                    }
+
+                    sb.AppendLine("  </way>");
+                }
             }
 
             sb.AppendLine("</osm>");

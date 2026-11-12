@@ -46,7 +46,12 @@ namespace Project.Tests.EditMode
             Assert.Greater(data.Segments.Count, 20, "Real snapshot should yield many drivable segments.");
             Assert.Greater(data.Lanes.Count, data.Segments.Count - 1, "Every segment should have at least one lane.");
             Assert.Greater(data.Junctions.Count, 5, "Old Quarter snapshot should contain junctions.");
+            Assert.Greater(data.Buildings.Count, 10, "Old Quarter snapshot should contain building polygons (F-02).");
             Assert.AreEqual(200f, data.Metadata.RadiusMeters, 0.01f);
+
+            var firstBuilding = data.Buildings[0];
+            Assert.Greater(firstBuilding.Height, 0f, "Building must have non-zero height.");
+            Assert.GreaterOrEqual(firstBuilding.FootprintLocal.Length, 3, "Building footprint must have at least 3 vertices.");
 
             foreach (var lane in data.Lanes)
             {
@@ -83,6 +88,20 @@ namespace Project.Tests.EditMode
                 var meshes = root.GetComponentsInChildren<MeshFilter>();
                 Assert.Greater(meshes.Length, 0);
                 Assert.IsTrue(meshes.All(m => m.sharedMesh != null && m.sharedMesh.vertexCount > 0), "Generated an empty mesh.");
+
+                // Verify 3D buildings generation under root
+                Transform buildingsParent = root.transform.Find("Buildings");
+                Assert.IsNotNull(buildingsParent, "Hierarchy must contain 'Buildings' parent under root.");
+                Assert.AreEqual(data.Buildings.Count, buildingsParent.childCount, "Every valid building should have a corresponding GameObject.");
+
+                var firstBuildingObj = buildingsParent.GetChild(0).gameObject;
+                var bldMesh = firstBuildingObj.GetComponent<MeshFilter>()?.sharedMesh;
+                Assert.IsNotNull(bldMesh, "Building must have a MeshFilter with mesh.");
+                Assert.AreEqual(2, bldMesh.subMeshCount, "Building mesh must have 2 submeshes: walls and roof.");
+                Assert.IsNotNull(firstBuildingObj.GetComponent<MeshCollider>(), "Building must have MeshCollider.");
+                var bldRenderer = firstBuildingObj.GetComponent<MeshRenderer>();
+                Assert.IsNotNull(bldRenderer, "Building must have MeshRenderer.");
+                Assert.AreEqual(2, bldRenderer.sharedMaterials.Length, "Building renderer must have 2 materials (wall, roof).");
             }
             finally
             {

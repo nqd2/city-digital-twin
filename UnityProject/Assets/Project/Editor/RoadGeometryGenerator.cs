@@ -26,6 +26,7 @@ namespace Project.Editor
         public bool GenerateColliders = true;
         public bool GenerateMarkings = true;
         public bool GenerateJunctions = true;
+        public bool GenerateBuildings = true;
         public float MeshSpacing = DefaultMeshSpacing;
 
         public RoadGeometryGenerator()
@@ -124,6 +125,9 @@ namespace Project.Editor
             var markingsParent = new GameObject("Markings");
             markingsParent.transform.SetParent(rootObj.transform, false);
 
+            var buildingsParent = new GameObject("Buildings");
+            buildingsParent.transform.SetParent(rootObj.transform, false);
+
             // Index lanes by segment ID
             var lanesBySegment = new Dictionary<long, List<CanonicalLane>>();
             foreach (var lane in data.Lanes)
@@ -150,6 +154,16 @@ namespace Project.Editor
                 {
                     GenerateJunctionSurface(junction, data, junctionsParent.transform);
                 }
+            }
+
+            // 3. Generate 3D Buildings (F-02)
+            if (GenerateBuildings && data.Buildings != null && data.Buildings.Count > 0)
+            {
+                var buildingGen = new BuildingGeometryGenerator
+                {
+                    GenerateColliders = GenerateColliders
+                };
+                buildingGen.GenerateBuildings(data.Buildings, buildingsParent.transform);
             }
 
             return rootObj;

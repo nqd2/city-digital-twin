@@ -252,6 +252,23 @@ namespace Project.Runtime.MapData
                             }
                         }
                     }
+                    else if (relTags.TryGetValue("type", out string mType) &&
+                             (mType.Equals("multipolygon", StringComparison.OrdinalIgnoreCase) || mType.Equals("building", StringComparison.OrdinalIgnoreCase)) &&
+                             relTags.ContainsKey("building"))
+                    {
+                        XmlNode outerNode = r.SelectSingleNode("member[@type='way' and @role='outer']");
+                        if (outerNode != null && ulong.TryParse(outerNode.Attributes?["ref"]?.Value, out ulong outerWayId))
+                        {
+                            var w = rawWays.Find(x => x.Id == outerWayId);
+                            if (w != null && !w.Tags.ContainsKey("building"))
+                            {
+                                foreach (var kvp in relTags)
+                                {
+                                    if (!w.Tags.ContainsKey(kvp.Key)) w.Tags[kvp.Key] = kvp.Value;
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -785,6 +802,76 @@ namespace Project.Runtime.MapData
 
                 network.Junctions.Add(junction);
             }
+
+            // 7. Parse building ways (F-02)
+            List<CanonicalBuilding> buildings = new List<CanonicalBuilding>();
+            foreach (var rawWay in rawWays)
+            {
+                if (!rawWay.Tags.TryGetValue("building", out string bldType) || string.IsNullOrEmpty(bldType) || bldType.Equals("no", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (rawWay.NodeRefs == null || rawWay.NodeRefs.Count < 3) continue;
+
+                var footprint = new List<Vector3>(rawWay.NodeRefs.Count);
+                var nodeIds = new List<ulong>(rawWay.NodeRefs.Count);
+
+                foreach (var refId in rawWay.NodeRefs)
+                {
+                    if (rawNodes.TryGetValue(refId, out RawOsmNode node))
+                    {
+                        footprint.Add(node.LocalPosition);
+                        nodeIds.Add(refId);
+                    }
+                }
+
+                if (footprint.Count < 3) continue;
+
+                // Remove closing node if duplicate so polygon is a clean simple loop
+                if (footprint.Count > 3 && Vector3.Distance(footprint[0], footprint[footprint.Count - 1]) < 0.1f)
+                {
+                    footprint.RemoveAt(footprint.Count - 1);
+                    nodeIds.RemoveAt(nodeIds.Count - 1);
+                }
+
+                if (footprint.Count < 3) continue;
+
+                float levels = 3.0f;
+                if (rawWay.Tags.TryGetValue("building:levels", out string lvlStr) && float.TryParse(lvlStr, NumberStyles.Float, CultureInfo.InvariantCulture, out float pLvl) && pLvl > 0)
+                {
+                    levels = pLvl;
+                }
+
+                float height = levels * 3.5f;
+                if (rawWay.Tags.TryGetValue("height", out string hStr) && float.TryParse(hStr, NumberStyles.Float, CultureInfo.InvariantCulture, out float pH) && pH > 0)
+                {
+                    height = pH;
+                }
+
+                string name = "";
+                if (rawWay.Tags.TryGetValue("name", out string nVal)) name = nVal;
+                else if (rawWay.Tags.TryGetValue("name:en", out string neVal)) name = neVal;
+                else if (rawWay.Tags.TryGetValue("name:vi", out string nvVal)) name = nvVal;
+
+                string roofShape = "flat";
+                if (rawWay.Tags.TryGetValue("roof:shape", out string rVal)) roofShape = rVal;
+
+                buildings.Add(new CanonicalBuilding
+                {
+                    OsmWayId = rawWay.Id,
+                    Name = name,
+                    BuildingType = bldType,
+                    BuildingLevels = levels,
+                    Height = height,
+                    RoofShape = roofShape,
+                    FootprintLocal = footprint.ToArray(),
+                    OsmNodeIds = nodeIds.ToArray()
+                });
+            }
+
+            network.Buildings = buildings;
+            network.Metadata.BuildingCount = buildings.Count;
 
             network.BuildIndexes();
             return network;

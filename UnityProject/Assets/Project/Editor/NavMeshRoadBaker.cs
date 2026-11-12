@@ -33,9 +33,12 @@ namespace Project.Editor
             {
                 if (mf == null || mf.sharedMesh == null) continue;
 
-                // Exclude visual markings or secondary non-drivable elements
+                // Exclude visual markings, buildings, or secondary non-drivable elements
                 Transform parent = mf.transform.parent;
-                if (parent != null && parent.name == "Markings") continue;
+                if (parent != null && (parent.name == "Markings" || parent.name == "Buildings" || (parent.parent != null && parent.parent.name == "Buildings")))
+                {
+                    continue;
+                }
 
                 var source = new NavMeshBuildSource
                 {

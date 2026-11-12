@@ -22,6 +22,7 @@ namespace Project.Runtime.MapData
         public int LaneCount;
         public int JunctionCount;
         public int RestrictionCount;
+        public int BuildingCount;
         public string AttributionNotice = "© OpenStreetMap contributors (ODbL)";
     }
 
@@ -38,6 +39,7 @@ namespace Project.Runtime.MapData
         public List<CanonicalLane> Lanes = new List<CanonicalLane>();
         public List<CanonicalJunction> Junctions = new List<CanonicalJunction>();
         public List<TurnRestriction> Restrictions = new List<TurnRestriction>();
+        public List<CanonicalBuilding> Buildings = new List<CanonicalBuilding>();
 
         // Fast runtime lookup dictionaries (populated via BuildIndexes)
         [NonSerialized] private Dictionary<long, CanonicalRoadSegment> _segmentMap;

@@ -108,6 +108,43 @@ namespace Project.Tests.EditMode
 
             _sampleData.Lanes.Add(lane1);
             _sampleData.Lanes.Add(lane2);
+
+            _sampleData.Buildings.Add(new CanonicalBuilding
+            {
+                OsmWayId = 5001,
+                Name = "Test Town Hall",
+                BuildingType = "civic",
+                Height = 12.0f,
+                BuildingLevels = 4,
+                RoofShape = "flat",
+                FootprintLocal = new Vector3[]
+                {
+                    new Vector3(10, 0, 10),
+                    new Vector3(30, 0, 10),
+                    new Vector3(30, 0, 30),
+                    new Vector3(10, 0, 30)
+                },
+                OsmNodeIds = new ulong[] { 501, 502, 503, 504 }
+            });
+
+            _sampleData.Buildings.Add(new CanonicalBuilding
+            {
+                OsmWayId = 5002,
+                Name = "Test Cottage",
+                BuildingType = "house",
+                Height = 6.0f,
+                BuildingLevels = 2,
+                RoofShape = "gabled",
+                FootprintLocal = new Vector3[]
+                {
+                    new Vector3(40, 0, 10),
+                    new Vector3(50, 0, 10),
+                    new Vector3(50, 0, 25),
+                    new Vector3(40, 0, 25)
+                },
+                OsmNodeIds = new ulong[] { 505, 506, 507, 508 }
+            });
+
             _sampleData.BuildIndexes();
         }
 
@@ -147,6 +184,35 @@ namespace Project.Tests.EditMode
             Assert.IsNotNull(meta1, "RoadSegmentMetadata must be attached.");
             Assert.AreEqual(101, meta1.SegmentId);
             Assert.AreEqual(10.5f, meta1.TotalWidth);
+
+            // Verify Buildings hierarchy
+            var buildingsTransform = root.transform.Find("Buildings");
+            Assert.IsNotNull(buildingsTransform, "Buildings parent transform must exist.");
+            Assert.AreEqual(2, buildingsTransform.childCount, "Must generate 2 building GameObjects.");
+
+            var bld1 = buildingsTransform.GetChild(0).gameObject;
+            var bld1Mf = bld1.GetComponent<MeshFilter>();
+            Assert.IsNotNull(bld1Mf, "Building must have MeshFilter.");
+            Assert.IsNotNull(bld1Mf.sharedMesh, "Building mesh must not be null.");
+            Assert.AreEqual(2, bld1Mf.sharedMesh.subMeshCount, "Building mesh must have 2 submeshes.");
+            Assert.IsNotNull(bld1.GetComponent<MeshCollider>(), "Building must have MeshCollider.");
+
+            var bld2 = buildingsTransform.GetChild(1).gameObject;
+            var bld2Mf = bld2.GetComponent<MeshFilter>();
+            Assert.IsNotNull(bld2Mf);
+            Assert.IsNotNull(bld2.GetComponent<MeshCollider>());
+        }
+
+        [Test]
+        public void Generate_WhenGenerateBuildingsDisabled_DoesNotSpawnBuildings()
+        {
+            _generator.GenerateBuildings = false;
+            var root = _generator.Generate(_sampleData);
+            Assert.IsNotNull(root);
+
+            var buildingsTransform = root.transform.Find("Buildings");
+            Assert.IsNotNull(buildingsTransform);
+            Assert.AreEqual(0, buildingsTransform.childCount, "Should not generate buildings when disabled.");
         }
 
         [Test]
@@ -209,11 +275,13 @@ namespace Project.Tests.EditMode
             Assert.IsTrue(osmXml.Contains("<node id=\"1\""));
             Assert.IsTrue(osmXml.Contains("<way id=\"1001\""));
             Assert.IsTrue(osmXml.Contains("k=\"highway\" v=\"primary\""));
+            Assert.IsTrue(osmXml.Contains("<way id=\"5001\""));
+            Assert.IsTrue(osmXml.Contains("k=\"building\""));
 
             var mapReader = RoadNetworkDataToMapReaderAdapter.CreateMapReader(_sampleData);
             Assert.IsNotNull(mapReader);
             Assert.IsNotNull(mapReader.bounds);
-            Assert.AreEqual(2, mapReader.ways.Count);
+            Assert.AreEqual(4, mapReader.ways.Count);
             Assert.GreaterOrEqual(mapReader.nodes.Count, 3);
         }
 

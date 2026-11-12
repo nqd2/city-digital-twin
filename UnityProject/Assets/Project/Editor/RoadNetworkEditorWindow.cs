@@ -60,7 +60,7 @@ namespace Project.Editor
         [SerializeField] private float _radiusMeters = 500.0f;
         [SerializeField] private int _selectedPresetIndex = 1;
         [SerializeField] private bool _forceRefresh = false;
-        [SerializeField] private bool _includeBuildings = false;
+        [SerializeField] private bool _includeBuildings = true;
 
         // Local File Mode
         [SerializeField] private string _localFilePath = "";
@@ -76,6 +76,7 @@ namespace Project.Editor
         [SerializeField] private bool _generateColliders = true;
         [SerializeField] private bool _generateMarkings = true;
         [SerializeField] private bool _generateJunctions = true;
+        [SerializeField] private bool _generateBuildings = true;
         [SerializeField] private bool _bakeNavMesh = true;
         [SerializeField] private float _meshSpacing = 5.0f;
 
@@ -309,6 +310,7 @@ namespace Project.Editor
             _generateColliders = EditorGUILayout.Toggle("Generate MeshColliders", _generateColliders);
             _generateMarkings = EditorGUILayout.Toggle("Generate Lane Markings", _generateMarkings);
             _generateJunctions = EditorGUILayout.Toggle("Generate Junction Surfaces", _generateJunctions);
+            _generateBuildings = EditorGUILayout.Toggle("Generate 3D Buildings (F-02)", _generateBuildings);
             _bakeNavMesh = EditorGUILayout.Toggle("Bake NavMesh (F-07)", _bakeNavMesh);
             _meshSpacing = EditorGUILayout.Slider("Ribbon Spacing (m)", _meshSpacing, 2.0f, 20.0f);
         }
@@ -380,6 +382,7 @@ namespace Project.Editor
             EditorGUILayout.LabelField("Total Lanes:", _currentData.Lanes.Count.ToString());
             EditorGUILayout.LabelField("Total Junctions:", _currentData.Junctions.Count.ToString());
             EditorGUILayout.LabelField("Turn Restrictions:", _currentData.Restrictions.Count.ToString());
+            EditorGUILayout.LabelField("Total Buildings:", (_currentData.Buildings?.Count ?? 0).ToString());
 
             EditorGUILayout.Space(4);
             if (GUILayout.Button("Save RoadNetworkData as Asset...", GUILayout.Height(24)))
@@ -451,7 +454,8 @@ namespace Project.Editor
                                 $"- Bán kính: {request.RadiusMeters:F0} m\n" +
                                 $"- Số đoạn đường (Segments): {data.Segments.Count}\n" +
                                 $"- Số làn đường (Lanes): {data.Lanes.Count}\n" +
-                                $"- Số nút giao (Junctions): {data.Junctions.Count}\n\n" +
+                                $"- Số nút giao (Junctions): {data.Junctions.Count}\n" +
+                                $"- Số tòa nhà (Buildings): {data.Buildings.Count}\n\n" +
                                 $"Bây giờ bạn có thể nhấn 'Generate Road Geometry' để dựng mô hình 3D trong Scene.",
                                 "OK");
                         }
@@ -555,7 +559,8 @@ namespace Project.Editor
                         $"Đã đọc thành công file {Path.GetFileName(path)}:\n\n" +
                         $"- Số đoạn đường (Segments): {data.Segments.Count}\n" +
                         $"- Số làn đường (Lanes): {data.Lanes.Count}\n" +
-                        $"- Số nút giao (Junctions): {data.Junctions.Count}\n\n" +
+                        $"- Số nút giao (Junctions): {data.Junctions.Count}\n" +
+                        $"- Số tòa nhà (Buildings): {data.Buildings.Count}\n\n" +
                         $"Bây giờ bạn có thể nhấn 'Generate Road Geometry' để dựng mô hình 3D.",
                         "OK");
                 }
@@ -602,9 +607,10 @@ namespace Project.Editor
             _generator.GenerateColliders = _generateColliders;
             _generator.GenerateMarkings = _generateMarkings;
             _generator.GenerateJunctions = _generateJunctions;
+            _generator.GenerateBuildings = _generateBuildings;
             _generator.MeshSpacing = _meshSpacing;
 
-            EditorUtility.DisplayProgressBar("Sinh Lưới Đường", "Đang tạo lưới 3D, MeshColliders và vạch kẻ làn...", 0.5f);
+            EditorUtility.DisplayProgressBar("Sinh Lưới Đường", "Đang tạo lưới 3D, tòa nhà, MeshColliders và vạch kẻ làn...", 0.5f);
 
             try
             {
@@ -621,10 +627,11 @@ namespace Project.Editor
 
                     EditorUtility.ClearProgressBar();
                     EditorUtility.DisplayDialog("Sinh Bản Đồ Thành Công",
-                        $"Đã sinh hoàn tất hệ thống đường bộ 3D:\n\n" +
+                        $"Đã sinh hoàn tất hệ thống đường bộ và kiến trúc 3D:\n\n" +
                         $"- Số đoạn đường (Segments): {_currentData.Segments.Count}\n" +
                         $"- Số làn đường (Lanes): {_currentData.Lanes.Count}\n" +
                         $"- Số nút giao (Junctions): {_currentData.Junctions.Count}\n" +
+                        $"- Số tòa nhà (Buildings): {(_generateBuildings ? $"{_currentData?.Buildings?.Count ?? 0} tòa nhà" : "Tắt")}\n" +
                         $"- MeshColliders: {(_generateColliders ? "Bật" : "Tắt")}\n" +
                         $"- Vạch kẻ làn: {(_generateMarkings ? "Bật" : "Tắt")}\n" +
                         $"- NavMesh: {(_bakeNavMesh ? "Đã Bake" : "Tắt")}",
