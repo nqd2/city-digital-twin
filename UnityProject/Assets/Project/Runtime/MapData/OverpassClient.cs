@@ -1,33 +1,110 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using UnityEngine;
 
 namespace Project.Runtime.MapData
 {
     /// <summary>
-    /// Resilient asynchronous Overpass API client for downloading OpenStreetMap XML data.
-    /// Handles mirror failover, rate limiting (HTTP 429), gateway timeouts (HTTP 504),
-    /// exponential backoff retry, and seamless integration with local disk cache (F-01).
+    /// Which remote service is used to acquire OSM XML for a GeoAreaRequest.
+    /// </summary>
+    public enum OsmDataSource
+    {
+        /// <summary>Try Overpass mirrors first (filtered, small payload); fall back to the official OSM API v0.6.</summary>
+        Auto = 0,
+        /// <summary>Overpass API mirrors only.</summary>
+        Overpass = 1,
+        /// <summary>Official OpenStreetMap API v0.6 <c>/map?bbox=</c> only (unfiltered, tiled when the area is too large).</summary>
+        OsmApi = 2
+    }
+
+    /// <summary>
+    /// Resilient asynchronous client for downloading OpenStreetMap XML data (F-01).
+    ///
+    /// Strategy:
+    ///  1. Local disk cache (offline / reproducible).
+    ///  2. Overpass mirrors — one fast attempt each; HTTP 429/5xx and connection errors skip to the next mirror
+    ///     instead of burning minutes on back-off against an overloaded server.
+    ///  3. Official OSM API v0.6 <c>/api/0.6/map?bbox=</c> fallback. The bbox is split into tiles when the
+    ///     server rejects it (node limit 50,000 / area limit 0.25 deg²) and the tiles are merged with ID dedup.
+    ///  4. Stale cache, then a single aggregated error describing every endpoint that failed.
     /// </summary>
     public class OverpassClient
     {
+        public const string UserAgent = "OSM2Unity-TrafficSim/1.0 (Unity Editor tool; +https://github.com/rwth-irt/osm2unity)";
+
         private static readonly string[] OverpassMirrors = new[]
         {
             "https://overpass-api.de/api/interpreter",
             "https://lz4.overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter"
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"
         };
+
+        private const string OsmApiMapEndpoint = "https://api.openstreetmap.org/api/0.6/map";
+
+        /// <summary>OSM API v0.6 rejects bbox requests larger than 0.25 square degrees.</summary>
+        private const double OsmApiMaxAreaDeg2 = 0.25;
+
+        /// <summary>Maximum recursive 2x2 splits when the OSM API reports too many nodes (4^3 = 64 tiles max).</summary>
+        private const int OsmApiMaxSplitDepth = 3;
 
         private readonly IOsmCache _cache;
         private readonly HttpClient _httpClient;
 
+        /// <summary>Data source policy. Default: Auto (Overpass, then OSM API).</summary>
+        public OsmDataSource Source { get; set; } = OsmDataSource.Auto;
+
+        /// <summary>Per-attempt timeout for Overpass mirrors.</summary>
+        public TimeSpan OverpassTimeout { get; set; } = TimeSpan.FromSeconds(25);
+
+        /// <summary>Per-tile timeout for the OSM API (unfiltered payloads are larger).</summary>
+        public TimeSpan OsmApiTimeout { get; set; } = TimeSpan.FromSeconds(90);
+
+        /// <summary>Endpoint that actually served the last successful request ("cache" when served from disk).</summary>
+        public string LastUsedEndpoint { get; private set; }
+
+        /// <summary>Optional human-readable status callback (invoked from a background thread).</summary>
+        public Action<string> StatusCallback { get; set; }
+
         public OverpassClient(IOsmCache cache = null, HttpClient httpClient = null)
         {
             _cache = cache ?? new LocalOsmCache();
-            _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            }
+            catch (Exception)
+            {
+                // Not supported on every scripting backend; the platform default is used instead.
+            }
+
+            if (httpClient != null)
+            {
+                _httpClient = httpClient;
+            }
+            else
+            {
+                var handler = new HttpClientHandler
+                {
+                    AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+                };
+                // Per-request timeouts are enforced with CancellationTokenSource.
+                _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+            }
+
+            // Both Overpass and the OSM API usage policies require an identifying User-Agent.
+            if (!_httpClient.DefaultRequestHeaders.Contains("User-Agent"))
+            {
+                _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+            }
         }
 
         /// <summary>
@@ -40,7 +117,7 @@ namespace Project.Runtime.MapData
             float queryRadius = Math.Max(request.RadiusMeters * 1.20f, request.RadiusMeters + 150.0f);
 
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("[out:xml][timeout:35];");
+            sb.AppendLine("[out:xml][timeout:25];");
             sb.AppendLine("(");
             sb.AppendLine(FormattableString.Invariant($"  way[\"highway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
             sb.AppendLine(FormattableString.Invariant($"  relation[\"type\"=\"restriction\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
@@ -59,78 +136,125 @@ namespace Project.Runtime.MapData
         }
 
         /// <summary>
+        /// Computes the WGS84 bounding box (minLon, minLat, maxLon, maxLat) circumscribing the request circle.
+        /// No extra buffer is needed for the OSM API: <c>/map</c> already returns every node of each way
+        /// that touches the bbox, so boundary ways are complete.
+        /// </summary>
+        public static void ComputeBoundingBox(GeoAreaRequest request, out double minLon, out double minLat, out double maxLon, out double maxLat)
+        {
+            const double metersPerDegLat = 111320.0;
+            double cosLat = Math.Max(0.01, Math.Cos(request.Latitude * Math.PI / 180.0));
+            double dLat = request.RadiusMeters / metersPerDegLat;
+            double dLon = request.RadiusMeters / (metersPerDegLat * cosLat);
+
+            minLat = Math.Max(-90.0, request.Latitude - dLat);
+            maxLat = Math.Min(90.0, request.Latitude + dLat);
+            minLon = Math.Max(-180.0, request.Longitude - dLon);
+            maxLon = Math.Min(180.0, request.Longitude + dLon);
+        }
+
+        /// <summary>
         /// Retrieves OSM XML data for the given request. Checks local cache first; if missing or forced,
-        /// fetches from Overpass API with retry/backoff, saves to cache, and returns raw XML.
+        /// fetches from the configured remote source(s), saves to cache, and returns raw XML.
         /// </summary>
         public async Task<string> FetchOsmDataAsync(GeoAreaRequest request, IProgress<float> progress = null, CancellationToken cancellationToken = default)
         {
             request.Validate();
+            var errors = new List<string>();
 
-            // 1. Check local cache first unless force refresh requested
+            // 1. Local cache first unless force refresh requested
             if (!request.ForceRefresh && _cache.TryGetCachedOsm(request, out string cachedXml))
             {
+                LastUsedEndpoint = "cache";
+                Status("Loaded OSM data from local cache.");
                 progress?.Report(1.0f);
                 return cachedXml;
             }
 
-            // 2. Build Overpass query
-            string query = BuildOverpassQuery(request);
-            progress?.Report(0.1f);
+            string xml = null;
 
-            string xmlContent = null;
-            Exception lastException = null;
-
-            // 3. Mirror rotation and retry loop
-            for (int mirrorIdx = 0; mirrorIdx < OverpassMirrors.Length; mirrorIdx++)
+            // 2. Overpass mirrors
+            if (Source != OsmDataSource.OsmApi)
             {
-                string endpoint = OverpassMirrors[mirrorIdx];
-                int maxRetries = 2;
+                xml = await TryOverpassAsync(request, progress, errors, cancellationToken).ConfigureAwait(false);
+            }
 
-                for (int attempt = 0; attempt <= maxRetries; attempt++)
+            // 3. Official OSM API v0.6 fallback
+            if (xml == null && Source != OsmDataSource.Overpass)
+            {
+                xml = await TryOsmApiAsync(request, progress, errors, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (xml != null)
+            {
+                _cache.SaveToCache(request, xml);
+                progress?.Report(1.0f);
+                return xml;
+            }
+
+            // 4. Stale cache fallback (ForceRefresh was requested but every endpoint failed)
+            if (_cache.TryGetCachedOsm(request, out string staleCache))
+            {
+                Debug.LogWarning("[OverpassClient] All remote sources failed; fell back to existing local cache.");
+                LastUsedEndpoint = "cache (stale)";
+                progress?.Report(1.0f);
+                return staleCache;
+            }
+
+            throw new HttpRequestException(
+                FormattableString.Invariant($"Could not download OSM data for ({request.Latitude:F5}, {request.Longitude:F5}, R={request.RadiusMeters:F0}m) from any source:\n - ") +
+                string.Join("\n - ", errors));
+        }
+
+        private async Task<string> TryOverpassAsync(GeoAreaRequest request, IProgress<float> progress, List<string> errors, CancellationToken ct)
+        {
+            string query = BuildOverpassQuery(request);
+
+            for (int i = 0; i < OverpassMirrors.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string endpoint = OverpassMirrors[i];
+                progress?.Report(0.05f + 0.35f * i / OverpassMirrors.Length);
+                Status($"Overpass: requesting {Host(endpoint)} ({i + 1}/{OverpassMirrors.Length})...");
+
+                using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-
+                    timeoutCts.CancelAfter(OverpassTimeout);
                     try
                     {
-                        progress?.Report(0.2f + (mirrorIdx * 0.2f) + (attempt * 0.1f));
-
                         using (var content = new StringContent("data=" + Uri.EscapeDataString(query), Encoding.UTF8, "application/x-www-form-urlencoded"))
+                        using (var response = await _httpClient.PostAsync(endpoint, content, timeoutCts.Token).ConfigureAwait(false))
                         {
-                            using (var response = await _httpClient.PostAsync(endpoint, content, cancellationToken).ConfigureAwait(false))
+                            int status = (int)response.StatusCode;
+                            if (!response.IsSuccessStatusCode)
                             {
-                                int statusCode = (int)response.StatusCode;
-
-                                // Success
-                                if (response.IsSuccessStatusCode)
-                                {
-                                    xmlContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-
-                                    // Verify that response actually contains valid OSM XML
-                                    if (!string.IsNullOrEmpty(xmlContent) && xmlContent.Contains("<osm"))
-                                    {
-                                        // Save to disk cache
-                                        _cache.SaveToCache(request, xmlContent);
-                                        progress?.Report(1.0f);
-                                        return xmlContent;
-                                    }
-                                    else
-                                    {
-                                        throw new InvalidOperationException($"Overpass returned HTTP 200 but body did not contain valid OSM XML. Length: {xmlContent?.Length ?? 0}");
-                                    }
-                                }
-
-                                // Rate-limiting (HTTP 429) or Gateway Timeout (HTTP 504) -> Back off
-                                if (statusCode == 429 || statusCode == 504 || statusCode == 502)
-                                {
-                                    int delayMs = (int)(Math.Pow(2, attempt) * 1000) + new System.Random().Next(200, 800);
-                                    Debug.LogWarning($"[OverpassClient] Mirror {endpoint} returned HTTP {statusCode}. Backing off {delayMs}ms (attempt {attempt + 1}/{maxRetries + 1})...");
-                                    await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
-                                    continue;
-                                }
-
-                                response.EnsureSuccessStatusCode();
+                                Fail(errors, endpoint, $"HTTP {status} {response.ReasonPhrase}");
+                                continue; // 429 / 5xx: an overloaded mirror will not recover within seconds
                             }
+
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (string.IsNullOrEmpty(body) || !body.Contains("<osm"))
+                            {
+                                Fail(errors, endpoint, $"HTTP 200 but body is not OSM XML (length {body?.Length ?? 0})");
+                                continue;
+                            }
+
+                            // Overpass reports query timeouts / memory exhaustion as HTTP 200 + <remark>; data is incomplete.
+                            int remarkIdx = body.IndexOf("<remark>", StringComparison.Ordinal);
+                            if (remarkIdx >= 0 && body.IndexOf("error", remarkIdx, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                Fail(errors, endpoint, "Overpass runtime error remark (incomplete result)");
+                                continue;
+                            }
+
+                            LastUsedEndpoint = endpoint;
+                            Status($"Overpass: received {body.Length / 1024} KB from {Host(endpoint)}.");
+                            return body;
                         }
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        Fail(errors, endpoint, $"timed out after {OverpassTimeout.TotalSeconds:F0}s");
                     }
                     catch (OperationCanceledException)
                     {
@@ -138,27 +262,209 @@ namespace Project.Runtime.MapData
                     }
                     catch (Exception ex)
                     {
-                        lastException = ex;
-                        Debug.LogWarning($"[OverpassClient] Request to {endpoint} failed (attempt {attempt + 1}): {ex.Message}");
+                        Fail(errors, endpoint, Describe(ex));
+                    }
+                }
+            }
 
-                        if (attempt < maxRetries)
+            return null;
+        }
+
+        private async Task<string> TryOsmApiAsync(GeoAreaRequest request, IProgress<float> progress, List<string> errors, CancellationToken ct)
+        {
+            ComputeBoundingBox(request, out double minLon, out double minLat, out double maxLon, out double maxLat);
+            Status("OSM API v0.6: downloading map bbox...");
+            progress?.Report(0.45f);
+
+            var tiles = new List<string>();
+            try
+            {
+                await FetchOsmApiBBoxAsync(minLon, minLat, maxLon, maxLat, 0, tiles, progress, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Fail(errors, OsmApiMapEndpoint, $"timed out after {OsmApiTimeout.TotalSeconds:F0}s");
+                return null;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Fail(errors, OsmApiMapEndpoint, Describe(ex));
+                return null;
+            }
+
+            LastUsedEndpoint = OsmApiMapEndpoint + (tiles.Count > 1 ? $" ({tiles.Count} tiles)" : "");
+            progress?.Report(0.9f);
+
+            if (tiles.Count == 1) return tiles[0];
+
+            Status($"OSM API v0.6: merging {tiles.Count} tiles...");
+            return MergeOsmDocuments(tiles, minLon, minLat, maxLon, maxLat);
+        }
+
+        private async Task FetchOsmApiBBoxAsync(double minLon, double minLat, double maxLon, double maxLat, int depth,
+            List<string> results, IProgress<float> progress, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            double area = (maxLon - minLon) * (maxLat - minLat);
+            bool mustSplit = area > OsmApiMaxAreaDeg2;
+
+            if (!mustSplit)
+            {
+                string url = string.Format(CultureInfo.InvariantCulture, "{0}?bbox={1:F6},{2:F6},{3:F6},{4:F6}",
+                    OsmApiMapEndpoint, minLon, minLat, maxLon, maxLat);
+
+                using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    timeoutCts.CancelAfter(OsmApiTimeout);
+                    using (var response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false))
+                    {
+                        int status = (int)response.StatusCode;
+
+                        if (response.IsSuccessStatusCode)
                         {
-                            int delayMs = (attempt + 1) * 1000;
-                            await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (string.IsNullOrEmpty(body) || !body.Contains("<osm"))
+                            {
+                                throw new InvalidOperationException($"OSM API returned HTTP 200 but body is not OSM XML (length {body?.Length ?? 0}).");
+                            }
+
+                            results.Add(body);
+                            Status($"OSM API v0.6: received tile {results.Count} ({body.Length / 1024} KB).");
+                            progress?.Report(Math.Min(0.85f, 0.45f + 0.05f * results.Count));
+                            return;
+                        }
+
+                        // HTTP 400: "You requested too many nodes (limit is 50000)" or area too large -> split
+                        if (status == 400 && depth < OsmApiMaxSplitDepth)
+                        {
+                            mustSplit = true;
+                        }
+                        else
+                        {
+                            string reason = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (reason != null && reason.Length > 200) reason = reason.Substring(0, 200);
+                            string hint = status == 509 || status == 429
+                                ? " (OSM API bandwidth/rate limit reached — wait a few minutes or use the local cache)"
+                                : status == 400 ? " (area too dense — reduce the radius)" : "";
+                            throw new HttpRequestException($"HTTP {status} {response.ReasonPhrase}: {reason?.Trim()}{hint}");
                         }
                     }
                 }
             }
 
-            // 4. Offline fallback if network fails but cache exists
-            if (_cache.TryGetCachedOsm(request, out string staleCache))
+            if (depth >= OsmApiMaxSplitDepth)
             {
-                Debug.LogWarning("[OverpassClient] Live query failed; successfully fell back to existing local cache.");
-                progress?.Report(1.0f);
-                return staleCache;
+                throw new InvalidOperationException("Requested area is too large for the OSM API even after tiling. Reduce the radius.");
             }
 
-            throw new HttpRequestException($"All Overpass mirrors failed to service the request for ({request.Latitude:F4}, {request.Longitude:F4}). Last error: {lastException?.Message}", lastException);
+            double midLon = (minLon + maxLon) * 0.5;
+            double midLat = (minLat + maxLat) * 0.5;
+            Status($"OSM API v0.6: area too dense, splitting into 4 tiles (depth {depth + 1})...");
+
+            await FetchOsmApiBBoxAsync(minLon, minLat, midLon, midLat, depth + 1, results, progress, ct).ConfigureAwait(false);
+            await FetchOsmApiBBoxAsync(midLon, minLat, maxLon, midLat, depth + 1, results, progress, ct).ConfigureAwait(false);
+            await FetchOsmApiBBoxAsync(minLon, midLat, midLon, maxLat, depth + 1, results, progress, ct).ConfigureAwait(false);
+            await FetchOsmApiBBoxAsync(midLon, midLat, maxLon, maxLat, depth + 1, results, progress, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Merges several OSM XML documents into one, de-duplicating nodes/ways/relations by ID
+        /// (elements shared across tile borders appear in more than one tile).
+        /// </summary>
+        public static string MergeOsmDocuments(IList<string> documents, double minLon, double minLat, double maxLon, double maxLat)
+        {
+            var merged = new XmlDocument();
+            merged.AppendChild(merged.CreateXmlDeclaration("1.0", "UTF-8", null));
+            XmlElement root = merged.CreateElement("osm");
+            root.SetAttribute("version", "0.6");
+            root.SetAttribute("generator", "OSM2Unity OverpassClient tile merge");
+            root.SetAttribute("copyright", "OpenStreetMap and contributors");
+            root.SetAttribute("license", "http://opendatacommons.org/licenses/odbl/1-0/");
+            merged.AppendChild(root);
+
+            XmlElement bounds = merged.CreateElement("bounds");
+            bounds.SetAttribute("minlat", minLat.ToString("F7", CultureInfo.InvariantCulture));
+            bounds.SetAttribute("minlon", minLon.ToString("F7", CultureInfo.InvariantCulture));
+            bounds.SetAttribute("maxlat", maxLat.ToString("F7", CultureInfo.InvariantCulture));
+            bounds.SetAttribute("maxlon", maxLon.ToString("F7", CultureInfo.InvariantCulture));
+            root.AppendChild(bounds);
+
+            var seen = new HashSet<string>();
+            var buckets = new Dictionary<string, List<XmlNode>>
+            {
+                { "node", new List<XmlNode>() },
+                { "way", new List<XmlNode>() },
+                { "relation", new List<XmlNode>() }
+            };
+
+            foreach (string xml in documents)
+            {
+                var doc = new XmlDocument();
+                doc.LoadXml(xml);
+                XmlNode osm = doc.SelectSingleNode("/osm");
+                if (osm == null) continue;
+
+                foreach (XmlNode child in osm.ChildNodes)
+                {
+                    if (child.NodeType != XmlNodeType.Element) continue;
+                    if (!buckets.TryGetValue(child.Name, out var list)) continue;
+
+                    string id = child.Attributes?["id"]?.Value;
+                    if (id == null || !seen.Add(child.Name + ":" + id)) continue;
+
+                    list.Add(merged.ImportNode(child, true));
+                }
+            }
+
+            foreach (string kind in new[] { "node", "way", "relation" })
+            {
+                foreach (XmlNode n in buckets[kind]) root.AppendChild(n);
+            }
+
+            return merged.OuterXml;
+        }
+
+        private void Fail(List<string> errors, string endpoint, string reason)
+        {
+            string line = $"{Host(endpoint)}: {reason}";
+            errors.Add(line);
+            Debug.LogWarning($"[OverpassClient] {line}");
+        }
+
+        private void Status(string message)
+        {
+            try
+            {
+                StatusCallback?.Invoke(message);
+            }
+            catch (Exception)
+            {
+                // Status reporting must never break the download.
+            }
+        }
+
+        private static string Host(string url)
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out Uri u) ? u.Host : url;
+        }
+
+        /// <summary>Flattens an exception chain so the real cause (DNS, TLS, connection reset) is visible.</summary>
+        private static string Describe(Exception ex)
+        {
+            var sb = new StringBuilder(ex.Message);
+            Exception inner = ex.InnerException;
+            int guard = 0;
+            while (inner != null && guard++ < 4)
+            {
+                sb.Append(" -> ").Append(inner.Message);
+                inner = inner.InnerException;
+            }
+            return sb.ToString();
         }
     }
 }

@@ -79,9 +79,23 @@ namespace Project.Editor
         [SerializeField] private bool _bakeNavMesh = true;
         [SerializeField] private float _meshSpacing = 5.0f;
 
+        // Remote data source (Auto = Overpass mirrors, then official OSM API v0.6)
+        [SerializeField] private OsmDataSource _dataSource = OsmDataSource.Auto;
+        private static readonly string[] DataSourceLabels = new[]
+        {
+            "Auto (Overpass → OSM API v0.6)",
+            "Overpass API only",
+            "OSM API v0.6 only (api.openstreetmap.org)"
+        };
+
         private LocalOsmCache _cache;
         private Vector2 _scrollPos;
         private bool _isBusy = false;
+
+        // Background download state (written from worker thread, read by EditorApplication.update)
+        private System.Threading.CancellationTokenSource _fetchCts;
+        private volatile float _fetchProgress;
+        private volatile string _fetchStatus = "";
 
         [MenuItem("OSM2Unity/Road Geometry Generator", false, 10)]
         public static void OpenWindow()
@@ -198,6 +212,7 @@ namespace Project.Editor
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.Space(4);
+            _dataSource = (OsmDataSource)EditorGUILayout.Popup("Data Source", (int)_dataSource, DataSourceLabels);
             _forceRefresh = EditorGUILayout.Toggle("Force Refresh (Bypass Cache)", _forceRefresh);
             _includeBuildings = EditorGUILayout.Toggle("Include Building Footprints", _includeBuildings);
 
@@ -212,14 +227,19 @@ namespace Project.Editor
                 }
                 else
                 {
-                    EditorGUILayout.HelpBox("🌐 Sẽ tải dữ liệu bản đồ trực tiếp từ Overpass API và lưu vào cache.", MessageType.None);
+                    string srcText = _dataSource == OsmDataSource.OsmApi
+                        ? "OSM API v0.6 (api.openstreetmap.org)"
+                        : _dataSource == OsmDataSource.Overpass
+                            ? "Overpass API"
+                            : "Overpass API (tự động chuyển sang OSM API v0.6 nếu Overpass quá tải)";
+                    EditorGUILayout.HelpBox($"🌐 Sẽ tải dữ liệu bản đồ từ {srcText} và lưu vào cache.", MessageType.None);
                 }
             }
 
             EditorGUILayout.Space(6);
             EditorGUILayout.BeginHorizontal();
             EditorGUI.BeginDisabledGroup(_isBusy);
-            if (GUILayout.Button("Fetch OSM from Overpass", GUILayout.Height(30)))
+            if (GUILayout.Button("Fetch OSM Data", GUILayout.Height(30)))
             {
                 FetchFromOverpass(andGenerate: false);
             }
@@ -385,23 +405,36 @@ namespace Project.Editor
             }
 
             _isBusy = true;
-            EditorUtility.DisplayProgressBar("Overpass API", $"Đang chuẩn bị tải dữ liệu bản đồ ({_latitude:F4}, {_longitude:F4}, R={_radiusMeters:F0}m)...", 0.1f);
+            _fetchProgress = 0.02f;
+            _fetchStatus = $"Đang chuẩn bị tải dữ liệu bản đồ ({_latitude:F4}, {_longitude:F4}, R={_radiusMeters:F0}m)...";
+            _fetchCts = new System.Threading.CancellationTokenSource();
+            var token = _fetchCts.Token;
+            EditorApplication.update -= UpdateFetchProgress;
+            EditorApplication.update += UpdateFetchProgress;
 
-            var client = new OverpassClient(_cache);
+            var client = new OverpassClient(_cache)
+            {
+                Source = _dataSource,
+                StatusCallback = msg => _fetchStatus = msg
+            };
 
             Task.Run(async () =>
             {
                 try
                 {
-                    string xml = await client.FetchOsmDataAsync(request);
+                    string xml = await client.FetchOsmDataAsync(request, new SyncProgress(p => _fetchProgress = p), token);
+
+                    _fetchStatus = $"Đang phân tích {xml.Length / 1024} KB dữ liệu OSM...";
+                    _fetchProgress = 0.95f;
+                    token.ThrowIfCancellationRequested();
 
                     var parser = new OsmToRoadNetworkParser();
                     var data = parser.Parse(xml, request);
+                    string usedEndpoint = client.LastUsedEndpoint;
 
                     EditorApplication.delayCall += () =>
                     {
-                        EditorUtility.ClearProgressBar();
-                        _isBusy = false;
+                        EndFetch();
                         _currentData = data;
                         Repaint();
 
@@ -413,6 +446,7 @@ namespace Project.Editor
                         {
                             EditorUtility.DisplayDialog("Tải OSM Thành Công",
                                 $"Đã tải và phân tích dữ liệu OpenStreetMap thành công:\n\n" +
+                                $"- Nguồn dữ liệu: {usedEndpoint}\n" +
                                 $"- Tọa độ trung tâm: ({request.Latitude:F6}°, {request.Longitude:F6}°)\n" +
                                 $"- Bán kính: {request.RadiusMeters:F0} m\n" +
                                 $"- Số đoạn đường (Segments): {data.Segments.Count}\n" +
@@ -423,19 +457,65 @@ namespace Project.Editor
                         }
                     };
                 }
+                catch (OperationCanceledException)
+                {
+                    EditorApplication.delayCall += () =>
+                    {
+                        EndFetch();
+                        Debug.Log("[RoadNetworkEditorWindow] OSM download cancelled by user. Existing scene was left untouched.");
+                    };
+                }
                 catch (Exception ex)
                 {
                     EditorApplication.delayCall += () =>
                     {
-                        EditorUtility.ClearProgressBar();
-                        _isBusy = false;
-                        EditorUtility.DisplayDialog("Lỗi Tải Overpass API",
-                            $"Không thể tải hoặc phân tích dữ liệu OSM từ Overpass API:\n\n{ex.Message}\n\n" +
-                            "Gợi ý: Kiểm tra kết nối Internet, thử giảm bán kính (Radius) hoặc chọn các Preset có sẵn.",
+                        EndFetch();
+                        EditorUtility.DisplayDialog("Lỗi Tải Dữ Liệu OSM",
+                            $"Không thể tải hoặc phân tích dữ liệu OSM:\n\n{ex.Message}\n\n" +
+                            "Gợi ý: Overpass thường xuyên quá tải — chọn Data Source = 'OSM API v0.6 only', " +
+                            "giảm bán kính (Radius), hoặc dùng tab 'Local OSM File'.",
                             "OK");
                     };
                 }
             });
+        }
+
+        /// <summary>IProgress that invokes synchronously (System.Progress posts to the captured context, which a worker thread lacks).</summary>
+        private sealed class SyncProgress : IProgress<float>
+        {
+            private readonly Action<float> _report;
+            public SyncProgress(Action<float> report) { _report = report; }
+            public void Report(float value) { _report(value); }
+        }
+
+        private void UpdateFetchProgress()
+        {
+            if (!_isBusy)
+            {
+                EditorApplication.update -= UpdateFetchProgress;
+                return;
+            }
+
+            if (EditorUtility.DisplayCancelableProgressBar("Tải dữ liệu OpenStreetMap", _fetchStatus ?? "", Mathf.Clamp01(_fetchProgress)))
+            {
+                _fetchStatus = "Đang hủy...";
+                _fetchCts?.Cancel();
+            }
+        }
+
+        private void EndFetch()
+        {
+            _isBusy = false;
+            EditorApplication.update -= UpdateFetchProgress;
+            EditorUtility.ClearProgressBar();
+            _fetchCts?.Dispose();
+            _fetchCts = null;
+        }
+
+        private void OnDisable()
+        {
+            _fetchCts?.Cancel();
+            EditorApplication.update -= UpdateFetchProgress;
         }
 
         private void ParseLocalFile(string path, bool andGenerate)
