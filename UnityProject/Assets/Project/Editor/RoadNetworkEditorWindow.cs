@@ -35,6 +35,9 @@ namespace Project.Editor
             new LocationPreset("Custom Coordinates...", 21.028511, 105.854444, 500f),
             new LocationPreset("Hà Nội — Hồ Hoàn Kiếm", 21.028511, 105.854444, 500f),
             new LocationPreset("Hà Nội — Ngã Tư Sở (Nút giao nhiều tầng)", 21.003112, 105.820123, 600f),
+            new LocationPreset("Hà Nội — ĐHBK Cổng Giải Phóng (Parabol)", 21.005099, 105.841615, 400f),
+            new LocationPreset("Hà Nội — ĐHBK Cổng Trần Đại Nghĩa", 21.005029, 105.845510, 400f),
+            new LocationPreset("Hà Nội — ĐHBK Cổng Đại Cồ Việt", 21.007471, 105.843570, 400f),
             new LocationPreset("TP. Hồ Chí Minh — Chợ Bến Thành / Vòng xoay", 10.772535, 106.698032, 500f),
             new LocationPreset("Đà Nẵng — Cầu Rồng", 16.061100, 108.223900, 500f),
             new LocationPreset("Paris — Arc de Triomphe (Roundabout)", 48.873792, 2.295028, 450f),
@@ -61,6 +64,7 @@ namespace Project.Editor
         [SerializeField] private int _selectedPresetIndex = 1;
         [SerializeField] private bool _forceRefresh = false;
         [SerializeField] private bool _includeBuildings = true;
+        [SerializeField] private bool _includeVegetation = true;
 
         // Local File Mode
         [SerializeField] private string _localFilePath = "";
@@ -77,7 +81,18 @@ namespace Project.Editor
         [SerializeField] private bool _generateMarkings = true;
         [SerializeField] private bool _generateJunctions = true;
         [SerializeField] private bool _generateBuildings = true;
+        [SerializeField] private bool _generateSidewalks = true;
+        [SerializeField] private bool _autoFillStreetBuildings = true;
+        [SerializeField] private bool _generateWater = true;
+        [SerializeField] private bool _generateLandAreas = true;
+        [SerializeField] private bool _generateTrees = true;
+        [SerializeField] private bool _generateGroundPlane = true;
+        [SerializeField] private BuildingStyleMode _buildingStyle = BuildingStyleMode.HanoiHybrid;
+        [SerializeField] private float _nightLights = 0.0f;
+        [SerializeField] private bool _applyHanoiSky = true;
         [SerializeField] private bool _bakeNavMesh = true;
+        [SerializeField] private bool _setupTrafficSimulation = true;
+        [SerializeField] private int _initialVehicleCount = 200;
         [SerializeField] private float _meshSpacing = 5.0f;
 
         // Remote data source (Auto = Overpass mirrors, then official OSM API v0.6)
@@ -111,7 +126,7 @@ namespace Project.Editor
             _generator = new RoadGeometryGenerator();
             _cache = new LocalOsmCache();
 
-            if (_presetNames == null)
+            if (_presetNames == null || _presetNames.Length != Presets.Length)
             {
                 _presetNames = new string[Presets.Length];
                 for (int i = 0; i < Presets.Length; i++)
@@ -216,11 +231,12 @@ namespace Project.Editor
             _dataSource = (OsmDataSource)EditorGUILayout.Popup("Data Source", (int)_dataSource, DataSourceLabels);
             _forceRefresh = EditorGUILayout.Toggle("Force Refresh (Bypass Cache)", _forceRefresh);
             _includeBuildings = EditorGUILayout.Toggle("Include Building Footprints", _includeBuildings);
+            _includeVegetation = EditorGUILayout.Toggle("Include Water, Parks & Vegetation (IRL)", _includeVegetation);
 
             // Cache status
             if (_cache != null)
             {
-                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings);
+                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, _includeVegetation);
                 bool hasCache = _cache.HasValidCache(req);
                 if (hasCache)
                 {
@@ -310,8 +326,38 @@ namespace Project.Editor
             _generateColliders = EditorGUILayout.Toggle("Generate MeshColliders", _generateColliders);
             _generateMarkings = EditorGUILayout.Toggle("Generate Lane Markings", _generateMarkings);
             _generateJunctions = EditorGUILayout.Toggle("Generate Junction Surfaces", _generateJunctions);
+            _generateSidewalks = EditorGUILayout.Toggle("Generate 3D Sidewalks & Kerbs (0.22m)", _generateSidewalks);
             _generateBuildings = EditorGUILayout.Toggle("Generate 3D Buildings (F-02)", _generateBuildings);
+            _generateWater = EditorGUILayout.Toggle("Generate Water Bodies (Lakes/Rivers)", _generateWater);
+            _generateLandAreas = EditorGUILayout.Toggle("Generate Parks, Grass & Plazas", _generateLandAreas);
+            _generateTrees = EditorGUILayout.Toggle("Generate 3D Urban Trees", _generateTrees);
+            _generateGroundPlane = EditorGUILayout.Toggle("Generate Base Ground Plane", _generateGroundPlane);
+
+            if (_generateBuildings)
+            {
+                EditorGUI.indentLevel++;
+                _buildingStyle = (BuildingStyleMode)EditorGUILayout.EnumPopup("Building Style", _buildingStyle);
+                EditorGUI.BeginDisabledGroup(_buildingStyle == BuildingStyleMode.LegacySolidColors);
+                _autoFillStreetBuildings = EditorGUILayout.Toggle("Auto-Fill Street Tube Houses", _autoFillStreetBuildings);
+                EditorGUI.BeginChangeCheck();
+                _nightLights = EditorGUILayout.Slider("Night Window Lights", _nightLights, 0.0f, 1.0f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    HanoiMaterialManager.SetNightLights(_nightLights);
+                }
+                EditorGUI.EndDisabledGroup();
+                EditorGUI.indentLevel--;
+            }
+
+            _applyHanoiSky = EditorGUILayout.Toggle("Apply Hanoi Sky & Lighting", _applyHanoiSky);
             _bakeNavMesh = EditorGUILayout.Toggle("Bake NavMesh (F-07)", _bakeNavMesh);
+            _setupTrafficSimulation = EditorGUILayout.Toggle("Setup Traffic Simulation", _setupTrafficSimulation);
+            if (_setupTrafficSimulation)
+            {
+                EditorGUI.indentLevel++;
+                _initialVehicleCount = EditorGUILayout.IntSlider("Initial Vehicle Count", _initialVehicleCount, 10, 2000);
+                EditorGUI.indentLevel--;
+            }
             _meshSpacing = EditorGUILayout.Slider("Ribbon Spacing (m)", _meshSpacing, 2.0f, 20.0f);
         }
 
@@ -383,6 +429,9 @@ namespace Project.Editor
             EditorGUILayout.LabelField("Total Junctions:", _currentData.Junctions.Count.ToString());
             EditorGUILayout.LabelField("Turn Restrictions:", _currentData.Restrictions.Count.ToString());
             EditorGUILayout.LabelField("Total Buildings:", (_currentData.Buildings?.Count ?? 0).ToString());
+            EditorGUILayout.LabelField("Water Bodies (Lakes/Rivers):", (_currentData.WaterBodies?.Count ?? 0).ToString());
+            EditorGUILayout.LabelField("Parks / Grass / Plazas:", (_currentData.LandAreas?.Count ?? 0).ToString());
+            EditorGUILayout.LabelField("OSM Trees:", (_currentData.Trees?.Count ?? 0).ToString());
 
             EditorGUILayout.Space(4);
             if (GUILayout.Button("Save RoadNetworkData as Asset...", GUILayout.Height(24)))
@@ -395,7 +444,7 @@ namespace Project.Editor
 
         private void FetchFromOverpass(bool andGenerate)
         {
-            var request = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, false, "Default", _forceRefresh);
+            var request = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, _includeVegetation, "Default", _forceRefresh);
 
             try
             {
@@ -607,8 +656,17 @@ namespace Project.Editor
             _generator.GenerateColliders = _generateColliders;
             _generator.GenerateMarkings = _generateMarkings;
             _generator.GenerateJunctions = _generateJunctions;
+            _generator.GenerateSidewalks = _generateSidewalks;
             _generator.GenerateBuildings = _generateBuildings;
+            _generator.AutoFillStreetBuildings = _autoFillStreetBuildings;
+            _generator.GenerateWater = _generateWater;
+            _generator.GenerateLandAreas = _generateLandAreas;
+            _generator.GenerateTrees = _generateTrees;
+            _generator.GenerateGroundPlane = _generateGroundPlane;
+            _generator.BuildingStyle = _buildingStyle;
             _generator.MeshSpacing = _meshSpacing;
+
+            HanoiMaterialManager.SetNightLights(_nightLights);
 
             EditorUtility.DisplayProgressBar("Sinh Lưới Đường", "Đang tạo lưới 3D, tòa nhà, MeshColliders và vạch kẻ làn...", 0.5f);
 
@@ -617,10 +675,21 @@ namespace Project.Editor
                 var root = _generator.Generate(_currentData);
                 if (root != null)
                 {
+                    if (_applyHanoiSky)
+                    {
+                        HanoiLighting.Apply(updateReflectionEnvironment: true);
+                    }
+
                     if (_bakeNavMesh)
                     {
                         EditorUtility.DisplayProgressBar("Bake NavMesh", "Đang tính toán NavMeshData trên mặt đường...", 0.8f);
                         NavMeshRoadBaker.AddNavMeshSurfaceComponent(root);
+                    }
+
+                    if (_setupTrafficSimulation)
+                    {
+                        EditorUtility.DisplayProgressBar("Thiết Lập Traffic Sim", "Đang gắn TrafficSimulationManager & HUD vào Scene...", 0.92f);
+                        SetupTrafficSimulationInScene(_currentData);
                     }
 
                     Selection.activeGameObject = root;
@@ -634,7 +703,8 @@ namespace Project.Editor
                         $"- Số tòa nhà (Buildings): {(_generateBuildings ? $"{_currentData?.Buildings?.Count ?? 0} tòa nhà" : "Tắt")}\n" +
                         $"- MeshColliders: {(_generateColliders ? "Bật" : "Tắt")}\n" +
                         $"- Vạch kẻ làn: {(_generateMarkings ? "Bật" : "Tắt")}\n" +
-                        $"- NavMesh: {(_bakeNavMesh ? "Đã Bake" : "Tắt")}",
+                        $"- NavMesh: {(_bakeNavMesh ? "Đã Bake" : "Tắt")}\n" +
+                        $"- Traffic Simulation: {(_setupTrafficSimulation ? $"Sẵn sàng ({_initialVehicleCount} xe — nhấn Play để chạy)" : "Tắt")}",
                         "OK");
                 }
             }
@@ -647,6 +717,84 @@ namespace Project.Editor
             {
                 EditorUtility.ClearProgressBar();
             }
+        }
+
+        private void SetupTrafficSimulationInScene(RoadNetworkData data)
+        {
+            const string generatedAssetPath = "Assets/Project/Scenes/GeneratedRoadNetwork.asset";
+            string dir = Path.GetDirectoryName(generatedAssetPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            RoadNetworkAsset asset = _networkAsset;
+            if (asset == null || string.IsNullOrEmpty(AssetDatabase.GetAssetPath(asset)))
+            {
+                asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(generatedAssetPath);
+                if (asset == null)
+                {
+                    asset = CreateInstance<RoadNetworkAsset>();
+                    asset.Data = data;
+                    AssetDatabase.CreateAsset(asset, generatedAssetPath);
+                }
+                else
+                {
+                    asset.Data = data;
+                    EditorUtility.SetDirty(asset);
+                }
+                AssetDatabase.SaveAssets();
+                _networkAsset = asset;
+            }
+            else if (asset.Data != data)
+            {
+                asset.Data = data;
+                EditorUtility.SetDirty(asset);
+                AssetDatabase.SaveAssets();
+            }
+
+            var manager = FindObjectOfType<TrafficSimulationManager>();
+            if (manager == null)
+            {
+                var go = new GameObject("TrafficSimulationManager");
+                manager = go.AddComponent<TrafficSimulationManager>();
+            }
+
+            manager.NetworkAsset = asset;
+            manager.VehicleCount = _initialVehicleCount;
+            manager.AutoStart = true;
+
+            var hud = manager.GetComponent<TrafficSimulationHud>();
+            if (hud == null)
+            {
+                hud = manager.gameObject.AddComponent<TrafficSimulationHud>();
+            }
+            hud.Manager = manager;
+
+            // Attach & frame Minecraft-style Viewer Controller on Main Camera
+            Camera mainCam = Camera.main ?? FindObjectOfType<Camera>();
+            if (mainCam == null)
+            {
+                var camObj = new GameObject("Main Camera");
+                camObj.tag = "MainCamera";
+                mainCam = camObj.AddComponent<Camera>();
+                mainCam.clearFlags = CameraClearFlags.Skybox;
+                mainCam.fieldOfView = 60f;
+                camObj.AddComponent<AudioListener>();
+            }
+
+            var viewer = mainCam.GetComponent<MinecraftViewerController>();
+            if (viewer == null)
+            {
+                viewer = mainCam.gameObject.AddComponent<MinecraftViewerController>();
+            }
+            viewer.TrafficManager = manager;
+            viewer.FrameNetworkData(data, ViewerPreset.Overview);
+            hud.Viewer = viewer;
+
+            EditorUtility.SetDirty(viewer);
+            EditorUtility.SetDirty(manager);
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(manager.gameObject.scene);
         }
 
         private void SaveCurrentDataAsAsset()

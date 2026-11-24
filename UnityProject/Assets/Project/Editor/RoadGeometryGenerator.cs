@@ -21,12 +21,87 @@ namespace Project.Editor
         private Material _dirtMat;
         private Material _pavementMat;
         private Material _cobblestoneMat;
-        private Material _markingMat;
+        private Material _yellowMarkingMat;
+        private Material _whiteMarkingMat;
+        private Material _edgeMarkingMat;
+
+        private sealed class RibbonMeshBuilder
+        {
+            public readonly List<Vector3> Vertices = new List<Vector3>(1024);
+            public readonly List<Vector3> Normals = new List<Vector3>(1024);
+            public readonly List<Vector2> Uvs = new List<Vector2>(1024);
+            public readonly List<int> Indices = new List<int>(1536);
+
+            public bool HasGeometry => Indices.Count > 0;
+
+            public void AddQuad(Vector3 bl, Vector3 br, Vector3 fl, Vector3 fr)
+            {
+                int baseIdx = Vertices.Count;
+                Vertices.Add(bl);
+                Vertices.Add(br);
+                Vertices.Add(fl);
+                Vertices.Add(fr);
+
+                Normals.Add(Vector3.up);
+                Normals.Add(Vector3.up);
+                Normals.Add(Vector3.up);
+                Normals.Add(Vector3.up);
+
+                Uvs.Add(new Vector2(0f, 0f));
+                Uvs.Add(new Vector2(1f, 0f));
+                Uvs.Add(new Vector2(0f, 1f));
+                Uvs.Add(new Vector2(1f, 1f));
+
+                // Unity left-handed clockwise winding facing +Y: (bl, fl, br) and (fl, fr, br)
+                Indices.Add(baseIdx);
+                Indices.Add(baseIdx + 2);
+                Indices.Add(baseIdx + 1);
+
+                Indices.Add(baseIdx + 2);
+                Indices.Add(baseIdx + 3);
+                Indices.Add(baseIdx + 1);
+            }
+
+            public GameObject BuildObject(string name, Transform parent, Material mat)
+            {
+                if (!HasGeometry) return null;
+
+                var go = new GameObject(name);
+                go.transform.SetParent(parent, false);
+
+                var mesh = new Mesh { name = $"{name}_Mesh" };
+                if (Vertices.Count > 65000)
+                {
+                    mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+                }
+                mesh.SetVertices(Vertices);
+                mesh.SetNormals(Normals);
+                mesh.SetUVs(0, Uvs);
+                mesh.SetTriangles(Indices, 0);
+                mesh.RecalculateBounds();
+
+                var mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = mesh;
+
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                return go;
+            }
+        }
 
         public bool GenerateColliders = true;
         public bool GenerateMarkings = true;
         public bool GenerateJunctions = true;
         public bool GenerateBuildings = true;
+        public bool GenerateSidewalks = true;
+        public bool AutoFillStreetBuildings = true;
+        public bool GenerateWater = true;
+        public bool GenerateLandAreas = true;
+        public bool GenerateTrees = true;
+        public bool GenerateGroundPlane = true;
+        public BuildingStyleMode BuildingStyle = BuildingStyleMode.HanoiHybrid;
         public float MeshSpacing = DefaultMeshSpacing;
 
         public RoadGeometryGenerator()
@@ -36,19 +111,46 @@ namespace Project.Editor
 
         private void InitializeMaterials()
         {
-            // Attempt to load upstream OSM2Unity materials from Resources
-            _asphaltMat = Resources.Load<Material>("Asphalt");
-            _dirtMat = Resources.Load<Material>("Dirt");
-            _pavementMat = Resources.Load<Material>("Pavement");
-            _cobblestoneMat = Resources.Load<Material>("Cobblestone");
-            _markingMat = Resources.Load<Material>("White");
+            HanoiMaterialManager.EnsureUrpPipelineActive();
+            bool isUrp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null;
 
-            // Fallback materials if Resources are not yet indexed
-            if (_asphaltMat == null) _asphaltMat = CreateFallbackMaterial("Road_Asphalt", new Color(0.2f, 0.2f, 0.22f));
-            if (_dirtMat == null) _dirtMat = CreateFallbackMaterial("Road_Dirt", new Color(0.45f, 0.35f, 0.25f));
-            if (_pavementMat == null) _pavementMat = CreateFallbackMaterial("Road_Pavement", new Color(0.6f, 0.6f, 0.6f));
-            if (_cobblestoneMat == null) _cobblestoneMat = CreateFallbackMaterial("Road_Cobblestone", new Color(0.5f, 0.5f, 0.52f));
-            if (_markingMat == null) _markingMat = CreateFallbackMaterial("Road_Marking", Color.white);
+            // Prefer Hanoi textured asphalt & sidewalk materials; fallback to Resources/procedural
+            _asphaltMat = HanoiMaterialManager.GetAsphaltMaterial() ?? LoadCompatibleResourceMat("Asphalt", isUrp, new Color(0.2f, 0.2f, 0.22f));
+            _dirtMat = LoadCompatibleResourceMat("Dirt", isUrp, new Color(0.45f, 0.35f, 0.25f));
+            _pavementMat = HanoiMaterialManager.GetSidewalkMaterial() ?? LoadCompatibleResourceMat("Pavement", isUrp, new Color(0.6f, 0.6f, 0.6f));
+            _cobblestoneMat = LoadCompatibleResourceMat("Cobblestone", isUrp, new Color(0.5f, 0.5f, 0.52f));
+
+            // QCVN 41:2019 flat-ribbon URP Unlit road marking materials
+            _yellowMarkingMat = CreateUnlitMarkingMaterial("RoadMarking_Yellow", new Color(0.95f, 0.76f, 0.10f, 1.0f));
+            _whiteMarkingMat = CreateUnlitMarkingMaterial("RoadMarking_White", new Color(0.95f, 0.96f, 0.97f, 1.0f));
+            _edgeMarkingMat = CreateUnlitMarkingMaterial("RoadMarking_Edge", new Color(0.85f, 0.87f, 0.91f, 1.0f));
+        }
+
+        private Material CreateUnlitMarkingMaterial(string name, Color color)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Unlit/Color")
+                ?? Shader.Find("Sprites/Default")
+                ?? Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Standard");
+            var mat = new Material(shader) { name = name };
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+            return mat;
+        }
+
+        private Material LoadCompatibleResourceMat(string resourceName, bool isUrp, Color fallbackColor)
+        {
+            var mat = Resources.Load<Material>(resourceName);
+            if (mat != null)
+            {
+                if (!isUrp || (mat.shader != null && !mat.shader.name.Equals("Standard", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return mat;
+                }
+                if (mat.HasProperty("_Color")) fallbackColor = mat.color;
+            }
+            return CreateFallbackMaterial($"Road_{resourceName}", fallbackColor);
         }
 
         private Material CreateFallbackMaterial(string name, Color color)
@@ -71,11 +173,11 @@ namespace Project.Editor
 
             if (root != null)
             {
-                // Clean up mesh filters and colliders to avoid asset leaks
+                // Clean up procedural mesh filters and colliders to avoid asset leaks (never destroy FBX/disk assets)
                 var meshFilters = root.GetComponentsInChildren<MeshFilter>(true);
                 foreach (var mf in meshFilters)
                 {
-                    if (mf != null && mf.sharedMesh != null)
+                    if (mf != null && mf.sharedMesh != null && !UnityEditor.AssetDatabase.Contains(mf.sharedMesh))
                     {
                         UnityEngine.Object.DestroyImmediate(mf.sharedMesh);
                     }
@@ -84,7 +186,7 @@ namespace Project.Editor
                 var colliders = root.GetComponentsInChildren<MeshCollider>(true);
                 foreach (var col in colliders)
                 {
-                    if (col != null && col.sharedMesh != null)
+                    if (col != null && col.sharedMesh != null && !UnityEditor.AssetDatabase.Contains(col.sharedMesh))
                     {
                         UnityEngine.Object.DestroyImmediate(col.sharedMesh);
                     }
@@ -140,11 +242,22 @@ namespace Project.Editor
                 list.Add(lane);
             }
 
-            // 1. Generate Road Segments
+            // 1. Generate Road Segments + batched QCVN 41:2019 boundary markings
+            var yellowMarkings = new RibbonMeshBuilder();
+            var whiteMarkings = new RibbonMeshBuilder();
+            var edgeMarkings = new RibbonMeshBuilder();
+
             foreach (var segment in data.Segments)
             {
                 lanesBySegment.TryGetValue(segment.SegmentId, out var segmentLanes);
-                GenerateRoadSegment(segment, segmentLanes, roadsParent.transform, markingsParent.transform);
+                GenerateRoadSegment(segment, segmentLanes, roadsParent.transform, yellowMarkings, whiteMarkings, edgeMarkings);
+            }
+
+            if (GenerateMarkings)
+            {
+                yellowMarkings.BuildObject("YellowCenterlines", markingsParent.transform, _yellowMarkingMat);
+                whiteMarkings.BuildObject("WhiteLaneDividers", markingsParent.transform, _whiteMarkingMat);
+                edgeMarkings.BuildObject("WhiteEdgeLines", markingsParent.transform, _edgeMarkingMat);
             }
 
             // 2. Generate Junction Surfaces
@@ -156,20 +269,67 @@ namespace Project.Editor
                 }
             }
 
+            // 2b. Generate Raised Sidewalks & Bevelled Kerbs
+            if (GenerateSidewalks)
+            {
+                var swGen = new SidewalkAndKerbGenerator
+                {
+                    GenerateColliders = GenerateColliders
+                };
+                swGen.Generate(data, rootObj.transform);
+            }
+
+            float buildingBaseY = GenerateSidewalks ? SidewalkAndKerbGenerator.KerbHeight : 0.0f;
+
             // 3. Generate 3D Buildings (F-02)
             if (GenerateBuildings && data.Buildings != null && data.Buildings.Count > 0)
             {
                 var buildingGen = new BuildingGeometryGenerator
                 {
-                    GenerateColliders = GenerateColliders
+                    GenerateColliders = GenerateColliders,
+                    StyleMode = BuildingStyle,
+                    BaseElevationY = buildingBaseY,
+                    RoadSegments = data.Segments
                 };
                 buildingGen.GenerateBuildings(data.Buildings, buildingsParent.transform);
+            }
+
+            // 4. Auto-fill empty street blocks with Hanoi tube-house rows
+            if (GenerateBuildings && AutoFillStreetBuildings && BuildingStyle != BuildingStyleMode.LegacySolidColors)
+            {
+                var infillGen = new StreetLotInfillGenerator();
+                infillGen.Generate(data, rootObj.transform, buildingBaseY, GenerateSidewalks);
+            }
+
+            // 5. Generate IRL Environment (Base Ground Plane, Water Bodies + Islands, Parks/Grass/Plazas, 3D Trees)
+            if (GenerateGroundPlane || GenerateWater || GenerateLandAreas || GenerateTrees)
+            {
+                var envGen = new EnvironmentGeometryGenerator
+                {
+                    GenerateGroundPlane = GenerateGroundPlane,
+                    GenerateWater = GenerateWater,
+                    GenerateLandAreas = GenerateLandAreas,
+                    GenerateColliders = GenerateColliders
+                };
+                GameObject envObj = envGen.Generate(data, rootObj.transform);
+
+                if (GenerateTrees && envObj != null)
+                {
+                    var treeGen = new TreeScatterGenerator();
+                    treeGen.Generate(data, envObj.transform);
+                }
             }
 
             return rootObj;
         }
 
-        private void GenerateRoadSegment(CanonicalRoadSegment segment, List<CanonicalLane> lanes, Transform roadsParent, Transform markingsParent)
+        private void GenerateRoadSegment(
+            CanonicalRoadSegment segment,
+            List<CanonicalLane> lanes,
+            Transform roadsParent,
+            RibbonMeshBuilder yellowMarkings,
+            RibbonMeshBuilder whiteMarkings,
+            RibbonMeshBuilder edgeMarkings)
         {
             if (segment.Polyline == null || segment.Polyline.Length < 2) return;
 
@@ -186,11 +346,12 @@ namespace Project.Editor
             var sampledPoints = SamplePolyline(segment.Polyline, MeshSpacing);
             if (sampledPoints.Count < 2) return;
 
-            // Determine widths
+            // Determine symmetric one-way vs per-direction two-way half-widths
             float halfWidth = segment.TotalWidth > 0 ? segment.TotalWidth * 0.5f : 3.5f;
-            float rightOffset = segment.ForwardWidth > 0 ? segment.ForwardWidth : halfWidth;
-            float leftOffset = segment.BackwardWidth > 0 ? segment.BackwardWidth : halfWidth;
-            float layerElevation = segment.Layer * LayerElevationStep;
+            float rightOffset = (segment.Oneway == OnewayType.TwoWay && segment.ForwardWidth > 0) ? segment.ForwardWidth : halfWidth;
+            float leftOffset = (segment.Oneway == OnewayType.TwoWay && segment.BackwardWidth > 0) ? segment.BackwardWidth : halfWidth;
+            float footpathLift = (segment.RoadClass == RoadClass.Footway || segment.RoadClass == RoadClass.Cycleway) ? 0.045f : 0f;
+            float layerElevation = segment.Layer * LayerElevationStep + footpathLift;
 
             var vertices = new List<Vector3>();
             var uvs = new List<Vector2>();
@@ -199,6 +360,10 @@ namespace Project.Editor
 
             Vector3 prevRight = Vector3.zero;
             Vector3 prevLeft = Vector3.zero;
+            Vector3 prevCenter = Vector3.zero;
+            float distAlong = 0f;
+            float uLeft = -leftOffset * 0.1f;
+            float uRight = rightOffset * 0.1f;
 
             for (int i = 0; i < sampledPoints.Count; i++)
             {
@@ -217,7 +382,7 @@ namespace Project.Editor
                     forward = (d1 + d2).normalized;
                 }
 
-                Vector3 rightNormal = Vector3.Cross(forward, Vector3.up).normalized;
+                Vector3 rightNormal = Vector3.Cross(Vector3.up, forward).normalized;
 
                 Vector3 rightPt = current + rightNormal * rightOffset;
                 Vector3 leftPt = current - rightNormal * leftOffset;
@@ -225,36 +390,38 @@ namespace Project.Editor
                 if (i > 0)
                 {
                     int baseIdx = vertices.Count;
+                    float segLen = Vector3.Distance(prevCenter, current);
+                    float vCoord0 = distAlong * 0.1f;
+                    distAlong += segLen;
+                    float vCoord1 = distAlong * 0.1f;
 
                     vertices.Add(prevLeft);
                     vertices.Add(prevRight);
                     vertices.Add(leftPt);
                     vertices.Add(rightPt);
 
-                    float vCoord0 = (i - 1) * 0.2f;
-                    float vCoord1 = i * 0.2f;
-
-                    uvs.Add(new Vector2(0f, vCoord0));
-                    uvs.Add(new Vector2(1f, vCoord0));
-                    uvs.Add(new Vector2(0f, vCoord1));
-                    uvs.Add(new Vector2(1f, vCoord1));
+                    uvs.Add(new Vector2(uLeft, vCoord0));
+                    uvs.Add(new Vector2(uRight, vCoord0));
+                    uvs.Add(new Vector2(uLeft, vCoord1));
+                    uvs.Add(new Vector2(uRight, vCoord1));
 
                     normals.Add(Vector3.up);
                     normals.Add(Vector3.up);
                     normals.Add(Vector3.up);
                     normals.Add(Vector3.up);
 
-                    // Triangle 1: 0, 1, 2 (prevLeft, prevRight, leftPt)
+                    // Triangle 1: 0, 2, 1 (prevLeft, leftPt, prevRight) — upward +Y clockwise
                     indices.Add(baseIdx);
-                    indices.Add(baseIdx + 1);
                     indices.Add(baseIdx + 2);
+                    indices.Add(baseIdx + 1);
 
-                    // Triangle 2: 1, 3, 2 (prevRight, rightPt, leftPt)
+                    // Triangle 2: 1, 2, 3 (prevRight, leftPt, rightPt) — upward +Y clockwise
                     indices.Add(baseIdx + 1);
-                    indices.Add(baseIdx + 3);
                     indices.Add(baseIdx + 2);
+                    indices.Add(baseIdx + 3);
                 }
 
+                prevCenter = current;
                 prevRight = rightPt;
                 prevLeft = leftPt;
             }
@@ -303,7 +470,7 @@ namespace Project.Editor
                 meta.BackwardLaneIds = segment.BackwardLaneIds != null ? new List<string>(segment.BackwardLaneIds) : new List<string>();
             }
 
-            // Populate cached lane centerlines for Gizmos & Markings
+            // Populate cached lane centerlines for Scene Gizmos
             if (lanes != null)
             {
                 foreach (var lane in lanes)
@@ -324,31 +491,226 @@ namespace Project.Editor
                         else
                             meta.CachedBackwardCenterlines.Add(elevatedCenterline);
                     }
+                }
+            }
 
-                    if (GenerateMarkings)
+            // Emit QCVN 41:2019 boundary markings (yellow centerlines, white dashed lane dividers, edge lines)
+            if (GenerateMarkings)
+            {
+                EmitSegmentBoundaryMarkings(segment, sampledPoints, layerElevation, yellowMarkings, whiteMarkings, edgeMarkings);
+            }
+        }
+
+        private void EmitSegmentBoundaryMarkings(
+            CanonicalRoadSegment segment,
+            List<Vector3> sampledPoints,
+            float layerElevation,
+            RibbonMeshBuilder yellowBuilder,
+            RibbonMeshBuilder whiteBuilder,
+            RibbonMeshBuilder edgeBuilder)
+        {
+            if (sampledPoints == null || sampledPoints.Count < 2) return;
+            if (segment.RoadClass == RoadClass.Pedestrian ||
+                segment.RoadClass == RoadClass.Footway ||
+                segment.RoadClass == RoadClass.Cycleway ||
+                segment.RoadClass == RoadClass.Track ||
+                segment.RoadClass == RoadClass.Other)
+            {
+                return;
+            }
+
+            float y = layerElevation + 0.025f;
+            float totalWidth = segment.TotalWidth > 0f ? segment.TotalWidth : 7.0f;
+            float halfWidth = totalWidth * 0.5f;
+
+            // Compute trimmed polyline (inset ends slightly so markings don't intrude into intersection boxes)
+            float totalLen = 0f;
+            for (int i = 1; i < sampledPoints.Count; i++)
+                totalLen += Vector3.Distance(sampledPoints[i - 1], sampledPoints[i]);
+
+            float endTrim = totalLen > 6.0f ? 1.2f : 0f;
+            float minDist = endTrim;
+            float maxDist = totalLen - endTrim;
+            if (maxDist <= minDist + 0.5f) return;
+
+            if (segment.Oneway == OnewayType.TwoWay)
+            {
+                if (segment.ForwardLaneCount > 0 && segment.BackwardLaneCount > 0)
+                {
+                    // Yellow centerline divider between opposing directions (QCVN 41:2019)
+                    if (segment.TotalLaneCount >= 4)
                     {
-                        GenerateLaneMarking(lane, elevatedCenterline, markingsParent);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, -0.11f, 0.10f, minDist, maxDist, dashed: false);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, +0.11f, 0.10f, minDist, maxDist, dashed: false);
+                    }
+                    else
+                    {
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, 0.0f, 0.14f, minDist, maxDist, dashed: false);
+                    }
+
+                    // White dashed lane dividers between same-direction lanes
+                    float fwdWidth = segment.ForwardWidth > 0f ? segment.ForwardWidth : halfWidth;
+                    float fwdLaneW = fwdWidth / segment.ForwardLaneCount;
+                    for (int k = 1; k < segment.ForwardLaneCount; k++)
+                    {
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, 0.12f, minDist, maxDist, dashed: true);
+                    }
+
+                    float bwdWidth = segment.BackwardWidth > 0f ? segment.BackwardWidth : halfWidth;
+                    float bwdLaneW = bwdWidth / segment.BackwardLaneCount;
+                    for (int k = 1; k < segment.BackwardLaneCount; k++)
+                    {
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, 0.12f, minDist, maxDist, dashed: true);
+                    }
+                }
+            }
+            else
+            {
+                // One-way road: white dashed lane dividers between lanes
+                int laneCount = segment.TotalLaneCount > 0
+                    ? segment.TotalLaneCount
+                    : Mathf.Max(segment.ForwardLaneCount, segment.BackwardLaneCount);
+                if (laneCount >= 2)
+                {
+                    float laneW = totalWidth / laneCount;
+                    for (int k = 1; k < laneCount; k++)
+                    {
+                        float offset = -halfWidth + k * laneW;
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, 0.12f, minDist, maxDist, dashed: true);
+                    }
+                }
+            }
+
+            // Solid white edge lines on major urban arterials (Primary/Secondary/Trunk/Motorway)
+            if (IsMajorArterial(segment.RoadClass) && totalWidth >= 5.0f)
+            {
+                float posEdge = (segment.Oneway == OnewayType.TwoWay && segment.ForwardWidth > 0f) ? segment.ForwardWidth : halfWidth;
+                float negEdge = (segment.Oneway == OnewayType.TwoWay && segment.BackwardWidth > 0f) ? segment.BackwardWidth : halfWidth;
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, 0.12f, minDist, maxDist, dashed: false);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, 0.12f, minDist, maxDist, dashed: false);
+            }
+        }
+
+        private static bool IsMajorArterial(RoadClass rc)
+        {
+            switch (rc)
+            {
+                case RoadClass.Motorway:
+                case RoadClass.MotorwayLink:
+                case RoadClass.Trunk:
+                case RoadClass.TrunkLink:
+                case RoadClass.Primary:
+                case RoadClass.PrimaryLink:
+                case RoadClass.Secondary:
+                case RoadClass.SecondaryLink:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void EmitRibbonLine(
+            RibbonMeshBuilder builder,
+            List<Vector3> sampledPoints,
+            float y,
+            float lateralOffset,
+            float lineWidth,
+            float minDist,
+            float maxDist,
+            bool dashed)
+        {
+            const float dashLen = 3.0f;
+            const float gapLen = 4.0f;
+            const float cycleLen = dashLen + gapLen;
+
+            float halfW = lineWidth * 0.5f;
+            int count = sampledPoints.Count;
+
+            // Precompute right vectors matching OsmToRoadNetworkParser.OffsetPolyline: Cross(up, forward) = Right
+            var centers = new Vector3[count];
+            var rights = new Vector3[count];
+            var cumDist = new float[count];
+
+            float accum = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0) accum += Vector3.Distance(sampledPoints[i - 1], sampledPoints[i]);
+                cumDist[i] = accum;
+
+                Vector3 fwd;
+                if (i == 0) fwd = sampledPoints[1] - sampledPoints[0];
+                else if (i == count - 1) fwd = sampledPoints[i] - sampledPoints[i - 1];
+                else fwd = (sampledPoints[i] - sampledPoints[i - 1]).normalized + (sampledPoints[i + 1] - sampledPoints[i]).normalized;
+
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.forward;
+                else fwd.Normalize();
+
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                rights[i] = right;
+
+                Vector3 pt = sampledPoints[i];
+                pt.y = y;
+                centers[i] = pt + right * lateralOffset;
+            }
+
+            for (int i = 0; i < count - 1; i++)
+            {
+                float d0 = cumDist[i];
+                float d1 = cumDist[i + 1];
+                float segLen = d1 - d0;
+                if (segLen < 0.01f) continue;
+
+                float clipStart = Mathf.Max(d0, minDist);
+                float clipEnd = Mathf.Min(d1, maxDist);
+                if (clipEnd <= clipStart + 0.01f) continue;
+
+                if (!dashed)
+                {
+                    EmitRibbonSubSegment(builder, centers[i], centers[i + 1], rights[i], rights[i + 1],
+                        (clipStart - d0) / segLen, (clipEnd - d0) / segLen, halfW);
+                }
+                else
+                {
+                    int firstCycle = Mathf.Max(0, Mathf.FloorToInt((clipStart - minDist) / cycleLen));
+                    int lastCycle = Mathf.FloorToInt((clipEnd - minDist) / cycleLen) + 1;
+                    for (int c = firstCycle; c <= lastCycle; c++)
+                    {
+                        float cycleStart = minDist + c * cycleLen;
+                        float dashS = Mathf.Max(clipStart, cycleStart);
+                        float dashE = Mathf.Min(clipEnd, cycleStart + dashLen);
+                        if (dashE > dashS + 0.05f)
+                        {
+                            EmitRibbonSubSegment(builder, centers[i], centers[i + 1], rights[i], rights[i + 1],
+                                (dashS - d0) / segLen, (dashE - d0) / segLen, halfW);
+                        }
                     }
                 }
             }
         }
 
-        private void GenerateLaneMarking(CanonicalLane lane, Vector3[] elevatedCenterline, Transform markingsParent)
+        private static void EmitRibbonSubSegment(
+            RibbonMeshBuilder builder,
+            Vector3 c0,
+            Vector3 c1,
+            Vector3 r0,
+            Vector3 r1,
+            float t0,
+            float t1,
+            float halfW)
         {
-            if (elevatedCenterline == null || elevatedCenterline.Length < 2) return;
+            Vector3 p0 = Vector3.Lerp(c0, c1, t0);
+            Vector3 p1 = Vector3.Lerp(c0, c1, t1);
+            Vector3 n0 = Vector3.Lerp(r0, r1, t0);
+            if (n0.sqrMagnitude > 1e-6f) n0.Normalize(); else n0 = r0;
+            Vector3 n1 = Vector3.Lerp(r0, r1, t1);
+            if (n1.sqrMagnitude > 1e-6f) n1.Normalize(); else n1 = r1;
 
-            var markingObj = new GameObject($"Marking_{lane.LaneId}");
-            markingObj.transform.SetParent(markingsParent, false);
-
-            var lr = markingObj.AddComponent<LineRenderer>();
-            lr.sharedMaterial = _markingMat;
-            lr.startWidth = 0.15f;
-            lr.endWidth = 0.15f;
-            lr.useWorldSpace = true;
-            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            lr.receiveShadows = false;
-            lr.positionCount = elevatedCenterline.Length;
-            lr.SetPositions(elevatedCenterline);
+            builder.AddQuad(
+                p0 - n0 * halfW,
+                p0 + n0 * halfW,
+                p1 - n1 * halfW,
+                p1 + n1 * halfW);
         }
 
         private void GenerateJunctionSurface(CanonicalJunction junction, RoadNetworkData data, Transform junctionsParent)
@@ -481,6 +843,10 @@ namespace Project.Editor
         {
             switch (roadClass)
             {
+                case RoadClass.Footway:
+                case RoadClass.Cycleway:
+                    return _pavementMat;
+
                 case RoadClass.LivingStreet:
                 case RoadClass.Pedestrian:
                     return _cobblestoneMat;

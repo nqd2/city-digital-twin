@@ -8,7 +8,6 @@ using Project.Editor;
 using Project.Runtime.MapData;
 using Project.Runtime.Traffic;
 using Unity.Collections;
-using Unity.Entities;
 
 namespace Project.Tests.EditMode
 {
@@ -47,6 +46,9 @@ namespace Project.Tests.EditMode
             Assert.Greater(data.Lanes.Count, data.Segments.Count - 1, "Every segment should have at least one lane.");
             Assert.Greater(data.Junctions.Count, 5, "Old Quarter snapshot should contain junctions.");
             Assert.Greater(data.Buildings.Count, 10, "Old Quarter snapshot should contain building polygons (F-02).");
+            Assert.GreaterOrEqual(data.WaterBodies.Count, 1, "Hoan Kiem snapshot must parse IRL water body (Hoan Kiem Lake).");
+            Assert.GreaterOrEqual(data.LandAreas.Count, 5, "Hoan Kiem snapshot must parse IRL parks, grass, and plazas.");
+            Assert.GreaterOrEqual(data.Trees.Count, 100, "Hoan Kiem snapshot must parse IRL natural=tree nodes.");
             Assert.AreEqual(200f, data.Metadata.RadiusMeters, 0.01f);
 
             var firstBuilding = data.Buildings[0];
@@ -68,15 +70,12 @@ namespace Project.Tests.EditMode
             Assert.AreEqual(0, report.ErrorCount, "Validator errors on real data:\n" +
                 string.Join("\n", report.Issues.Where(i => i.Severity == ValidationIssue.SeverityLevel.Error).Take(10)));
 
-            BlobAssetReference<TrafficGraphBlob> blob = TrafficGraphBaker.Bake(data, Allocator.Temp);
-            try
+            using (var graph = TrafficGraphBuilder.Build(data, Allocator.Temp))
             {
-                Assert.IsTrue(blob.IsCreated);
-                Assert.AreEqual(data.Lanes.Count, blob.Value.Lanes.Length);
-            }
-            finally
-            {
-                if (blob.IsCreated) blob.Dispose();
+                Assert.IsTrue(graph.IsCreated);
+                Assert.AreEqual(data.Lanes.Count, graph.Lanes.Length);
+                Assert.Greater(graph.Transitions.Length, 0, "Real snapshot should yield legal lane transitions.");
+                Assert.Greater(graph.TransitionCurvePoints.Length, 0, "Transitions should include Bezier curve points.");
             }
 
             var generator = new RoadGeometryGenerator();
@@ -102,6 +101,14 @@ namespace Project.Tests.EditMode
                 var bldRenderer = firstBuildingObj.GetComponent<MeshRenderer>();
                 Assert.IsNotNull(bldRenderer, "Building must have MeshRenderer.");
                 Assert.AreEqual(2, bldRenderer.sharedMaterials.Length, "Building renderer must have 2 materials (wall, roof).");
+
+                // Verify IRL Environment (BaseGroundPlane, Water, LandAreas, Trees)
+                Transform envParent = root.transform.Find("Environment");
+                Assert.IsNotNull(envParent, "Hierarchy must contain 'Environment' parent under root.");
+                Assert.IsNotNull(envParent.Find("BaseGroundPlane"), "Environment must include BaseGroundPlane.");
+                Assert.IsNotNull(envParent.Find("Water"), "Hoan Kiem snapshot must generate Environment/Water.");
+                Assert.IsNotNull(envParent.Find("LandAreas"), "Hoan Kiem snapshot must generate Environment/LandAreas.");
+                Assert.IsNotNull(envParent.Find("Trees"), "Hoan Kiem snapshot must generate Environment/Trees.");
             }
             finally
             {

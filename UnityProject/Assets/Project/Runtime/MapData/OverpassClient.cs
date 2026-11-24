@@ -1,13 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace Project.Runtime.MapData
 {
@@ -41,10 +46,13 @@ namespace Project.Runtime.MapData
 
         private static readonly string[] OverpassMirrors = new[]
         {
+            // Priority 1: VK Maps Overpass + Turbo (56 cores, 384GB RAM, no rate limit, fast & reliable)
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+            // Priority 2: Private.coffee Overpass + Turbo (formerly kumi.systems; 4x 20 cores, 256GB RAM)
+            "https://overpass.private.coffee/api/interpreter",
+            // Priority 3: FOSSGIS Main Overpass instance (often overloaded; keep as fallback)
             "https://overpass-api.de/api/interpreter",
-            "https://lz4.overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter",
-            "https://overpass.private.coffee/api/interpreter"
+            "https://lz4.overpass-api.de/api/interpreter"
         };
 
         private const string OsmApiMapEndpoint = "https://api.openstreetmap.org/api/0.6/map";
@@ -57,12 +65,14 @@ namespace Project.Runtime.MapData
 
         private readonly IOsmCache _cache;
         private readonly HttpClient _httpClient;
+        private readonly bool _hasCustomHttpClient;
+        private static string _cachedOsmApiIp;
 
         /// <summary>Data source policy. Default: Auto (Overpass, then OSM API).</summary>
         public OsmDataSource Source { get; set; } = OsmDataSource.Auto;
 
         /// <summary>Per-attempt timeout for Overpass mirrors.</summary>
-        public TimeSpan OverpassTimeout { get; set; } = TimeSpan.FromSeconds(25);
+        public TimeSpan OverpassTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
         /// <summary>Per-tile timeout for the OSM API (unfiltered payloads are larger).</summary>
         public TimeSpan OsmApiTimeout { get; set; } = TimeSpan.FromSeconds(90);
@@ -89,6 +99,7 @@ namespace Project.Runtime.MapData
             if (httpClient != null)
             {
                 _httpClient = httpClient;
+                _hasCustomHttpClient = true;
             }
             else
             {
@@ -98,12 +109,17 @@ namespace Project.Runtime.MapData
                 };
                 // Per-request timeouts are enforced with CancellationTokenSource.
                 _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+                _hasCustomHttpClient = false;
             }
 
             // Both Overpass and the OSM API usage policies require an identifying User-Agent.
             if (!_httpClient.DefaultRequestHeaders.Contains("User-Agent"))
             {
                 _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+            }
+            if (!_httpClient.DefaultRequestHeaders.Contains("Accept"))
+            {
+                _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/xml, text/xml, */*;q=0.8");
             }
         }
 
@@ -117,7 +133,7 @@ namespace Project.Runtime.MapData
             float queryRadius = Math.Max(request.RadiusMeters * 1.20f, request.RadiusMeters + 150.0f);
 
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("[out:xml][timeout:25];");
+            sb.AppendLine("[out:xml][timeout:30];");
             sb.AppendLine("(");
             sb.AppendLine(FormattableString.Invariant($"  way[\"highway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
             sb.AppendLine(FormattableString.Invariant($"  relation[\"type\"=\"restriction\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
@@ -126,6 +142,23 @@ namespace Project.Runtime.MapData
             {
                 sb.AppendLine(FormattableString.Invariant($"  way[\"building\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  relation[\"building\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+            }
+
+            if (request.IncludeVegetation)
+            {
+                sb.AppendLine(FormattableString.Invariant($"  way[\"natural\"=\"water\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"natural\"=\"water\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"waterway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"waterway\"=\"riverbank\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"landuse\"~\"^(reservoir|basin|grass|meadow|forest|flowerbed|village_green)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"landuse\"~\"^(reservoir|basin|grass|forest)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"leisure\"~\"^(park|garden|playground)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"leisure\"~\"^(park|garden)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"amenity\"=\"parking\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"place\"=\"square\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"area:highway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  node[\"natural\"=\"tree\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"natural\"=\"tree_row\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
             }
 
             sb.AppendLine(");");
@@ -262,7 +295,22 @@ namespace Project.Runtime.MapData
                     }
                     catch (Exception ex)
                     {
-                        Fail(errors, endpoint, Describe(ex));
+                        if (!_hasCustomHttpClient && ShouldTryNativeCurlFallback(ex))
+                        {
+                            Status($"Overpass: retrying {Host(endpoint)} via native TLS...");
+                            var curlRes = await TryCurlPostOverpassAsync(endpoint, query, timeoutCts.Token).ConfigureAwait(false);
+                            if (curlRes.Success)
+                            {
+                                LastUsedEndpoint = endpoint + " (curl)";
+                                Status($"Overpass: received {curlRes.Body.Length / 1024} KB from {Host(endpoint)}.");
+                                return curlRes.Body;
+                            }
+                            Fail(errors, endpoint, $"{Describe(ex)} | curl fallback: {curlRes.Error}");
+                        }
+                        else
+                        {
+                            Fail(errors, endpoint, Describe(ex));
+                        }
                     }
                 }
             }
@@ -321,37 +369,82 @@ namespace Project.Runtime.MapData
                 using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     timeoutCts.CancelAfter(OsmApiTimeout);
-                    using (var response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false))
+                    HttpResponseMessage response = null;
+                    Exception httpEx = null;
+                    try
                     {
-                        int status = (int)response.StatusCode;
+                        response = await _httpClient.GetAsync(url, timeoutCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        httpEx = ex;
+                    }
 
-                        if (response.IsSuccessStatusCode)
+                    if (httpEx != null)
+                    {
+                        if (!_hasCustomHttpClient && ShouldTryNativeCurlFallback(httpEx))
                         {
-                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                            if (string.IsNullOrEmpty(body) || !body.Contains("<osm"))
+                            Status("OSM API v0.6: local DNS/TLS failed, resolving via DoH & native TLS...");
+                            var curlRes = await TryFetchOsmApiViaCurlWithDoHAsync(url, timeoutCts.Token).ConfigureAwait(false);
+                            if (curlRes.Success)
                             {
-                                throw new InvalidOperationException($"OSM API returned HTTP 200 but body is not OSM XML (length {body?.Length ?? 0}).");
+                                results.Add(curlRes.Body);
+                                Status($"OSM API v0.6: received tile {results.Count} ({curlRes.Body.Length / 1024} KB via DoH).");
+                                progress?.Report(Math.Min(0.85f, 0.45f + 0.05f * results.Count));
+                                return;
                             }
-
-                            results.Add(body);
-                            Status($"OSM API v0.6: received tile {results.Count} ({body.Length / 1024} KB).");
-                            progress?.Report(Math.Min(0.85f, 0.45f + 0.05f * results.Count));
-                            return;
-                        }
-
-                        // HTTP 400: "You requested too many nodes (limit is 50000)" or area too large -> split
-                        if (status == 400 && depth < OsmApiMaxSplitDepth)
-                        {
-                            mustSplit = true;
+                            if (curlRes.StatusCode == 400 && depth < OsmApiMaxSplitDepth)
+                            {
+                                mustSplit = true;
+                            }
+                            else
+                            {
+                                throw new HttpRequestException($"{Describe(httpEx)} | DoH/curl fallback: {curlRes.Error}", httpEx);
+                            }
                         }
                         else
                         {
-                            string reason = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                            if (reason != null && reason.Length > 200) reason = reason.Substring(0, 200);
-                            string hint = status == 509 || status == 429
-                                ? " (OSM API bandwidth/rate limit reached — wait a few minutes or use the local cache)"
-                                : status == 400 ? " (area too dense — reduce the radius)" : "";
-                            throw new HttpRequestException($"HTTP {status} {response.ReasonPhrase}: {reason?.Trim()}{hint}");
+                            throw httpEx;
+                        }
+                    }
+                    else
+                    {
+                        using (response)
+                        {
+                            int status = (int)response.StatusCode;
+
+                            if (response.IsSuccessStatusCode)
+                            {
+                                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                if (string.IsNullOrEmpty(body) || !body.Contains("<osm"))
+                                {
+                                    throw new InvalidOperationException($"OSM API returned HTTP 200 but body is not OSM XML (length {body?.Length ?? 0}).");
+                                }
+
+                                results.Add(body);
+                                Status($"OSM API v0.6: received tile {results.Count} ({body.Length / 1024} KB).");
+                                progress?.Report(Math.Min(0.85f, 0.45f + 0.05f * results.Count));
+                                return;
+                            }
+
+                            // HTTP 400: "You requested too many nodes (limit is 50000)" or area too large -> split
+                            if (status == 400 && depth < OsmApiMaxSplitDepth)
+                            {
+                                mustSplit = true;
+                            }
+                            else
+                            {
+                                string reason = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                if (reason != null && reason.Length > 200) reason = reason.Substring(0, 200);
+                                string hint = status == 509 || status == 429
+                                    ? " (OSM API bandwidth/rate limit reached — wait a few minutes or use the local cache)"
+                                    : status == 400 ? " (area too dense — reduce the radius)" : "";
+                                throw new HttpRequestException($"HTTP {status} {response.ReasonPhrase}: {reason?.Trim()}{hint}");
+                            }
                         }
                     }
                 }
@@ -465,6 +558,227 @@ namespace Project.Runtime.MapData
                 inner = inner.InnerException;
             }
             return sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ Native Curl & DoH Fallback
+        private struct CurlResult
+        {
+            public bool Success;
+            public int StatusCode;
+            public string Body;
+            public string Error;
+        }
+
+        private static bool ShouldTryNativeCurlFallback(Exception ex)
+        {
+            string full = Describe(ex);
+            return full.IndexOf("UNITYTLS", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("SecureChannelFailure", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("Authentication", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("TrustFailure", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("NameResolutionFailure", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("Ssl", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("ConnectFailure", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string GetCurlExecutablePath()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                string sysCurl = Path.Combine(Environment.SystemDirectory, "curl.exe");
+                if (File.Exists(sysCurl)) return sysCurl;
+                return "curl.exe";
+            }
+            return "curl";
+        }
+
+        private static async Task<CurlResult> TryCurlPostOverpassAsync(string endpoint, string query, CancellationToken ct)
+        {
+            string bodyFile = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(bodyFile, "data=" + Uri.EscapeDataString(query), Encoding.UTF8);
+                string args = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "--compressed -sS --max-time 30 -X POST -A \"{0}\" -H \"Accept: application/xml, text/xml, */*;q=0.8\" -H \"Content-Type: application/x-www-form-urlencoded\" --data-binary \"@{1}\" \"{2}\"",
+                    UserAgent, bodyFile, endpoint);
+
+                var res = await RunCurlAsync(args, 35, ct).ConfigureAwait(false);
+                if (!res.Success) return res;
+
+                if (string.IsNullOrEmpty(res.Body) || !res.Body.Contains("<osm"))
+                {
+                    return new CurlResult { Error = $"HTTP {res.StatusCode} body is not OSM XML (length {res.Body?.Length ?? 0})" };
+                }
+
+                int remarkIdx = res.Body.IndexOf("<remark>", StringComparison.Ordinal);
+                if (remarkIdx >= 0 && res.Body.IndexOf("error", remarkIdx, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new CurlResult { Error = "Overpass runtime error remark (incomplete result)" };
+                }
+
+                return res;
+            }
+            finally
+            {
+                try { if (File.Exists(bodyFile)) File.Delete(bodyFile); } catch { }
+            }
+        }
+
+        private static async Task<CurlResult> TryFetchOsmApiViaCurlWithDoHAsync(string url, CancellationToken ct)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                return new CurlResult { Error = "Invalid URL" };
+            }
+
+            string host = uri.Host;
+            int port = uri.Port > 0 ? uri.Port : 443;
+
+            string ip = _cachedOsmApiIp;
+            if (string.IsNullOrEmpty(ip))
+            {
+                ip = await ResolveHostViaDoHAsync(host, ct).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(ip))
+                {
+                    _cachedOsmApiIp = ip;
+                }
+            }
+
+            string resolveFlag = !string.IsNullOrEmpty(ip)
+                ? string.Format(CultureInfo.InvariantCulture, "--resolve \"{0}:{1}:{2}\" ", host, port, ip)
+                : "";
+
+            string args = string.Format(
+                CultureInfo.InvariantCulture,
+                "--compressed -sS --max-time 90 {0}-A \"{1}\" \"{2}\"",
+                resolveFlag, UserAgent, url);
+
+            var res = await RunCurlAsync(args, 95, ct).ConfigureAwait(false);
+            if (!res.Success) return res;
+
+            if (string.IsNullOrEmpty(res.Body) || !res.Body.Contains("<osm"))
+            {
+                return new CurlResult { StatusCode = res.StatusCode, Error = $"HTTP {res.StatusCode} body is not OSM XML (length {res.Body?.Length ?? 0})" };
+            }
+
+            return res;
+        }
+
+        private static async Task<string> ResolveHostViaDoHAsync(string host, CancellationToken ct)
+        {
+            string[] dohUrls =
+            {
+                $"https://1.1.1.1/dns-query?name={Uri.EscapeDataString(host)}&type=A",
+                $"https://dns.google/resolve?name={Uri.EscapeDataString(host)}&type=A"
+            };
+
+            foreach (string dohUrl in dohUrls)
+            {
+                ct.ThrowIfCancellationRequested();
+                string args = $"--compressed -sS --max-time 8 -H \"Accept: application/dns-json\" \"{dohUrl}\"";
+                var res = await RunCurlAsync(args, 10, ct).ConfigureAwait(false);
+                if (!res.Success || string.IsNullOrEmpty(res.Body)) continue;
+
+                var m = Regex.Match(res.Body, "\"type\"\\s*:\\s*1\\s*,[^}]*\"data\"\\s*:\\s*\"(\\d{1,3}(?:\\.\\d{1,3}){3})\"");
+                if (m.Success)
+                {
+                    return m.Groups[1].Value;
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<CurlResult> RunCurlAsync(string arguments, int maxWaitSeconds, CancellationToken ct)
+        {
+            string outFile = Path.GetTempFileName();
+            string curlExe = GetCurlExecutablePath();
+            string fullArgs = $"-o \"{outFile}\" -w \"%{{http_code}}\" {arguments}";
+
+            try
+            {
+                using (var proc = new Process())
+                {
+                    proc.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = curlExe,
+                        Arguments = fullArgs,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = Encoding.UTF8,
+                        StandardErrorEncoding = Encoding.UTF8
+                    };
+
+                    proc.Start();
+
+                    var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
+
+                    using (ct.Register(() =>
+                    {
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                    }))
+                    {
+                        await Task.Run(() => proc.WaitForExit(maxWaitSeconds * 1000), ct).ConfigureAwait(false);
+                    }
+
+                    ct.ThrowIfCancellationRequested();
+
+                    if (!proc.HasExited)
+                    {
+                        try { proc.Kill(); } catch { }
+                        return new CurlResult { Error = $"curl timed out after {maxWaitSeconds}s" };
+                    }
+
+                    string stdout = await stdoutTask.ConfigureAwait(false);
+                    string stderr = await stderrTask.ConfigureAwait(false);
+
+                    int.TryParse(stdout?.Trim(), out int statusCode);
+
+                    if (proc.ExitCode != 0)
+                    {
+                        return new CurlResult
+                        {
+                            StatusCode = statusCode,
+                            Error = string.IsNullOrWhiteSpace(stderr) ? $"curl exit code {proc.ExitCode}" : stderr.Trim()
+                        };
+                    }
+
+                    if (statusCode < 200 || statusCode >= 300)
+                    {
+                        string errBody = File.Exists(outFile) ? File.ReadAllText(outFile, Encoding.UTF8) : "";
+                        if (errBody.Length > 200) errBody = errBody.Substring(0, 200);
+                        return new CurlResult
+                        {
+                            StatusCode = statusCode,
+                            Error = $"HTTP {statusCode}: {errBody.Trim()}"
+                        };
+                    }
+
+                    string body = File.Exists(outFile) ? File.ReadAllText(outFile, Encoding.UTF8) : "";
+                    return new CurlResult
+                    {
+                        Success = true,
+                        StatusCode = statusCode,
+                        Body = body
+                    };
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return new CurlResult { Error = ex.Message };
+            }
+            finally
+            {
+                try { if (File.Exists(outFile)) File.Delete(outFile); } catch { }
+            }
         }
     }
 }

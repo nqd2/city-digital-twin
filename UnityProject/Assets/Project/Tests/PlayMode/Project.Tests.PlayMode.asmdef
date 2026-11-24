@@ -4,10 +4,10 @@
     "references": [
         "Project.Runtime.MapData",
         "Project.Runtime.Traffic",
+        "Unity.Burst",
         "Unity.Collections",
-        "Unity.Entities",
         "Unity.Mathematics",
-        "Unity.Transforms"
+        "UnityEngine.UI"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

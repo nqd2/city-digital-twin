@@ -15,10 +15,11 @@ MonoBehaviour:
   _data:
     Metadata:
       SourceHash: 047bbc01
-      TimestampUtc: 2026-11-11T20:49:59.3645170Z
+      TimestampUtc: 2026-11-19T05:40:23.2629465Z
       OriginLatitude: 50.775
       OriginLongitude: 6.08375
       OriginElevation: 0
+      RadiusMeters: 111.31949
       ScaleCorrection: 0.6323674
       BoundingBoxLocal:
         m_Center: {x: 10.559219, y: 0, z: 0.0011901855}
@@ -27,6 +28,7 @@ MonoBehaviour:
       LaneCount: 8
       JunctionCount: 1
       RestrictionCount: 0
+      BuildingCount: 0
       AttributionNotice: "\xA9 OpenStreetMap contributors (ODbL)"
     Segments:
     - SegmentId: 6619136
@@ -479,3 +481,4 @@ MonoBehaviour:
         ConflictGroup: 0
       Confidence: 0
     Restrictions: []
+    Buildings: []

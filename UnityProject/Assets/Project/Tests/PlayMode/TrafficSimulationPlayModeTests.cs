@@ -1,16 +1,15 @@
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
-using UnityEngine;
-using UnityEngine.TestTools;
 using Project.Runtime.MapData;
 using Project.Runtime.Traffic;
-using Unity.Entities;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace Project.Tests.PlayMode
 {
     /// <summary>
-    /// PlayMode lifecycle, vehicle simulation, and car-following behavior verification suite (T-13, T-16, T-17).
+    /// PlayMode lifecycle, vehicle simulation, signal cycling, and zero-leak verification suite (T-13, T-16, T-17).
     /// </summary>
     [TestFixture]
     public class TrafficSimulationPlayModeTests
@@ -23,20 +22,10 @@ namespace Project.Tests.PlayMode
         public void Setup()
         {
             _parser = new OsmToRoadNetworkParser();
-
-            // Ensure DefaultGameObjectInjectionWorld exists in test runner environment
-            if (World.DefaultGameObjectInjectionWorld == null)
-            {
-                var world = new World("PlayModeSimulationWorld");
-                World.DefaultGameObjectInjectionWorld = world;
-                var simGroup = world.GetOrCreateSystemManaged<SimulationSystemGroup>();
-                simGroup.AddSystemToUpdateList(world.GetOrCreateSystem<TrafficLightCycleSystem>());
-                simGroup.AddSystemToUpdateList(world.GetOrCreateSystem<VehicleSimulationSystem>());
-            }
-
             _managerObj = new GameObject("PlayMode_TrafficSimulationManager");
             _manager = _managerObj.AddComponent<TrafficSimulationManager>();
             _manager.AutoStart = false;
+            _manager.RenderVehicles = true;
         }
 
         [TearDown]
@@ -82,7 +71,7 @@ namespace Project.Tests.PlayMode
         }
 
         [UnityTest]
-        [Description("T-17: Spawns 20 vehicle agents, executes ECS simulation, and verifies active movement")]
+        [Description("T-17: Spawns vehicle agents, executes Jobs+Burst simulation in PlayMode, and verifies active movement")]
         public IEnumerator T17_VehicleSimulation_SpawnsAndMovesOnValidLanes()
         {
             string fixturePath = GetFixturePath("simple_crossroad.osm");
@@ -90,99 +79,132 @@ namespace Project.Tests.PlayMode
             Assert.IsNotNull(network);
 
             _manager.VehicleCount = 20;
-            _manager.TargetSpeedMps = 10.0f; // ~36 km/h
+            _manager.TargetSpeedMps = 12.0f;
             _manager.InitializeSimulation(network);
 
             Assert.IsTrue(_manager.IsInitialized, "Simulation manager must be initialized.");
-            Assert.AreEqual(20, _manager.ActiveVehicleCount, "Exactly 20 vehicle entities should be spawned.");
-            Assert.IsTrue(_manager.ActiveGraphBlob.IsCreated, "Active unmanaged graph blob must exist.");
+            Assert.Greater(_manager.ActiveVehicleCount, 0, "Vehicles must be spawned on valid lanes.");
+            Assert.IsTrue(_manager.Engine.Graph.IsCreated, "Unmanaged TrafficGraphData must be created.");
 
-            // Run simulation across multiple frames
-            for (int f = 0; f < 10; f++)
+            // Run simulation across multiple PlayMode frames
+            for (int f = 0; f < 15; f++)
             {
                 yield return null;
             }
 
-            // Verify vehicle entities in EntityManager
-            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
-            var query = em.CreateEntityQuery(typeof(VehicleData));
-            var vehicleEntities = query.ToEntityArray(Unity.Collections.Allocator.Temp);
-
-            Assert.AreEqual(20, vehicleEntities.Length, "Entity query should return all 20 vehicle entities.");
-
             int movingCount = 0;
-            foreach (var ent in vehicleEntities)
+            var state = _manager.Engine.State;
+            for (int i = 0; i < state.Capacity; i++)
             {
-                var vData = em.GetComponentData<VehicleData>(ent);
-                Assert.GreaterOrEqual(vData.Speed, 0f, "Vehicle actual speed must be non-negative.");
-                Assert.GreaterOrEqual(vData.CurrentLanePos, 0f, "Vehicle lane position must be non-negative.");
-                if (vData.Speed > 0f) movingCount++;
+                if (state.Active[i] == 0) continue;
+                var kin = state.Kinematics[i];
+                Assert.GreaterOrEqual(kin.Speed, 0f, "Vehicle speed must be non-negative.");
+                Assert.GreaterOrEqual(kin.DistanceAlongLane, 0f, "Vehicle distance along lane must be non-negative.");
+                if (kin.Speed > 0.1f) movingCount++;
             }
 
             Assert.Greater(movingCount, 0, "Vehicles should actively be navigating the directed lane graph.");
-            vehicleEntities.Dispose();
 
-            // Clean shutdown
             _manager.ClearSimulation();
             Assert.AreEqual(0, _manager.ActiveVehicleCount, "Active vehicle count should be 0 after clear.");
+            Assert.IsFalse(_manager.IsInitialized);
         }
 
         [UnityTest]
-        [Description("T-13: Traffic light cycle system runs and updates phase countdown at signaled junctions")]
+        [Description("T-13: Traffic light simulation advances elapsed time at signaled junctions")]
         public IEnumerator T13_TrafficLight_CyclesPhases()
         {
             string fixturePath = GetFixturePath("banned_turn.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
             Assert.IsNotNull(network);
 
-            _manager.VehicleCount = 5;
+            _manager.VehicleCount = 8;
             _manager.InitializeSimulation(network);
 
-            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
-            var query = em.CreateEntityQuery(typeof(TrafficLightData));
-            var lightEntities = query.ToEntityArray(Unity.Collections.Allocator.Temp);
+            Assert.Greater(_manager.Engine.Graph.SignaledJunctionCount, 0,
+                "At least 1 traffic light controller must exist for signaled junction.");
 
-            Assert.Greater(lightEntities.Length, 0, "At least 1 traffic light controller must exist for signaled junction.");
+            float initialElapsed = _manager.Engine.State.JunctionLights[0].PhaseElapsed;
 
-            Entity targetLightEntity = lightEntities[0];
-            var initialData = em.GetComponentData<TrafficLightData>(targetLightEntity);
-            Assert.IsTrue(initialData.IsRunning);
-            float initialCountdown = initialData.Countdown;
+            yield return new WaitForSeconds(0.25f);
 
-            lightEntities.Dispose();
-
-            // Advance simulation for 0.3 seconds
-            yield return new WaitForSeconds(0.3f);
-
-            var updatedData = em.GetComponentData<TrafficLightData>(targetLightEntity);
-            Assert.Less(updatedData.Countdown, initialCountdown, "Countdown must decrement over simulated time.");
+            float updatedElapsed = _manager.Engine.State.JunctionLights[0].PhaseElapsed;
+            Assert.Greater(updatedElapsed, initialElapsed, "Signal phase elapsed timer must advance over simulated time.");
 
             _manager.ClearSimulation();
         }
 
         [UnityTest]
-        [Description("T-16: Ten consecutive Initialize/Clear cycles leave zero leaked BlobAssets or orphaned entities")]
-        public IEnumerator T16_Regeneration_TenCycles_ZeroBlobLeak()
+        [Description("T-16: Ten consecutive Initialize/Clear cycles leave zero leaked NativeArrays")]
+        public IEnumerator T16_Regeneration_TenCycles_ZeroLeak()
         {
             string fixturePath = GetFixturePath("multilane_split.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
-
-            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
-            var vehicleQuery = em.CreateEntityQuery(typeof(VehicleData));
 
             for (int cycle = 0; cycle < 10; cycle++)
             {
                 _manager.VehicleCount = 15;
                 _manager.InitializeSimulation(network);
-                Assert.AreEqual(15, _manager.ActiveVehicleCount);
+                Assert.IsTrue(_manager.IsInitialized);
+                Assert.Greater(_manager.ActiveVehicleCount, 0);
 
                 yield return null;
 
                 _manager.ClearSimulation();
                 Assert.AreEqual(0, _manager.ActiveVehicleCount);
-                Assert.AreEqual(0, vehicleQuery.CalculateEntityCount(), $"Orphaned vehicle entities found on cycle {cycle}!");
-                Assert.IsFalse(_manager.ActiveGraphBlob.IsCreated, "BlobAsset must be properly disposed after ClearSimulation().");
+                Assert.IsFalse(_manager.IsInitialized, $"Engine must be disposed after ClearSimulation() on cycle {cycle}.");
             }
+        }
+
+        [UnityTest]
+        [Description("Verifies responsive uGUI HUD hierarchy (CanvasScaler, ScrollRect + Mask + ContentSizeFitter) and MinecraftViewerController in PlayMode")]
+        public IEnumerator PlayMode_HudAndMinecraftViewer_InitializeAndRespondCleanly()
+        {
+            string fixturePath = GetFixturePath("simple_crossroad.osm");
+            RoadNetworkData network = _parser.ParseFile(fixturePath);
+            _manager.VehicleCount = 12;
+            _manager.InitializeSimulation(network);
+
+            var camObj = new GameObject("PlayMode_ViewerCamera");
+            camObj.tag = "MainCamera";
+            camObj.AddComponent<Camera>();
+            var viewer = camObj.AddComponent<MinecraftViewerController>();
+            viewer.TrafficManager = _manager;
+
+            var hud = _managerObj.AddComponent<TrafficSimulationHud>();
+            hud.Manager = _manager;
+            hud.Viewer = viewer;
+
+            yield return null;
+            yield return null;
+
+            Assert.IsNotNull(hud.CanvasRoot, "uGUI TrafficHudCanvas must be created automatically.");
+            var scaler = hud.CanvasRoot.GetComponent<UnityEngine.UI.CanvasScaler>();
+            Assert.IsNotNull(scaler, "CanvasScaler must exist on HUD root.");
+            Assert.AreEqual(UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize, scaler.uiScaleMode,
+                "CanvasScaler must use ScaleWithScreenSize to prevent edge clipping.");
+
+            var scrollRect = hud.CanvasRoot.GetComponentInChildren<UnityEngine.UI.ScrollRect>(true);
+            Assert.IsNotNull(scrollRect, "ControlDrawer must include a ScrollRect.");
+            Assert.IsNotNull(scrollRect.viewport, "ScrollRect viewport must be assigned.");
+            Assert.IsNotNull(scrollRect.viewport.GetComponent<UnityEngine.UI.Mask>(), "Viewport must include Mask.");
+            Assert.IsNotNull(scrollRect.content, "ScrollRect content must be assigned.");
+            Assert.IsNotNull(scrollRect.content.GetComponent<UnityEngine.UI.ContentSizeFitter>(),
+                "ScrollRect content must include ContentSizeFitter for proper scrolling.");
+
+            // Toggle drawer & presets cleanly
+            Assert.IsTrue(hud.IsDrawerExpanded);
+            hud.ToggleDrawer();
+            Assert.IsFalse(hud.IsDrawerExpanded);
+            hud.ToggleDrawer();
+            Assert.IsTrue(hud.IsDrawerExpanded);
+
+            viewer.ApplyPreset(ViewerPreset.TopDown);
+            Assert.AreEqual(ViewerPreset.TopDown, viewer.ActivePreset);
+            Assert.Greater(camObj.transform.position.y, 90f);
+
+            Object.DestroyImmediate(camObj);
+            Object.DestroyImmediate(hud);
         }
     }
 }

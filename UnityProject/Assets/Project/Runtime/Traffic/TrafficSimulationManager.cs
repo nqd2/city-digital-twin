@@ -1,62 +1,64 @@
-// ==============================================================================
-// OSMTrafficSim & OSM2Unity Integration — Traffic Runtime
-// File: TrafficSimulationManager.cs
-// License: GNU General Public License v3.0 (GPL-3.0)
-// Upstream Provenance: Authored for OSMTrafficSim ECS integration.
-// Controls vehicle spawning, simulation lifecycle, and strict unmanaged BlobAsset disposal (M5-05, T-16).
-// ==============================================================================
-
-using System;
 using Project.Runtime.MapData;
-using Project.Runtime.Traffic.BVH;
-using Unity.Collections;
-using Unity.Entities;
-using Unity.Mathematics;
-using Unity.Transforms;
 using UnityEngine;
-using Random = UnityEngine.Random;
 
 namespace Project.Runtime.Traffic
 {
     /// <summary>
-    /// High-level runtime manager orchestrating traffic simulation:
-    /// - Bakes canonical RoadNetworkData into unmanaged TrafficGraphBlob.
-    /// - Spawns vehicle agents on valid directed lane centerlines.
-    /// - Instantiates traffic light phase controllers for signaled junctions.
-    /// - Enforces strict cleanup and BlobAsset disposal across scene reloads (T-16).
+    /// High-level MonoBehaviour runtime host for the clean-room Jobs + Burst traffic simulation engine.
+    /// Consumes canonical RoadNetworkAsset / RoadNetworkData, runs fixed-step Burst simulation,
+    /// renders vehicles & traffic lights via single-mesh GPU instancing, and ensures leak-free disposal.
     /// </summary>
+    [DisallowMultipleComponent]
     public class TrafficSimulationManager : MonoBehaviour
     {
-        [Header("Configuration")]
-        [Tooltip("Canonical RoadNetworkAsset to simulate. If null, can be initialized via code.")]
+        [Header("Network & Fleet Configuration")]
+        [Tooltip("Canonical RoadNetworkAsset to simulate. Can also be initialized from code via InitializeSimulation().")]
         public RoadNetworkAsset NetworkAsset;
 
-        [Range(5, 500)]
-        [Tooltip("Number of vehicle agents to spawn.")]
-        public int VehicleCount = 30;
+        [Range(0, 2000)]
+        [Tooltip("Target number of active vehicles maintained via continuous O-D demand.")]
+        public int VehicleCount = 150;
 
         [Range(3f, 35f)]
-        [Tooltip("Target cruise speed in meters per second.")]
-        public float TargetSpeedMps = 11.1f; // ~40 km/h
+        [Tooltip("Global cruise speed ceiling in meters per second (~11.1 m/s = 40 km/h).")]
+        public float TargetSpeedMps = 13.9f;
 
-        [Tooltip("Automatically start simulation in Start() if NetworkAsset is assigned.")]
+        [Range(0.1f, 4f)]
+        [Tooltip("Simulation time multiplier.")]
+        public float TimeScale = 1.0f;
+
+        [Tooltip("Fixed simulation timestep in seconds (e.g. 1/30 = 0.0333s) for deterministic behavior.")]
+        public float FixedStepSec = 1f / 30f;
+
+        [Tooltip("Automatically initialize simulation in Start() if NetworkAsset is assigned.")]
         public bool AutoStart = true;
 
-        [Header("Runtime Status")]
+        [Header("TM:PE Simulation Mechanics")]
+        public TrafficConfig Config = TrafficConfig.Default;
+
+        [Header("Visuals & Scene Debug Overlays")]
+        public bool RenderVehicles = true;
+        public bool ShowSignalBeacons = true;
+        public bool ShowLaneCenterlines = false;
+        public bool ShowCongestionHeatmap = false;
+        public bool ShowJunctionCurves = false;
+        public bool ShowSampleRoutes = false;
+
+        [Header("Runtime Status (Read-Only)")]
         [SerializeField] private bool _isInitialized = false;
         [SerializeField] private bool _isPaused = false;
         [SerializeField] private int _activeVehicleCount = 0;
         [SerializeField] private int _activeSignalCount = 0;
 
-        private BlobAssetReference<TrafficGraphBlob> _graphBlob;
-        private Entity _graphSingletonEntity = Entity.Null;
-        private EntityArchetype _vehicleArchetype;
-        private EntityArchetype _trafficLightArchetype;
+        private TrafficSimulationEngine _engine;
+        private TrafficVisualRenderer _renderer;
+        private float _stepAccumulator = 0f;
 
-        public bool IsInitialized => _isInitialized;
+        public bool IsInitialized => _isInitialized && _engine != null && _engine.IsInitialized;
         public bool IsPaused => _isPaused;
-        public int ActiveVehicleCount => _activeVehicleCount;
-        public BlobAssetReference<TrafficGraphBlob> ActiveGraphBlob => _graphBlob;
+        public int ActiveVehicleCount => IsInitialized ? _engine.ActiveVehicleCount : _activeVehicleCount;
+        public TrafficSimulationEngine Engine => _engine;
+        public TrafficSimulationMetrics Metrics => IsInitialized ? _engine.Metrics : default;
 
         private void Start()
         {
@@ -66,9 +68,35 @@ namespace Project.Runtime.Traffic
             }
         }
 
-        private void OnDestroy()
+        private void Update()
         {
-            ClearSimulation();
+            if (!IsInitialized) return;
+
+            if (!_isPaused)
+            {
+                float scaledDt = Mathf.Min(Time.deltaTime, 0.1f) * Mathf.Clamp(TimeScale, 0.05f, 4.0f);
+                _stepAccumulator += scaledDt;
+
+                float step = Mathf.Clamp(FixedStepSec, 1f / 120f, 0.05f);
+                int maxSubSteps = 4;
+                int subSteps = 0;
+                while (_stepAccumulator >= step && subSteps < maxSubSteps)
+                {
+                    _engine.Step(step);
+                    _stepAccumulator -= step;
+                    subSteps++;
+                }
+
+                // Avoid spiral of death if frame drops
+                if (_stepAccumulator > step * 2f) _stepAccumulator = 0f;
+
+                _activeVehicleCount = _engine.ActiveVehicleCount;
+            }
+
+            if (RenderVehicles && _renderer != null)
+            {
+                _renderer.Render(_engine, ShowSignalBeacons);
+            }
         }
 
         private void OnDisable()
@@ -76,153 +104,61 @@ namespace Project.Runtime.Traffic
             ClearSimulation();
         }
 
-        /// <summary>
-        /// Bakes the canonical road network, spawns vehicle agents, and starts simulation.
-        /// Safely disposes any existing BlobAsset to prevent memory leaks (T-16).
-        /// </summary>
-        /// <param name="networkData">Canonical RoadNetworkData.</param>
-        public void InitializeSimulation(RoadNetworkData networkData)
+        private void OnDestroy()
         {
-            if (networkData == null || networkData.Lanes.Count == 0)
-            {
-                Debug.LogWarning("[TrafficSimulationManager] Cannot initialize simulation: RoadNetworkData is empty or has 0 lanes.");
-                return;
-            }
-
-            // 1. Clear any existing simulation state
             ClearSimulation();
+        }
 
-            var world = World.DefaultGameObjectInjectionWorld;
-            if (world == null)
-            {
-                Debug.LogError("[TrafficSimulationManager] World.DefaultGameObjectInjectionWorld is null. Ensure ECS is initialized.");
-                return;
-            }
-
-            var em = world.EntityManager;
-
-            // 2. Bake unmanaged BlobAsset
-            _graphBlob = TrafficGraphBaker.Bake(networkData, Allocator.Persistent);
-
-            // 3. Set Singleton TrafficGraphReference
-            _graphSingletonEntity = em.CreateEntity(typeof(TrafficGraphReference));
-            em.SetComponentData(_graphSingletonEntity, new TrafficGraphReference
-            {
-                Value = _graphBlob,
-                IsValid = true
-            });
-
-            // 4. Initialize Archetypes
-            _vehicleArchetype = em.CreateArchetype(
-                typeof(VehicleData),
-                typeof(LocalTransform),
-                typeof(HitResult),
-                typeof(BVHAABB),
-                typeof(LocalToWorld));
-
-            _trafficLightArchetype = em.CreateArchetype(
-                typeof(TrafficLightData));
-
-            // 5. Spawn Traffic Lights at signaled junctions
-            int juncCount = networkData.Junctions.Count;
-            _activeSignalCount = 0;
-            for (int j = 0; j < juncCount; j++)
-            {
-                var junc = networkData.Junctions[j];
-                if (junc.ControlType == TrafficControlType.TrafficSignal)
-                {
-                    var lightEntity = em.CreateEntity(_trafficLightArchetype);
-                    em.SetComponentData(lightEntity, new TrafficLightData
-                    {
-                        JunctionIndex = j,
-                        CycleTime = junc.SignalCycleTime > 0f ? junc.SignalCycleTime : 60.0f,
-                        Countdown = (junc.SignalCycleTime > 0f ? junc.SignalCycleTime : 60.0f) * 0.5f,
-                        ActivePhase = 0,
-                        PhaseCount = 2,
-                        IsRunning = true
-                    });
-                    _activeSignalCount++;
-                }
-            }
-
-            // 6. Spawn Vehicles distributed evenly across valid lanes
-            int laneCount = networkData.Lanes.Count;
-            int spawnTarget = math.min(VehicleCount, laneCount * 5);
-            _activeVehicleCount = 0;
-
-            for (int i = 0; i < spawnTarget; i++)
-            {
-                int laneIndex = i % laneCount;
-                var lane = networkData.Lanes[laneIndex];
-                if (lane.Centerline == null || lane.Centerline.Length == 0) continue;
-
-                float laneLength = math.max(1.0f, lane.Length);
-                float normalizedPos = (float)(i / (double)spawnTarget);
-                normalizedPos = math.clamp(normalizedPos, 0.05f, 0.95f);
-
-                Vector3 spawnPos = lane.EntryPosition;
-                Vector3 spawnFwd = lane.EntryForward;
-
-                if (lane.Centerline.Length > 1)
-                {
-                    float targetDist = normalizedPos * laneLength;
-                    EvaluateLanePolyline(lane.Centerline, targetDist, out spawnPos, out spawnFwd);
-                }
-
-                var vehicleEntity = em.CreateEntity(_vehicleArchetype);
-
-                float speed = math.min(TargetSpeedMps, lane.SpeedLimitMps);
-                speed *= Random.Range(0.85f, 1.0f);
-
-                em.SetComponentData(vehicleEntity, new VehicleData(
-                    (uint)(i + 1),
-                    laneIndex,
-                    (int)lane.ParentSegmentId,
-                    speed,
-                    (float3)spawnFwd,
-                    normalizedPos,
-                    (float)lane.TravelDirection,
-                    (float3)spawnPos,
-                    lane.RelativeLaneIndex,
-                    50.0f));
-
-                em.SetComponentData(vehicleEntity, new LocalTransform
-                {
-                    Position = (float3)spawnPos,
-                    Rotation = quaternion.LookRotation((float3)spawnFwd, new float3(0, 1, 0)),
-                    Scale = 1.0f
-                });
-
-                em.SetComponentData(vehicleEntity, new HitResult
-                {
-                    FrontHitDistance = 50.0f,
-                    HitResultPacked = 0,
-                    FrontEntityId = -1
-                });
-
-                float3 halfExtent = new float3(1.0f, 0.8f, 2.0f);
-                em.SetComponentData(vehicleEntity, new BVHAABB
-                {
-                    Min = (float3)spawnPos - halfExtent,
-                    Max = (float3)spawnPos + halfExtent
-                });
-
-                em.SetComponentData(vehicleEntity, new LocalToWorld
-                {
-                    Value = Matrix4x4.TRS(spawnPos, Quaternion.LookRotation(spawnFwd, Vector3.up), Vector3.one)
-                });
-
-                _activeVehicleCount++;
-            }
-
-            _isInitialized = true;
-            _isPaused = false;
-            Debug.Log($"[TrafficSimulationManager] Simulation initialized successfully: {_activeVehicleCount} vehicles spawned, {_activeSignalCount} signals active.");
+        private void OnDrawGizmos()
+        {
+            if (!IsInitialized) return;
+            TrafficDebugOverlay.DrawGizmos(
+                _engine,
+                ShowLaneCenterlines,
+                ShowCongestionHeatmap,
+                ShowJunctionCurves,
+                ShowSampleRoutes);
         }
 
         /// <summary>
-        /// Pauses or unpauses vehicle and signal simulation.
+        /// Compiles RoadNetworkData into unmanaged TrafficGraphData, spawns the initial O-D fleet,
+        /// and initializes GPU instanced visuals. Disposes any previous unmanaged resources cleanly.
         /// </summary>
+        public void InitializeSimulation(RoadNetworkData networkData)
+        {
+            if (networkData == null || networkData.Lanes == null || networkData.Lanes.Count == 0)
+            {
+                Debug.LogWarning("[TrafficSimulationManager] Cannot initialize simulation: RoadNetworkData is null or has 0 lanes.");
+                return;
+            }
+
+            ClearSimulation();
+
+            int capacity = Mathf.Max(2048, VehicleCount + 128);
+            _engine = new TrafficSimulationEngine(
+                networkData,
+                VehicleCount,
+                TargetSpeedMps,
+                Config,
+                initialCapacity: capacity,
+                spawnInitialFleet: true);
+
+            if (RenderVehicles)
+            {
+                _renderer = new TrafficVisualRenderer();
+            }
+
+            _stepAccumulator = 0f;
+            _isInitialized = true;
+            _isPaused = false;
+            _activeVehicleCount = _engine.ActiveVehicleCount;
+            _activeSignalCount = _engine.Graph.SignaledJunctionCount;
+
+            Debug.Log($"[TrafficSimulationManager] Clean-room Jobs+Burst simulation initialized: " +
+                      $"{_activeVehicleCount} active vehicles, {_engine.Graph.Lanes.Length} lanes, " +
+                      $"{_engine.Graph.Transitions.Length} transitions, {_activeSignalCount} signaled junctions.");
+        }
+
         public void TogglePause()
         {
             SetPaused(!_isPaused);
@@ -231,81 +167,59 @@ namespace Project.Runtime.Traffic
         public void SetPaused(bool paused)
         {
             _isPaused = paused;
-            var world = World.DefaultGameObjectInjectionWorld;
-            if (world != null)
-            {
-                var vehicleSys = world.GetExistingSystemManaged<VehicleSimulationSystem>();
-                vehicleSys?.SetPaused(_isPaused);
+        }
 
-                var lightSys = world.GetExistingSystemManaged<TrafficLightCycleSystem>();
-                lightSys?.SetPaused(_isPaused);
+        public void StepOnce(float dt)
+        {
+            if (!IsInitialized) return;
+            _isPaused = true;
+            _engine.Step(dt);
+            _activeVehicleCount = _engine.ActiveVehicleCount;
+        }
+
+        public void SetTargetVehicleCount(int count)
+        {
+            VehicleCount = Mathf.Clamp(count, 0, 2000);
+            if (IsInitialized)
+            {
+                _engine.TargetVehicleCount = VehicleCount;
             }
         }
 
+        public void SyncConfigToEngine()
+        {
+            if (IsInitialized)
+            {
+                _engine.Config = Config;
+                _engine.GlobalMaxSpeedMps = TargetSpeedMps;
+                _engine.TargetVehicleCount = VehicleCount;
+            }
+        }
+
+        public void RespawnVehicles()
+        {
+            if (!IsInitialized) return;
+            SyncConfigToEngine();
+            _engine.RespawnAll();
+            _activeVehicleCount = _engine.ActiveVehicleCount;
+        }
+
         /// <summary>
-        /// Clears all entities and safely disposes unmanaged BlobAsset memory (M5-05, T-16).
+        /// Disposes all unmanaged NativeArrays, pathfinder buffers, and procedural GPU resources.
         /// </summary>
         public void ClearSimulation()
         {
-            var world = World.DefaultGameObjectInjectionWorld;
-            if (world != null && world.IsCreated)
-            {
-                var em = world.EntityManager;
+            _engine?.Dispose();
+            _engine = null;
 
-                // Destroy vehicle entities
-                var vehicleQuery = em.CreateEntityQuery(typeof(VehicleData));
-                if (!vehicleQuery.IsEmptyIgnoreFilter)
-                {
-                    em.DestroyEntity(vehicleQuery);
-                }
+            _renderer?.Dispose();
+            _renderer = null;
 
-                // Destroy traffic light entities
-                var lightQuery = em.CreateEntityQuery(typeof(TrafficLightData));
-                if (!lightQuery.IsEmptyIgnoreFilter)
-                {
-                    em.DestroyEntity(lightQuery);
-                }
-
-                // Destroy singleton entity
-                if (_graphSingletonEntity != Entity.Null && em.Exists(_graphSingletonEntity))
-                {
-                    em.DestroyEntity(_graphSingletonEntity);
-                    _graphSingletonEntity = Entity.Null;
-                }
-            }
-
-            // Dispose BlobAssetReference strictly
-            if (_graphBlob.IsCreated)
-            {
-                _graphBlob.Dispose();
-                _graphBlob = default;
-            }
-
+            _stepAccumulator = 0f;
             _isInitialized = false;
             _isPaused = false;
             _activeVehicleCount = 0;
             _activeSignalCount = 0;
-        }
-
-        private static void EvaluateLanePolyline(Vector3[] pts, float dist, out Vector3 position, out Vector3 forward)
-        {
-            float accumulated = 0f;
-            for (int i = 0; i < pts.Length - 1; i++)
-            {
-                float segLen = Vector3.Distance(pts[i], pts[i + 1]);
-                if (accumulated + segLen >= dist || i == pts.Length - 2)
-                {
-                    float remaining = dist - accumulated;
-                    float t = segLen > 0.001f ? Mathf.Clamp01(remaining / segLen) : 0f;
-                    position = Vector3.Lerp(pts[i], pts[i + 1], t);
-                    forward = (pts[i + 1] - pts[i]).normalized;
-                    return;
-                }
-                accumulated += segLen;
-            }
-
-            position = pts[pts.Length - 1];
-            forward = (pts[pts.Length - 1] - pts[pts.Length - 2]).normalized;
         }
     }
 }

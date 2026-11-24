@@ -300,5 +300,279 @@ namespace Project.Tests.EditMode
             Assert.IsNotNull(surface, "NavMeshSurface component must be added.");
             Assert.IsNotNull(surface.navMeshData, "NavMeshSurface must have baked NavMeshData.");
         }
+
+        [Test]
+        public void HanoiShaders_And_Materials_CompileAndLoadTextures()
+        {
+            foreach (var shaderName in new[] { "Hanoi/Building", "Hanoi/Window", "Hanoi/Water", "Hanoi/Foliage" })
+            {
+                var shader = Shader.Find(shaderName);
+                Assert.IsNotNull(shader, $"Shader '{shaderName}' must be found.");
+                Assert.IsTrue(shader.isSupported, $"Shader '{shaderName}' must be supported.");
+
+                var shaderData = UnityEditor.ShaderUtil.GetShaderData(shader);
+                var subshader = shaderData.GetSubshader(0);
+                for (int p = 0; p < subshader.PassCount; p++)
+                {
+                    var pass = subshader.GetPass(p);
+                    var vRes = pass.CompileVariant(UnityEditor.Rendering.ShaderType.Vertex, new[] { "" }, UnityEditor.Rendering.ShaderCompilerPlatform.D3D, UnityEditor.BuildTarget.StandaloneWindows64);
+                    var fRes = pass.CompileVariant(UnityEditor.Rendering.ShaderType.Fragment, new[] { "" }, UnityEditor.Rendering.ShaderCompilerPlatform.D3D, UnityEditor.BuildTarget.StandaloneWindows64);
+                    Assert.IsTrue(vRes.Success, $"{shaderName} pass '{pass.Name}' vertex compile failed.");
+                    Assert.IsTrue(fRes.Success, $"{shaderName} pass '{pass.Name}' fragment compile failed.");
+                }
+            }
+
+            var kitMat = HanoiMaterialManager.GetKitMaterial();
+            Assert.IsNotNull(kitMat, "M_HanoiKit material must be created.");
+            Assert.IsNotNull(kitMat.GetTexture("_BaseMap"), "M_HanoiKit must bind T_HanoiTrim texture.");
+
+            var asphaltMat = HanoiMaterialManager.GetAsphaltMaterial();
+            Assert.IsNotNull(asphaltMat, "M_Asphalt material must be created.");
+            Assert.IsNotNull(asphaltMat.GetTexture("_BaseMap"), "M_Asphalt must bind road texture.");
+
+            var lib = HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
+            Assert.GreaterOrEqual(lib.Count, 72, "Hanoi building library must load at least 72 tube-house variants.");
+
+            Assert.IsNotNull(HanoiMaterialManager.GetWaterLakeMaterial(), "M_WaterLake must initialize.");
+            Assert.IsNotNull(HanoiMaterialManager.GetGrassMaterial(), "M_Grass must initialize.");
+            Assert.IsNotNull(HanoiMaterialManager.GetTreeBarkMaterial(), "M_TreeBark must initialize.");
+            Assert.IsNotNull(HanoiMaterialManager.GetTreeFoliageMaterial(), "M_TreeFoliage must initialize.");
+        }
+
+        [Test]
+        public void HanoiHybridBuildingGenerator_MatchesTubePrefabAndTowerFacade()
+        {
+            var data = new RoadNetworkData();
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 901,
+                RoadClass = RoadClass.Primary,
+                TotalWidth = 8.0f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 80) }
+            });
+
+            // Rectangular 4m x 12m footprint -> matches tube house 3D prefab
+            data.Buildings.Add(new CanonicalBuilding
+            {
+                OsmWayId = 8001,
+                BuildingType = "house",
+                Height = 12.0f,
+                BuildingLevels = 4,
+                RoofShape = "flat",
+                FootprintLocal = new[]
+                {
+                    new Vector3(6, 0, 10),
+                    new Vector3(18, 0, 10),
+                    new Vector3(18, 0, 14),
+                    new Vector3(6, 0, 14)
+                }
+            });
+
+            // Large 24m x 20m multi-story footprint -> generates procedural tower with FacadeUV
+            data.Buildings.Add(new CanonicalBuilding
+            {
+                OsmWayId = 8002,
+                BuildingType = "apartments",
+                Height = 28.0f,
+                BuildingLevels = 8,
+                RoofShape = "flat",
+                FootprintLocal = new[]
+                {
+                    new Vector3(-30, 0, 20),
+                    new Vector3(-6, 0, 20),
+                    new Vector3(-6, 0, 40),
+                    new Vector3(-30, 0, 40)
+                }
+            });
+
+            var root = _generator.Generate(data);
+            Assert.IsNotNull(root);
+
+            var buildings = root.transform.Find("Buildings");
+            Assert.IsNotNull(buildings);
+            Assert.AreEqual(2, buildings.childCount);
+
+            // Check tube house
+            var tubeGo = buildings.GetChild(0).gameObject;
+            var tubeMesh = tubeGo.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(2, tubeMesh.subMeshCount);
+            Assert.Greater(tubeMesh.vertexCount, 24, "Tube house prefab mesh should carry rich 3D detail.");
+
+            // Check tower procedural mesh carries non-zero UV1 FacadeUV
+            var towerGo = buildings.GetChild(1).gameObject;
+            var towerMesh = towerGo.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(2, towerMesh.subMeshCount);
+            var uv1 = new List<Vector2>();
+            towerMesh.GetUVs(1, uv1);
+            Assert.IsTrue(uv1.Exists(u => Mathf.Abs(u.x) > 1.0f && Mathf.Abs(u.y) > 1.0f),
+                "Tower procedural mesh must encode metric FacadeUV in TEXCOORD1.");
+        }
+
+        [Test]
+        public void HanoiStreetInfill_And_Sidewalks_GenerateCleanly()
+        {
+            var root = _generator.Generate(_sampleData);
+            Assert.IsNotNull(root);
+
+            var sidewalks = root.transform.Find("Sidewalks");
+            Assert.IsNotNull(sidewalks, "Sidewalks hierarchy must be generated when GenerateSidewalks is true.");
+            Assert.Greater(sidewalks.childCount, 0, "Sidewalks and kerbs must contain generated mesh objects.");
+
+            var kerbs = sidewalks.Find("Street_Kerbs");
+            Assert.IsNotNull(kerbs, "Street_Kerbs object must exist.");
+            var kerbMesh = kerbs.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(SidewalkAndKerbGenerator.KerbHeight, kerbMesh.bounds.max.y, 0.02f);
+
+            var streetBuildings = root.transform.Find("StreetBuildings");
+            Assert.IsNotNull(streetBuildings, "StreetBuildings hierarchy must be generated for empty roadside lots.");
+            Assert.Greater(streetBuildings.childCount, 0, "At least one tube house row should be placed along Ground Avenue.");
+        }
+
+        [Test]
+        public void BoundaryMarkings_GeneratesBatchedRibbonMeshes_NotLineRenderers()
+        {
+            var root = _generator.Generate(_sampleData);
+            Assert.IsNotNull(root);
+
+            var markings = root.transform.Find("Markings");
+            Assert.IsNotNull(markings, "Markings parent transform must exist.");
+
+            // Must NOT use legacy per-lane LineRenderers
+            var lineRenderers = markings.GetComponentsInChildren<LineRenderer>(true);
+            Assert.AreEqual(0, lineRenderers.Length, "QCVN 41:2019 boundary markings must use flat quad ribbon meshes, not LineRenderers.");
+
+            // Must generate yellow centerline (two-way Ground Avenue), white dashed dividers (both segments have >=2 lanes), and white edge lines (Primary/Secondary)
+            var yellow = markings.Find("YellowCenterlines");
+            var white = markings.Find("WhiteLaneDividers");
+            var edge = markings.Find("WhiteEdgeLines");
+
+            Assert.IsNotNull(yellow, "Two-way road must generate YellowCenterlines ribbon mesh.");
+            Assert.IsNotNull(white, "Multi-lane roads must generate WhiteLaneDividers dashed ribbon mesh.");
+            Assert.IsNotNull(edge, "Primary/Secondary roads must generate WhiteEdgeLines ribbon mesh.");
+
+            Assert.Greater(yellow.GetComponent<MeshFilter>().sharedMesh.vertexCount, 0);
+            Assert.Greater(white.GetComponent<MeshFilter>().sharedMesh.vertexCount, 0);
+            Assert.Greater(edge.GetComponent<MeshFilter>().sharedMesh.vertexCount, 0);
+
+            // Verify elevation sits cleanly above road surface (0.025m on Layer 0)
+            Assert.Greater(yellow.GetComponent<MeshFilter>().sharedMesh.bounds.min.y, 0.01f);
+        }
+
+        [Test]
+        public void Environment_LakeWithIsland_And_Parks_ExcludeInfillBuildings()
+        {
+            // Lakeside Primary road running along East edge (x=0, z=0..100).
+            // Large lake polygon sits on the East side (x=8..90, z=5..95) with a center island (x=40..55, z=40..55).
+            // Park sits on the West side (x=-60..-8, z=5..95).
+            // Neither side along the road may receive StreetBuildings tube-house infill!
+            var data = new RoadNetworkData();
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 701,
+                OsmWayId = 7001,
+                SubSegmentIndex = 0,
+                RoadName = "Dinh Tien Hoang",
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 7.0f,
+                ForwardWidth = 3.5f,
+                BackwardWidth = 3.5f,
+                ForwardLaneCount = 1,
+                BackwardLaneCount = 1,
+                TotalLaneCount = 2,
+                SpeedLimitMps = 11.1f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 100) }
+            });
+
+            var lake = new CanonicalWaterBody
+            {
+                OsmId = 8001,
+                Name = "Test Lake",
+                Kind = WaterBodyKind.Lake,
+                IsArea = true,
+                OuterPolygonLocal = new[]
+                {
+                    new Vector3(8, 0, 5),
+                    new Vector3(90, 0, 5),
+                    new Vector3(90, 0, 95),
+                    new Vector3(8, 0, 95)
+                }
+            };
+            lake.InnerHoles.Add(new PolygonRing(new[]
+            {
+                new Vector3(40, 0, 40),
+                new Vector3(55, 0, 40),
+                new Vector3(55, 0, 55),
+                new Vector3(40, 0, 55)
+            }));
+            data.WaterBodies.Add(lake);
+
+            data.LandAreas.Add(new CanonicalLandArea
+            {
+                OsmId = 8002,
+                Name = "Lakeside Park",
+                Kind = LandAreaKind.Park,
+                OuterPolygonLocal = new[]
+                {
+                    new Vector3(-60, 0, 5),
+                    new Vector3(-8, 0, 5),
+                    new Vector3(-8, 0, 95),
+                    new Vector3(-60, 0, 95)
+                }
+            });
+
+            data.Trees.Add(new CanonicalTree
+            {
+                OsmNodeId = 9001,
+                Position = new Vector3(-18, 0, 45),
+                HeightMeters = 8.0f,
+                CanopyRadius = 3.4f,
+                LeafType = TreeLeafType.Broadleaved,
+                Seed = 42
+            });
+
+            data.BuildIndexes();
+
+            var root = _generator.Generate(data);
+            Assert.IsNotNull(root);
+
+            var env = root.transform.Find("Environment");
+            Assert.IsNotNull(env);
+
+            var waterObj = env.Find("Water/Water_Lakes");
+            Assert.IsNotNull(waterObj, "Lake water mesh must be generated.");
+            var waterMesh = waterObj.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(EnvironmentGeometryGenerator.WaterElevationY, waterMesh.bounds.center.y, 0.05f);
+
+            // Verify island hole is NOT covered by water triangles
+            bool anyWaterInsideIsland = false;
+            var tris = waterMesh.triangles;
+            var verts = waterMesh.vertices;
+            Vector2 islandCenter = new Vector2(47.5f, 47.5f);
+            for (int t = 0; t < tris.Length; t += 3)
+            {
+                Vector3 c = (verts[tris[t]] + verts[tris[t + 1]] + verts[tris[t + 2]]) / 3f;
+                if (c.x > 42f && c.x < 53f && c.z > 42f && c.z < 53f)
+                {
+                    anyWaterInsideIsland = true;
+                    break;
+                }
+            }
+            Assert.IsFalse(anyWaterInsideIsland, "Poly2Tri lake mesh must keep the InnerHole island clear of water triangles.");
+
+            Assert.IsNotNull(env.Find("Water/Water_ShorelineEmbankments"), "Shoreline kerb must be generated.");
+            Assert.IsNotNull(env.Find("LandAreas/Land_Park"), "Park mesh must be generated.");
+            Assert.IsNotNull(env.Find("Trees"), "Trees hierarchy must be generated.");
+
+            // Verify StreetLotInfillGenerator placed 0 buildings inside the lake or park
+            var streetBlds = root.transform.Find("StreetBuildings");
+            if (streetBlds != null)
+            {
+                Assert.AreEqual(0, streetBlds.childCount,
+                    "StreetLotInfillGenerator must NOT place tube houses over lakes or parks.");
+            }
+        }
     }
 }

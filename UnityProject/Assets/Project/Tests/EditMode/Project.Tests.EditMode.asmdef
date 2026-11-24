@@ -7,8 +7,8 @@
         "Project.Editor",
         "OSM2Unity",
         "OSM2Unity.Editor",
+        "Unity.Burst",
         "Unity.Collections",
-        "Unity.Entities",
         "Unity.Mathematics",
         "Unity.AI.Navigation"
     ],

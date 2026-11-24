@@ -23,6 +23,8 @@ namespace Project.Runtime.MapData
         Service = 13,
         Pedestrian = 14,
         Track = 15,
+        Footway = 16,
+        Cycleway = 17,
         Other = 255
     }
 
@@ -53,6 +55,13 @@ namespace Project.Runtime.MapData
                 case "service": return RoadClass.Service;
                 case "pedestrian": return RoadClass.Pedestrian;
                 case "track": return RoadClass.Track;
+                case "footway":
+                case "path":
+                case "steps":
+                case "bridleway":
+                    return RoadClass.Footway;
+                case "cycleway":
+                    return RoadClass.Cycleway;
                 default: return RoadClass.Other;
             }
         }
@@ -82,6 +91,10 @@ namespace Project.Runtime.MapData
                 case RoadClass.Service:
                 case RoadClass.Track:
                     return 2.50f;
+                case RoadClass.Footway:
+                    return 1.80f;
+                case RoadClass.Cycleway:
+                    return 2.00f;
                 default:
                     return 3.00f;
             }
@@ -142,6 +155,8 @@ namespace Project.Runtime.MapData
                 case RoadClass.Service:
                 case RoadClass.Track:
                 case RoadClass.Pedestrian:
+                case RoadClass.Footway:
+                case RoadClass.Cycleway:
                     return 1;
                 default:
                     return 2;
@@ -150,7 +165,11 @@ namespace Project.Runtime.MapData
 
         public static bool IsDriveable(this RoadClass roadClass)
         {
-            return roadClass != RoadClass.Pedestrian && roadClass != RoadClass.Track && roadClass != RoadClass.Other;
+            return roadClass != RoadClass.Pedestrian
+                && roadClass != RoadClass.Track
+                && roadClass != RoadClass.Footway
+                && roadClass != RoadClass.Cycleway
+                && roadClass != RoadClass.Other;
         }
     }
 }

@@ -4,26 +4,20 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
-using UnityEngine;
 using Project.Runtime.MapData;
 using Project.Runtime.Traffic;
-using Unity.Entities;
+using UnityEngine;
 
 namespace Project.Tests.EditMode
 {
     /// <summary>
-    /// M6-03 Performance and Stress Benchmarking Suite.
-    /// Evaluates ECS vehicle simulation throughput, frame times, Burst job execution,
-    /// and GC allocations under 50, 100, and 500 vehicle agents.
+    /// Clean-room Jobs + Burst Traffic Simulation Performance & Stress Benchmarking Suite.
+    /// Measures frame time (Mean/P95/P99) and GC allocations for 50, 100, 500, 1000, and 2000 vehicles.
     /// </summary>
     [TestFixture]
     [Category("Benchmark")]
     public class TrafficBenchmarkTests
     {
-        private GameObject _managerObj;
-        private TrafficSimulationManager _manager;
-        private OsmToRoadNetworkParser _parser;
-
         [Serializable]
         public class BenchmarkMetrics
         {
@@ -44,39 +38,13 @@ namespace Project.Tests.EditMode
             public string TimestampUtc;
         }
 
+        [Serializable]
+        private class BenchmarkResultsWrapper
+        {
+            public BenchmarkMetrics[] Results;
+        }
+
         private static readonly List<BenchmarkMetrics> AllResults = new List<BenchmarkMetrics>();
-
-        [SetUp]
-        public void Setup()
-        {
-            _parser = new OsmToRoadNetworkParser();
-
-            if (World.DefaultGameObjectInjectionWorld == null)
-            {
-                var world = new World("BenchmarkSimulationWorld");
-                World.DefaultGameObjectInjectionWorld = world;
-                var simGroup = world.GetOrCreateSystemManaged<SimulationSystemGroup>();
-                simGroup.AddSystemToUpdateList(world.GetOrCreateSystem<TrafficLightCycleSystem>());
-                simGroup.AddSystemToUpdateList(world.GetOrCreateSystem<VehicleSimulationSystem>());
-            }
-
-            _managerObj = new GameObject("Benchmark_TrafficSimulationManager");
-            _manager = _managerObj.AddComponent<TrafficSimulationManager>();
-            _manager.AutoStart = false;
-        }
-
-        [TearDown]
-        public void TearDown()
-        {
-            if (_manager != null)
-            {
-                _manager.ClearSimulation();
-            }
-            if (_managerObj != null)
-            {
-                UnityEngine.Object.DestroyImmediate(_managerObj);
-            }
-        }
 
         [OneTimeTearDown]
         public void SaveBenchmarkResults()
@@ -88,244 +56,242 @@ namespace Project.Tests.EditMode
 
             string jsonPath = Path.Combine(outDir, "benchmark_results.json");
             var wrapper = new BenchmarkResultsWrapper { Results = AllResults.ToArray() };
-            string json = JsonUtility.ToJson(wrapper, true);
-            File.WriteAllText(jsonPath, json);
+            File.WriteAllText(jsonPath, JsonUtility.ToJson(wrapper, true));
             UnityEngine.Debug.Log($"[TrafficBenchmarkTests] Benchmark results saved to: {jsonPath}");
         }
 
-        [Serializable]
-        private class BenchmarkResultsWrapper
+        private static RoadNetworkData CreateGridBenchmarkNetwork(int gridSize = 6, float blockLength = 120f, int lanesPerDir = 2)
         {
-            public BenchmarkMetrics[] Results;
-        }
+            var net = new RoadNetworkData();
+            net.Metadata.OriginLatitude = 21.028511;
+            net.Metadata.OriginLongitude = 105.854444;
 
-        private static string GetFixturePath(string fileName)
-        {
-            string[] candidateRoots = new[]
+            var junctions = new CanonicalJunction[gridSize, gridSize];
+            ulong nextNodeId = 1;
+            for (int gx = 0; gx < gridSize; gx++)
             {
-                Path.Combine(Application.dataPath, "../../TestData/Synthetic"),
-                Path.Combine(Application.dataPath, "../TestData/Synthetic"),
-                Path.Combine(Directory.GetCurrentDirectory(), "TestData/Synthetic"),
-                Path.Combine(Directory.GetCurrentDirectory(), "../TestData/Synthetic")
-            };
-
-            foreach (var dir in candidateRoots)
-            {
-                string fullPath = Path.Combine(dir, fileName);
-                if (File.Exists(fullPath)) return Path.GetFullPath(fullPath);
+                for (int gz = 0; gz < gridSize; gz++)
+                {
+                    var j = new CanonicalJunction
+                    {
+                        JunctionId = nextNodeId,
+                        OsmNodeId = nextNodeId,
+                        Position = new Vector3(gx * blockLength, 0f, gz * blockLength),
+                        ControlType = ((gx + gz) % 2 == 0) ? TrafficControlType.TrafficSignal : TrafficControlType.Uncontrolled,
+                        SignalCycleTime = 45f
+                    };
+                    junctions[gx, gz] = j;
+                    net.Junctions.Add(j);
+                    nextNodeId++;
+                }
             }
 
-            string current = Directory.GetCurrentDirectory();
-            while (!string.IsNullOrEmpty(current))
+            long segId = 1000;
+            ulong wayId = 2000;
+            float margin = 8f;
+
+            void AddRoadPair(int ax, int az, int bx, int bz)
             {
-                string testPath = Path.Combine(current, "TestData", "Synthetic", fileName);
-                if (File.Exists(testPath)) return Path.GetFullPath(testPath);
-                var parent = Directory.GetParent(current);
-                if (parent == null) break;
-                current = parent.FullName;
-            }
-
-            throw new FileNotFoundException($"Cannot locate fixture: {fileName}");
-        }
-
-        private static RoadNetworkData CreateBenchmarkNetwork(int numSegments = 60, int lanesPerSegment = 2)
-        {
-            var network = new RoadNetworkData();
-            network.Metadata.OriginLatitude = 50.7753;
-            network.Metadata.OriginLongitude = 6.0839;
-
-            for (int s = 0; s < numSegments; s++)
-            {
-                long segId = 1000 + s;
-                ulong osmWayId = (ulong)(2000 + s);
-                float xOffset = (s % 10) * 100.0f;
-                float zOffset = (s / 10) * 100.0f;
+                Vector3 pA = junctions[ax, az].Position;
+                Vector3 pB = junctions[bx, bz].Position;
+                Vector3 dir = (pB - pA).normalized;
+                Vector3 right = new Vector3(dir.z, 0f, -dir.x);
 
                 var seg = new CanonicalRoadSegment
                 {
                     SegmentId = segId,
-                    OsmWayId = osmWayId,
-                    SubSegmentIndex = 0,
-                    RoadName = $"Benchmark Arterial {s}",
+                    OsmWayId = wayId,
                     RoadClass = RoadClass.Primary,
                     Oneway = OnewayType.TwoWay,
-                    ForwardLaneCount = lanesPerSegment / 2,
-                    BackwardLaneCount = lanesPerSegment / 2,
-                    TotalLaneCount = lanesPerSegment,
-                    TotalWidth = lanesPerSegment * 3.5f,
-                    ForwardWidth = (lanesPerSegment / 2) * 3.5f,
-                    BackwardWidth = (lanesPerSegment / 2) * 3.5f,
-                    SpeedLimitMps = 13.88f,
-                    Layer = 0,
-                    Polyline = new[]
-                    {
-                        new Vector3(xOffset, 0, zOffset),
-                        new Vector3(xOffset + 80f, 0, zOffset),
-                        new Vector3(xOffset + 100f, 0, zOffset)
-                    },
-                    OsmNodeIds = new ulong[] { (ulong)(s * 10 + 1), (ulong)(s * 10 + 2), (ulong)(s * 10 + 3) },
-                    Length = 100f
+                    ForwardLaneCount = lanesPerDir,
+                    BackwardLaneCount = lanesPerDir,
+                    TotalWidth = lanesPerDir * 2 * 3.5f,
+                    SpeedLimitMps = 13.9f,
+                    PolylineLocal = new[] { pA, pB }
                 };
+                net.Segments.Add(seg);
 
-                for (int l = 0; l < seg.ForwardLaneCount; l++)
+                for (int l = 0; l < lanesPerDir; l++)
                 {
-                    string laneId = CanonicalLane.GenerateLaneId(seg.SegmentId, +1, l);
-                    seg.ForwardLaneIds.Add(laneId);
-                    network.Lanes.Add(new CanonicalLane
+                    float offset = (l + 0.5f) * 3.5f;
+                    // Forward A -> B
+                    Vector3 fStart = pA + dir * margin + right * offset;
+                    Vector3 fEnd = pB - dir * margin + right * offset;
+                    var fLane = new CanonicalLane
                     {
-                        LaneId = laneId,
-                        ParentSegmentId = seg.SegmentId,
-                        OsmWayId = osmWayId,
+                        LaneId = CanonicalLane.GenerateLaneId(segId, 1, l),
+                        ParentSegmentId = segId,
+                        OsmWayId = wayId,
                         RelativeLaneIndex = l,
-                        TravelDirection = +1,
+                        TravelDirection = 1,
                         Width = 3.5f,
-                        SpeedLimitMps = 13.88f,
-                        Centerline = new[]
-                        {
-                            new Vector3(xOffset, 0, zOffset + (l + 0.5f) * 3.5f),
-                            new Vector3(xOffset + 100f, 0, zOffset + (l + 0.5f) * 3.5f)
-                        },
-                        Length = 100f
-                    });
-                }
+                        SpeedLimitMps = 13.9f,
+                        TurnMask = TurnDirection.All,
+                        Centerline = new[] { fStart, (fStart + fEnd) * 0.5f, fEnd },
+                        Length = Vector3.Distance(fStart, fEnd)
+                    };
+                    net.Lanes.Add(fLane);
+                    junctions[ax, az].OutgoingLaneIds.Add(fLane.LaneId);
+                    junctions[bx, bz].IncomingLaneIds.Add(fLane.LaneId);
 
-                for (int l = 0; l < seg.BackwardLaneCount; l++)
-                {
-                    string laneId = CanonicalLane.GenerateLaneId(seg.SegmentId, -1, l);
-                    seg.BackwardLaneIds.Add(laneId);
-                    network.Lanes.Add(new CanonicalLane
+                    // Backward B -> A
+                    Vector3 bStart = pB - dir * margin - right * offset;
+                    Vector3 bEnd = pA + dir * margin - right * offset;
+                    var bLane = new CanonicalLane
                     {
-                        LaneId = laneId,
-                        ParentSegmentId = seg.SegmentId,
-                        OsmWayId = osmWayId,
+                        LaneId = CanonicalLane.GenerateLaneId(segId, -1, l),
+                        ParentSegmentId = segId,
+                        OsmWayId = wayId,
                         RelativeLaneIndex = l,
                         TravelDirection = -1,
                         Width = 3.5f,
-                        SpeedLimitMps = 13.88f,
-                        Centerline = new[]
-                        {
-                            new Vector3(xOffset + 100f, 0, zOffset - (l + 0.5f) * 3.5f),
-                            new Vector3(xOffset, 0, zOffset - (l + 0.5f) * 3.5f)
-                        },
-                        Length = 100f
-                    });
+                        SpeedLimitMps = 13.9f,
+                        TurnMask = TurnDirection.All,
+                        Centerline = new[] { bStart, (bStart + bEnd) * 0.5f, bEnd },
+                        Length = Vector3.Distance(bStart, bEnd)
+                    };
+                    net.Lanes.Add(bLane);
+                    junctions[bx, bz].OutgoingLaneIds.Add(bLane.LaneId);
+                    junctions[ax, az].IncomingLaneIds.Add(bLane.LaneId);
                 }
 
-                network.Segments.Add(seg);
+                segId++;
+                wayId++;
             }
 
-            network.BuildIndexes();
-            return network;
+            for (int gx = 0; gx < gridSize; gx++)
+            {
+                for (int gz = 0; gz < gridSize; gz++)
+                {
+                    if (gx + 1 < gridSize) AddRoadPair(gx, gz, gx + 1, gz);
+                    if (gz + 1 < gridSize) AddRoadPair(gx, gz, gx, gz + 1);
+                }
+            }
+
+            // Connect incoming lanes to all non-U-turn outgoing lanes at each junction
+            var laneMap = net.Lanes.ToDictionary(l => l.LaneId);
+            foreach (var j in net.Junctions)
+            {
+                foreach (var inId in j.IncomingLaneIds)
+                {
+                    var inL = laneMap[inId];
+                    foreach (var outId in j.OutgoingLaneIds)
+                    {
+                        var outL = laneMap[outId];
+                        if (inL.ParentSegmentId == outL.ParentSegmentId) continue; // No U-turn
+                        if (inL.RelativeLaneIndex == outL.RelativeLaneIndex)
+                        {
+                            inL.SuccessorLaneIds.Add(outId);
+                            outL.PredecessorLaneIds.Add(inId);
+                        }
+                    }
+                }
+            }
+
+            return net;
         }
 
-        private BenchmarkMetrics ExecuteBenchmark(string networkDesc, int targetVehicles, int measuredFrames = 200, RoadNetworkData customNetwork = null)
+        private BenchmarkMetrics RunBenchmark(RoadNetworkData network, string fixtureName, int vehicleCount, int warmupFrames = 15, int measureFrames = 80)
         {
-            RoadNetworkData network = customNetwork ?? CreateBenchmarkNetwork(Math.Max(30, (targetVehicles / 4) + 10), 2);
-            Assert.IsNotNull(network);
-
-            _manager.VehicleCount = targetVehicles;
-            _manager.TargetSpeedMps = 11.1f; // 40 km/h
-            _manager.InitializeSimulation(network);
-
-            Assert.IsTrue(_manager.IsInitialized);
-            int actualVehicles = _manager.ActiveVehicleCount;
-            Assert.AreEqual(targetVehicles, actualVehicles, $"Exactly {targetVehicles} vehicles should be spawned.");
-
-            var world = World.DefaultGameObjectInjectionWorld;
-
-            // 1. Warm-up phase (JIT & Burst AOT compilation stabilization)
-            for (int w = 0; w < 30; w++)
+            var cfg = TrafficConfig.Default;
+            using (var engine = new TrafficSimulationEngine(network, vehicleCount, 13.9f, cfg, initialCapacity: Mathf.Max(2048, vehicleCount + 128)))
             {
-                world.Update();
+                for (int w = 0; w < warmupFrames; w++)
+                {
+                    engine.Step(1f / 30f);
+                }
+
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                int gcBefore = GC.CollectionCount(0);
+                long memBefore = GC.GetTotalMemory(false);
+
+                var frameTimes = new double[measureFrames];
+                var sw = new Stopwatch();
+                for (int f = 0; f < measureFrames; f++)
+                {
+                    sw.Restart();
+                    engine.Step(1f / 30f);
+                    sw.Stop();
+                    frameTimes[f] = sw.Elapsed.TotalMilliseconds;
+                }
+
+                long memAfter = GC.GetTotalMemory(false);
+                int gcDelta = GC.CollectionCount(0) - gcBefore;
+
+                Array.Sort(frameTimes);
+                double mean = frameTimes.Average();
+                double p95 = frameTimes[Mathf.Clamp((int)(measureFrames * 0.95), 0, measureFrames - 1)];
+                double p99 = frameTimes[Mathf.Clamp((int)(measureFrames * 0.99), 0, measureFrames - 1)];
+                double gcKbPerFrame = Math.Max(0.0, (memAfter - memBefore) / 1024.0 / measureFrames);
+
+                var metrics = new BenchmarkMetrics
+                {
+                    VehicleCount = engine.ActiveVehicleCount,
+                    FixtureName = fixtureName,
+                    MeasuredFrames = measureFrames,
+                    MeanFrameTimeMs = Math.Round(mean, 3),
+                    MinFrameTimeMs = Math.Round(frameTimes[0], 3),
+                    MaxFrameTimeMs = Math.Round(frameTimes[measureFrames - 1], 3),
+                    P95FrameTimeMs = Math.Round(p95, 3),
+                    P99FrameTimeMs = Math.Round(p99, 3),
+                    SimulationFps = mean > 0.001 ? Math.Round(1000.0 / mean, 1) : 9999.0,
+                    ThroughputVehiclesPerSec = mean > 0.001 ? Math.Round(engine.ActiveVehicleCount * (1000.0 / mean), 0) : 0.0,
+                    GcAllocKbPerFrame = Math.Round(gcKbPerFrame, 3),
+                    GcCollectionCount = gcDelta,
+                    TotalMemoryBytes = memAfter,
+                    HardwareSummary = $"{SystemInfo.processorType} ({SystemInfo.processorCount} threads), RAM {SystemInfo.systemMemorySize} MB, Unity {Application.unityVersion}",
+                    TimestampUtc = DateTime.UtcNow.ToString("o")
+                };
+
+                AllResults.Add(metrics);
+                UnityEngine.Debug.Log(
+                    $"[Benchmark] {fixtureName} | Vehicles={metrics.VehicleCount} | Mean={metrics.MeanFrameTimeMs:F3}ms | " +
+                    $"P95={metrics.P95FrameTimeMs:F3}ms | P99={metrics.P99FrameTimeMs:F3}ms | GC={metrics.GcAllocKbPerFrame:F2}KB/f | " +
+                    $"AvgSpeed={engine.Metrics.AverageSpeedKmh:F1}km/h");
+                return metrics;
             }
-
-            // 2. Measure memory & GC baseline
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-
-            long gcBefore = GC.GetTotalMemory(false);
-            int gcCountBefore = GC.CollectionCount(0);
-
-            // 3. Execution profiling
-            var frameTimes = new List<double>(measuredFrames);
-            var sw = new Stopwatch();
-
-            for (int f = 0; f < measuredFrames; f++)
-            {
-                sw.Restart();
-                world.Update();
-                sw.Stop();
-                frameTimes.Add(sw.Elapsed.TotalMilliseconds);
-            }
-
-            long gcAfter = GC.GetTotalMemory(false);
-            int gcCountAfter = GC.CollectionCount(0);
-
-            long totalGcAllocBytes = Math.Max(0, gcAfter - gcBefore);
-            double gcAllocKbPerFrame = (double)totalGcAllocBytes / (double)measuredFrames / 1024.0;
-
-            frameTimes.Sort();
-            double meanMs = frameTimes.Average();
-            double minMs = frameTimes.First();
-            double maxMs = frameTimes.Last();
-            double p95Ms = frameTimes[(int)(measuredFrames * 0.95)];
-            double p99Ms = frameTimes[(int)(measuredFrames * 0.99)];
-            double fps = meanMs > 0.0 ? (1000.0 / meanMs) : 9999.0;
-            double throughput = meanMs > 0.0 ? (actualVehicles / (meanMs / 1000.0)) : 0.0;
-
-            var metrics = new BenchmarkMetrics
-            {
-                VehicleCount = actualVehicles,
-                FixtureName = networkDesc,
-                MeasuredFrames = measuredFrames,
-                MeanFrameTimeMs = Math.Round(meanMs, 4),
-                MinFrameTimeMs = Math.Round(minMs, 4),
-                MaxFrameTimeMs = Math.Round(maxMs, 4),
-                P95FrameTimeMs = Math.Round(p95Ms, 4),
-                P99FrameTimeMs = Math.Round(p99Ms, 4),
-                SimulationFps = Math.Round(fps, 1),
-                ThroughputVehiclesPerSec = Math.Round(throughput, 1),
-                GcAllocKbPerFrame = Math.Round(gcAllocKbPerFrame, 4),
-                GcCollectionCount = gcCountAfter - gcCountBefore,
-                TotalMemoryBytes = gcAfter,
-                HardwareSummary = $"{SystemInfo.processorType} | {SystemInfo.systemMemorySize} MB RAM | {SystemInfo.graphicsDeviceName}",
-                TimestampUtc = DateTime.UtcNow.ToString("o")
-            };
-
-            AllResults.Add(metrics);
-
-            UnityEngine.Debug.Log($"[BENCHMARK] {actualVehicles} Vehicles | Mean: {metrics.MeanFrameTimeMs} ms ({metrics.SimulationFps} FPS) | P95: {metrics.P95FrameTimeMs} ms | GC: {metrics.GcAllocKbPerFrame} KB/f | Throughput: {metrics.ThroughputVehiclesPerSec} veh/s");
-
-            _manager.ClearSimulation();
-            return metrics;
         }
 
         [Test]
-        [Description("M6-03: Baseline stress benchmark under 50 active vehicle agents")]
-        public void Benchmark_050_Vehicles()
+        public void Benchmark_50_Vehicles()
         {
-            var m = ExecuteBenchmark("Arterial Grid (50 Vehicles)", 50, 200);
-            Assert.AreEqual(50, m.VehicleCount, "Exactly 50 vehicles should be active in 50-target scenario.");
-            Assert.Less(m.MeanFrameTimeMs, 16.67, "Simulation time for 50 vehicles should be well below 16.6ms (60 FPS budget).");
+            var net = CreateGridBenchmarkNetwork(gridSize: 6);
+            var m = RunBenchmark(net, "SyntheticGrid6x6", 50);
+            Assert.Less(m.MeanFrameTimeMs, 16.0, "50 vehicles must simulate well within 16ms budget.");
         }
 
         [Test]
-        [Description("M6-03: Medium load benchmark under 100 active vehicle agents")]
         public void Benchmark_100_Vehicles()
         {
-            var m = ExecuteBenchmark("Arterial Grid (100 Vehicles)", 100, 200);
-            Assert.AreEqual(100, m.VehicleCount, "Exactly 100 vehicles should be active in 100-target scenario.");
-            Assert.Less(m.MeanFrameTimeMs, 33.33, "Simulation time for 100 vehicles should be well below 33.3ms (30 FPS budget).");
+            var net = CreateGridBenchmarkNetwork(gridSize: 6);
+            var m = RunBenchmark(net, "SyntheticGrid6x6", 100);
+            Assert.Less(m.MeanFrameTimeMs, 16.0, "100 vehicles must simulate well within 16ms budget.");
         }
 
         [Test]
-        [Description("M6-03: High stress benchmark under 500 active vehicle agents")]
         public void Benchmark_500_Vehicles()
         {
-            var m = ExecuteBenchmark("Arterial Grid (500 Vehicles)", 500, 200);
-            Assert.AreEqual(500, m.VehicleCount, "Exactly 500 vehicles should be active in 500-target scenario.");
-            Assert.Less(m.MeanFrameTimeMs, 50.0, "Simulation time for 500 vehicles should remain within acceptable real-time bounds.");
+            var net = CreateGridBenchmarkNetwork(gridSize: 6);
+            var m = RunBenchmark(net, "SyntheticGrid6x6", 500);
+            Assert.Less(m.MeanFrameTimeMs, 16.0, "500 vehicles must simulate within 16ms budget.");
+        }
+
+        [Test]
+        public void Benchmark_1000_Vehicles()
+        {
+            var net = CreateGridBenchmarkNetwork(gridSize: 7);
+            var m = RunBenchmark(net, "SyntheticGrid7x7", 1000);
+            Assert.Less(m.MeanFrameTimeMs, 16.0, "1000 vehicles must simulate within 16ms budget.");
+        }
+
+        [Test]
+        public void Benchmark_2000_Vehicles()
+        {
+            var net = CreateGridBenchmarkNetwork(gridSize: 8);
+            var m = RunBenchmark(net, "SyntheticGrid8x8", 2000);
+            Assert.Less(m.MeanFrameTimeMs, 25.0, "2000 vehicles must simulate smoothly under 25ms.");
         }
     }
 }

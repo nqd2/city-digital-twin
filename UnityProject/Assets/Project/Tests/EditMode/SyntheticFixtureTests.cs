@@ -6,7 +6,6 @@ using UnityEngine;
 using Project.Runtime.MapData;
 using Project.Runtime.Traffic;
 using Unity.Collections;
-using Unity.Entities;
 using Unity.Mathematics;
 
 namespace Project.Tests.EditMode
@@ -293,27 +292,24 @@ namespace Project.Tests.EditMode
         }
 
         [Test]
-        [Description("M4-03 / T-04 / T-05: TrafficGraphBaker compiles unmanaged Blob with strict one-way flow")]
-        public void TrafficGraphBaker_Oneway_OnlyLegalFlowInBlob()
+        [Description("M4-03 / T-04 / T-05: TrafficGraphBuilder compiles unmanaged graph with strict one-way flow")]
+        public void TrafficGraphBuilder_Oneway_OnlyLegalFlowInGraph()
         {
             string fixturePath = GetFixturePath("oneway_reverse.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            BlobAssetReference<TrafficGraphBlob> blobRef = TrafficGraphBaker.Bake(network, Allocator.Temp);
-            try
+            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
             {
-                Assert.IsTrue(blobRef.IsCreated, "BlobAssetReference must be successfully created.");
-                ref TrafficGraphBlob blob = ref blobRef.Value;
+                Assert.IsTrue(graph.IsCreated, "TrafficGraphData must be successfully created.");
+                Assert.Greater(graph.Lanes.Length, 0, "Graph must contain built lanes.");
+                Assert.Greater(graph.SegmentCount, 0, "Graph must contain built segments.");
 
-                Assert.Greater(blob.Lanes.Length, 0, "Blob must contain baked lanes.");
-                Assert.Greater(blob.Segments.Length, 0, "Blob must contain baked segments.");
-
-                // Locate lane for Way 201 (oneway=yes)
+                // Locate lane for Way 201 (oneway=yes) and Way 202 (oneway=-1)
                 bool foundFwd = false;
                 bool foundBwd = false;
-                for (int i = 0; i < blob.Lanes.Length; i++)
+                for (int i = 0; i < graph.Lanes.Length; i++)
                 {
-                    ref BlobTrafficLane lane = ref blob.Lanes[i];
+                    LaneData lane = graph.Lanes[i];
                     if (lane.OsmWayId == 201)
                     {
                         Assert.AreEqual(+1, lane.TravelDirection);
@@ -327,83 +323,68 @@ namespace Project.Tests.EditMode
                         foundBwd = true;
                     }
                 }
-                Assert.IsTrue(foundFwd, "Forward lane must exist in Blob.");
-                Assert.IsTrue(foundBwd, "Reverse lane must exist in Blob.");
-            }
-            finally
-            {
-                if (blobRef.IsCreated) blobRef.Dispose();
+                Assert.IsTrue(foundFwd, "Forward lane must exist in Graph.");
+                Assert.IsTrue(foundBwd, "Reverse lane must exist in Graph.");
             }
         }
 
         [Test]
-        [Description("M4-03 / T-09: TrafficGraphBaker prunes banned turn connections in unmanaged Blob")]
-        public void TrafficGraphBaker_BannedTurn_RestrictedInBlob()
+        [Description("M4-03 / T-09: TrafficGraphBuilder prunes banned turn connections in unmanaged graph")]
+        public void TrafficGraphBuilder_BannedTurn_RestrictedInGraph()
         {
             string fixturePath = GetFixturePath("banned_turn.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            BlobAssetReference<TrafficGraphBlob> blobRef = TrafficGraphBaker.Bake(network, Allocator.Temp);
-            try
+            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
             {
-                Assert.IsTrue(blobRef.IsCreated);
-                ref TrafficGraphBlob blob = ref blobRef.Value;
+                Assert.IsTrue(graph.IsCreated);
 
-                // Find incoming lane from Way 301
                 int fromLaneIdx = -1;
                 int bannedToLaneIdx = -1;
-                for (int i = 0; i < blob.Lanes.Length; i++)
+                for (int i = 0; i < graph.Lanes.Length; i++)
                 {
-                    if (blob.Lanes[i].OsmWayId == 301) fromLaneIdx = i;
-                    if (blob.Lanes[i].OsmWayId == 303) bannedToLaneIdx = i;
+                    if (graph.Lanes[i].OsmWayId == 301) fromLaneIdx = i;
+                    if (graph.Lanes[i].OsmWayId == 303) bannedToLaneIdx = i;
                 }
 
                 Assert.AreNotEqual(-1, fromLaneIdx);
                 Assert.AreNotEqual(-1, bannedToLaneIdx);
 
-                ref BlobTrafficLane inLane = ref blob.Lanes[fromLaneIdx];
-                for (int s = 0; s < inLane.SuccessorLaneIndices.Length; s++)
+                LaneData inLane = graph.Lanes[fromLaneIdx];
+                int trEnd = inLane.TransitionStart + inLane.TransitionCount;
+                for (int t = inLane.TransitionStart; t < trEnd; t++)
                 {
-                    Assert.AreNotEqual(bannedToLaneIdx, inLane.SuccessorLaneIndices[s],
-                        "Banned left turn lane must NOT be a successor in baked TrafficGraphBlob!");
+                    Assert.AreNotEqual(bannedToLaneIdx, graph.Transitions[t].ToLaneIndex,
+                        "Banned left turn lane must NOT be a transition in TrafficGraphData!");
                 }
-            }
-            finally
-            {
-                if (blobRef.IsCreated) blobRef.Dispose();
             }
         }
 
         [Test]
-        [Description("M4-03 / T-12: TrafficGraphBaker preserves grade separation between bridge and ground in Blob")]
-        public void TrafficGraphBaker_GradeSeparation_NoCrossLayerSuccessorsInBlob()
+        [Description("M4-03 / T-12: TrafficGraphBuilder preserves grade separation between bridge and ground")]
+        public void TrafficGraphBuilder_GradeSeparation_NoCrossLayerTransitionsInGraph()
         {
             string fixturePath = GetFixturePath("grade_separation.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            BlobAssetReference<TrafficGraphBlob> blobRef = TrafficGraphBaker.Bake(network, Allocator.Temp);
-            try
+            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
             {
-                Assert.IsTrue(blobRef.IsCreated);
-                ref TrafficGraphBlob blob = ref blobRef.Value;
+                Assert.IsTrue(graph.IsCreated);
 
-                for (int i = 0; i < blob.Lanes.Length; i++)
+                for (int i = 0; i < graph.Lanes.Length; i++)
                 {
-                    ref BlobTrafficLane lane = ref blob.Lanes[i];
+                    LaneData lane = graph.Lanes[i];
                     if (lane.OsmWayId == 501) // Ground layer 0
                     {
-                        for (int s = 0; s < lane.SuccessorLaneIndices.Length; s++)
+                        int trEnd = lane.TransitionStart + lane.TransitionCount;
+                        for (int t = lane.TransitionStart; t < trEnd; t++)
                         {
-                            int succIdx = lane.SuccessorLaneIndices[s];
-                            Assert.AreNotEqual(502UL, blob.Lanes[succIdx].OsmWayId,
-                                "Ground lane must never connect to bridge lane in TrafficGraphBlob.");
+                            int succIdx = graph.Transitions[t].ToLaneIndex;
+                            Assert.AreNotEqual(502UL, graph.Lanes[succIdx].OsmWayId,
+                                "Ground lane must never connect to bridge lane in TrafficGraphData.");
                         }
                     }
                 }
-            }
-            finally
-            {
-                if (blobRef.IsCreated) blobRef.Dispose();
             }
         }
     }

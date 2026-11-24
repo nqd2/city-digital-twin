@@ -31,6 +31,20 @@ namespace Project.Runtime.MapData
             public Dictionary<string, string> Tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
+        private class RawOsmRelationMember
+        {
+            public string Type;
+            public ulong Ref;
+            public string Role;
+        }
+
+        private class RawOsmRelation
+        {
+            public ulong Id;
+            public Dictionary<string, string> Tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public List<RawOsmRelationMember> Members = new List<RawOsmRelationMember>();
+        }
+
         /// <summary>
         /// Parses an OSM XML file from disk into canonical RoadNetworkData.
         /// </summary>
@@ -155,6 +169,7 @@ namespace Project.Runtime.MapData
 
             // 3. Parse raw ways
             List<RawOsmWay> rawWays = new List<RawOsmWay>();
+            Dictionary<ulong, RawOsmWay> rawWayMap = new Dictionary<ulong, RawOsmWay>();
             XmlNodeList wayElements = doc.SelectNodes("/osm/way");
             if (wayElements != null)
             {
@@ -188,11 +203,13 @@ namespace Project.Runtime.MapData
                     }
 
                     rawWays.Add(rawWay);
+                    rawWayMap[id] = rawWay;
                 }
             }
 
-            // 4. Parse turn restriction relations
+            // 4. Parse turn restriction & multipolygon relations
             List<TurnRestriction> restrictions = new List<TurnRestriction>();
+            List<RawOsmRelation> multipolygons = new List<RawOsmRelation>();
             XmlNodeList relationElements = doc.SelectNodes("/osm/relation");
             if (relationElements != null)
             {
@@ -201,7 +218,7 @@ namespace Project.Runtime.MapData
                     if (r.Attributes == null) continue;
                     ulong relId = ulong.Parse(r.Attributes["id"].Value);
 
-                    Dictionary<string, string> relTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var relObj = new RawOsmRelation { Id = relId };
                     XmlNodeList tagList = r.SelectNodes("tag");
                     if (tagList != null)
                     {
@@ -209,33 +226,38 @@ namespace Project.Runtime.MapData
                         {
                             string k = t.Attributes?["k"]?.Value;
                             string v = t.Attributes?["v"]?.Value;
-                            if (k != null && v != null) relTags[k] = v;
+                            if (k != null && v != null) relObj.Tags[k] = v;
                         }
                     }
 
-                    if (relTags.TryGetValue("type", out string relType) && relType.Equals("restriction", StringComparison.OrdinalIgnoreCase))
+                    XmlNodeList members = r.SelectNodes("member");
+                    if (members != null)
                     {
-                        if (relTags.TryGetValue("restriction", out string restrVal) &&
+                        foreach (XmlNode m in members)
+                        {
+                            string mType = m.Attributes?["type"]?.Value ?? "";
+                            string mRole = m.Attributes?["role"]?.Value ?? "";
+                            if (ulong.TryParse(m.Attributes?["ref"]?.Value, out ulong mRef))
+                            {
+                                relObj.Members.Add(new RawOsmRelationMember { Type = mType, Ref = mRef, Role = mRole });
+                            }
+                        }
+                    }
+
+                    if (relObj.Tags.TryGetValue("type", out string relType) && relType.Equals("restriction", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (relObj.Tags.TryGetValue("restriction", out string restrVal) &&
                             RestrictionHelper.TryParse(restrVal, out RestrictionType type, out bool isBanned))
                         {
                             ulong fromWay = 0;
                             ulong viaNode = 0;
                             ulong toWay = 0;
 
-                            XmlNodeList members = r.SelectNodes("member");
-                            if (members != null)
+                            foreach (var m in relObj.Members)
                             {
-                                foreach (XmlNode m in members)
-                                {
-                                    string mType = m.Attributes?["type"]?.Value;
-                                    string mRole = m.Attributes?["role"]?.Value;
-                                    if (ulong.TryParse(m.Attributes?["ref"]?.Value, out ulong mRef))
-                                    {
-                                        if (mType == "way" && mRole == "from") fromWay = mRef;
-                                        else if (mType == "node" && mRole == "via") viaNode = mRef;
-                                        else if (mType == "way" && mRole == "to") toWay = mRef;
-                                    }
-                                }
+                                if (m.Type == "way" && m.Role == "from") fromWay = m.Ref;
+                                else if (m.Type == "node" && m.Role == "via") viaNode = m.Ref;
+                                else if (m.Type == "way" && m.Role == "to") toWay = m.Ref;
                             }
 
                             if (fromWay != 0 && toWay != 0 && viaNode != 0)
@@ -252,19 +274,23 @@ namespace Project.Runtime.MapData
                             }
                         }
                     }
-                    else if (relTags.TryGetValue("type", out string mType) &&
-                             (mType.Equals("multipolygon", StringComparison.OrdinalIgnoreCase) || mType.Equals("building", StringComparison.OrdinalIgnoreCase)) &&
-                             relTags.ContainsKey("building"))
+                    else if (relObj.Tags.TryGetValue("type", out string mType) &&
+                             (mType.Equals("multipolygon", StringComparison.OrdinalIgnoreCase) || mType.Equals("building", StringComparison.OrdinalIgnoreCase)))
                     {
-                        XmlNode outerNode = r.SelectSingleNode("member[@type='way' and @role='outer']");
-                        if (outerNode != null && ulong.TryParse(outerNode.Attributes?["ref"]?.Value, out ulong outerWayId))
+                        multipolygons.Add(relObj);
+
+                        // Propagate building tags to simple single-outer member way (existing F-02 path)
+                        if (relObj.Tags.ContainsKey("building"))
                         {
-                            var w = rawWays.Find(x => x.Id == outerWayId);
-                            if (w != null && !w.Tags.ContainsKey("building"))
+                            foreach (var m in relObj.Members)
                             {
-                                foreach (var kvp in relTags)
+                                if (m.Type == "way" && m.Role == "outer" && rawWayMap.TryGetValue(m.Ref, out var outerWay) && !outerWay.Tags.ContainsKey("building"))
                                 {
-                                    if (!w.Tags.ContainsKey(kvp.Key)) w.Tags[kvp.Key] = kvp.Value;
+                                    foreach (var kvp in relObj.Tags)
+                                    {
+                                        if (!outerWay.Tags.ContainsKey(kvp.Key)) outerWay.Tags[kvp.Key] = kvp.Value;
+                                    }
+                                    break;
                                 }
                             }
                         }
@@ -293,8 +319,7 @@ namespace Project.Runtime.MapData
             // First pass: index nodes shared by 2+ road ways on the same layer
             foreach (var rawWay in rawWays)
             {
-                if (!rawWay.Tags.TryGetValue("highway", out string hw) || string.IsNullOrEmpty(hw)) continue;
-                if (hw.Equals("crossing", StringComparison.OrdinalIgnoreCase) && !rawWay.Tags.ContainsKey("lanes")) continue;
+                if (!IsRoadSegmentWay(rawWay)) continue;
 
                 sbyte l = 0;
                 if (rawWay.Tags.TryGetValue("layer", out string lStr) && sbyte.TryParse(lStr, out sbyte pL)) l = pL;
@@ -317,18 +342,14 @@ namespace Project.Runtime.MapData
 
             foreach (var rawWay in rawWays)
             {
-                // Must have a valid highway tag
-                if (!rawWay.Tags.TryGetValue("highway", out string highwayVal) || string.IsNullOrEmpty(highwayVal))
+                // Must be a valid linear highway segment (excludes pedestrian squares with area=yes & crossings)
+                if (!IsRoadSegmentWay(rawWay))
                 {
                     continue;
                 }
 
+                string highwayVal = rawWay.Tags["highway"];
                 RoadClass roadClass = RoadClassExtensions.ParseHighwayTag(highwayVal);
-                // Filter out non-road types like crossing/footway if way only has pedestrian/other
-                if (highwayVal.Equals("crossing", StringComparison.OrdinalIgnoreCase) && !rawWay.Tags.ContainsKey("lanes"))
-                {
-                    continue;
-                }
 
                 // Node validation
                 List<ulong> validNodeIds = new List<ulong>();
@@ -873,8 +894,580 @@ namespace Project.Runtime.MapData
             network.Buildings = buildings;
             network.Metadata.BuildingCount = buildings.Count;
 
+            // 8. Parse IRL Environment: WaterBodies, LandAreas (Parks/Grass/Plazas/Parking), and Trees
+            ParseEnvironment(rawNodes, rawWays, rawWayMap, multipolygons, network);
+
             network.BuildIndexes();
             return network;
+        }
+
+        private static bool IsRoadSegmentWay(RawOsmWay rawWay)
+        {
+            if (rawWay == null || !rawWay.Tags.TryGetValue("highway", out string hw) || string.IsNullOrEmpty(hw))
+                return false;
+
+            if (hw.Equals("crossing", StringComparison.OrdinalIgnoreCase) && !rawWay.Tags.ContainsKey("lanes"))
+                return false;
+
+            if (hw.Equals("footway", StringComparison.OrdinalIgnoreCase) &&
+                rawWay.Tags.TryGetValue("footway", out string fwVal) &&
+                fwVal.Equals("crossing", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (rawWay.Tags.TryGetValue("area", out string areaVal) &&
+                areaVal.Equals("yes", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (hw.Equals("platform", StringComparison.OrdinalIgnoreCase) ||
+                hw.Equals("corridor", StringComparison.OrdinalIgnoreCase) ||
+                hw.Equals("elevator", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return true;
+        }
+
+        private static void ParseEnvironment(
+            Dictionary<ulong, RawOsmNode> rawNodes,
+            List<RawOsmWay> rawWays,
+            Dictionary<ulong, RawOsmWay> rawWayMap,
+            List<RawOsmRelation> multipolygons,
+            RoadNetworkData network)
+        {
+            var consumedWaterWays = new HashSet<ulong>();
+            var consumedLandWays = new HashSet<ulong>();
+
+            // 8a. Multipolygon relations (lakes with islands like Hoan Kiem, riverbanks, parks, forests)
+            foreach (var rel in multipolygons)
+            {
+                if (TryClassifyWater(rel.Tags, out WaterBodyKind waterKind))
+                {
+                    var outerLoops = StitchRoleLoops(rel, "outer", rawNodes, rawWayMap, consumedWaterWays);
+                    var innerLoops = StitchRoleLoops(rel, "inner", rawNodes, rawWayMap, consumedWaterWays);
+                    if (outerLoops.Count > 0)
+                    {
+                        string name = ReadLocalizedName(rel.Tags);
+                        for (int i = 0; i < outerLoops.Count; i++)
+                        {
+                            var wb = new CanonicalWaterBody
+                            {
+                                OsmId = rel.Id,
+                                Name = name,
+                                Kind = waterKind,
+                                IsArea = true,
+                                OuterPolygonLocal = outerLoops[i]
+                            };
+                            if (i == 0)
+                            {
+                                foreach (var hole in innerLoops)
+                                    wb.InnerHoles.Add(new PolygonRing(hole));
+                            }
+                            else
+                            {
+                                foreach (var hole in innerLoops)
+                                {
+                                    if (hole.Length > 0 && IsPointInPolygonXZ(hole[0], outerLoops[i]))
+                                        wb.InnerHoles.Add(new PolygonRing(hole));
+                                }
+                            }
+                            network.WaterBodies.Add(wb);
+                        }
+                    }
+                    continue;
+                }
+
+                if (TryClassifyLandArea(rel.Tags, isClosedOrArea: true, out LandAreaKind landKind))
+                {
+                    var outerLoops = StitchRoleLoops(rel, "outer", rawNodes, rawWayMap, consumedLandWays);
+                    var innerLoops = StitchRoleLoops(rel, "inner", rawNodes, rawWayMap, consumedLandWays);
+                    if (outerLoops.Count > 0)
+                    {
+                        string name = ReadLocalizedName(rel.Tags);
+                        for (int i = 0; i < outerLoops.Count; i++)
+                        {
+                            var area = new CanonicalLandArea
+                            {
+                                OsmId = rel.Id,
+                                Name = name,
+                                Kind = landKind,
+                                OuterPolygonLocal = outerLoops[i]
+                            };
+                            foreach (var hole in innerLoops)
+                            {
+                                if (outerLoops.Count == 1 || (hole.Length > 0 && IsPointInPolygonXZ(hole[0], outerLoops[i])))
+                                    area.InnerHoles.Add(new PolygonRing(hole));
+                            }
+                            network.LandAreas.Add(area);
+                        }
+                    }
+                }
+            }
+
+            // 8b. Standalone Ways (lakes, ponds, linear rivers/canals, parks, grass, squares, parking, tree rows)
+            foreach (var rawWay in rawWays)
+            {
+                if (rawWay.NodeRefs == null || rawWay.NodeRefs.Count < 2) continue;
+
+                // Skip buildings (already handled)
+                if (rawWay.Tags.TryGetValue("building", out string bld) && !string.IsNullOrEmpty(bld) && !bld.Equals("no", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // Water ways (both closed areas and linear channels)
+                if (!consumedWaterWays.Contains(rawWay.Id) && TryClassifyWater(rawWay.Tags, out WaterBodyKind wKind))
+                {
+                    bool isClosed = rawWay.NodeRefs.Count >= 4 && rawWay.NodeRefs[0] == rawWay.NodeRefs[rawWay.NodeRefs.Count - 1];
+                    bool explicitArea = (rawWay.Tags.TryGetValue("area", out string aVal) && aVal.Equals("yes", StringComparison.OrdinalIgnoreCase))
+                        || wKind == WaterBodyKind.Lake || wKind == WaterBodyKind.Pond || wKind == WaterBodyKind.Reservoir || wKind == WaterBodyKind.Basin
+                        || (rawWay.Tags.TryGetValue("waterway", out string ww) && ww.Equals("riverbank", StringComparison.OrdinalIgnoreCase))
+                        || (rawWay.Tags.TryGetValue("natural", out string nat) && nat.Equals("water", StringComparison.OrdinalIgnoreCase));
+
+                    if (isClosed && explicitArea)
+                    {
+                        Vector3[] poly = ExtractPolygonRing(rawWay.NodeRefs, rawNodes);
+                        if (poly != null && Mathf.Abs(SignedAreaXZ(poly)) >= 2.0f)
+                        {
+                            network.WaterBodies.Add(new CanonicalWaterBody
+                            {
+                                OsmId = rawWay.Id,
+                                Name = ReadLocalizedName(rawWay.Tags),
+                                Kind = wKind,
+                                IsArea = true,
+                                OuterPolygonLocal = poly
+                            });
+                        }
+                    }
+                    else if (!explicitArea)
+                    {
+                        Vector3[] line = ExtractPolyline(rawWay.NodeRefs, rawNodes);
+                        if (line != null && line.Length >= 2)
+                        {
+                            float width = 0f;
+                            if (rawWay.Tags.TryGetValue("width", out string wStr))
+                                width = ParseWidthValue(wStr);
+                            if (width <= 0.5f)
+                                width = GetDefaultWaterwayWidth(wKind);
+
+                            network.WaterBodies.Add(new CanonicalWaterBody
+                            {
+                                OsmId = rawWay.Id,
+                                Name = ReadLocalizedName(rawWay.Tags),
+                                Kind = wKind,
+                                IsArea = false,
+                                Width = Mathf.Clamp(width, 1.5f, 80f),
+                                CenterlineLocal = line
+                            });
+                        }
+                    }
+                    continue;
+                }
+
+                // Land areas (parks, grass, flowerbeds, squares, parking, area:highway)
+                bool isClosedLoop = rawWay.NodeRefs.Count >= 4 && rawWay.NodeRefs[0] == rawWay.NodeRefs[rawWay.NodeRefs.Count - 1];
+                if (!consumedLandWays.Contains(rawWay.Id) && isClosedLoop &&
+                    TryClassifyLandArea(rawWay.Tags, isClosedOrArea: true, out LandAreaKind lKind))
+                {
+                    Vector3[] poly = ExtractPolygonRing(rawWay.NodeRefs, rawNodes);
+                    if (poly != null && Mathf.Abs(SignedAreaXZ(poly)) >= 2.0f)
+                    {
+                        network.LandAreas.Add(new CanonicalLandArea
+                        {
+                            OsmId = rawWay.Id,
+                            Name = ReadLocalizedName(rawWay.Tags),
+                            Kind = lKind,
+                            OuterPolygonLocal = poly
+                        });
+                    }
+                    continue;
+                }
+
+                // Tree rows (way["natural"="tree_row"]) -> sample trees every 7.5 m
+                if (rawWay.Tags.TryGetValue("natural", out string natTag) && natTag.Equals("tree_row", StringComparison.OrdinalIgnoreCase))
+                {
+                    Vector3[] rowLine = ExtractPolyline(rawWay.NodeRefs, rawNodes);
+                    if (rowLine != null && rowLine.Length >= 2)
+                    {
+                        SampleTreeRow(rowLine, rawWay.Id, network.Trees);
+                    }
+                }
+            }
+
+            // 8c. Individual OSM Trees (node["natural"="tree"])
+            foreach (var kvp in rawNodes)
+            {
+                var n = kvp.Value;
+                if (n.Tags.TryGetValue("natural", out string nat) && nat.Equals("tree", StringComparison.OrdinalIgnoreCase))
+                {
+                    network.Trees.Add(BuildCanonicalTree(n.Id, n.LocalPosition, n.Tags));
+                }
+            }
+        }
+
+        private static bool TryClassifyWater(Dictionary<string, string> tags, out WaterBodyKind kind)
+        {
+            kind = WaterBodyKind.Lake;
+            if (tags == null) return false;
+
+            if (tags.TryGetValue("natural", out string nat) && nat.Equals("water", StringComparison.OrdinalIgnoreCase))
+            {
+                if (tags.TryGetValue("water", out string wVal))
+                {
+                    switch (wVal.Trim().ToLowerInvariant())
+                    {
+                        case "pond": kind = WaterBodyKind.Pond; return true;
+                        case "river": kind = WaterBodyKind.River; return true;
+                        case "canal": kind = WaterBodyKind.Canal; return true;
+                        case "stream": kind = WaterBodyKind.Stream; return true;
+                        case "reservoir": kind = WaterBodyKind.Reservoir; return true;
+                        case "basin": kind = WaterBodyKind.Basin; return true;
+                        default: kind = WaterBodyKind.Lake; return true;
+                    }
+                }
+                kind = WaterBodyKind.Lake;
+                return true;
+            }
+
+            if (tags.TryGetValue("waterway", out string ww) && !string.IsNullOrEmpty(ww))
+            {
+                switch (ww.Trim().ToLowerInvariant())
+                {
+                    case "riverbank": kind = WaterBodyKind.River; return true;
+                    case "river": kind = WaterBodyKind.River; return true;
+                    case "canal": kind = WaterBodyKind.Canal; return true;
+                    case "stream": kind = WaterBodyKind.Stream; return true;
+                    case "drain":
+                    case "ditch": kind = WaterBodyKind.Drain; return true;
+                }
+            }
+
+            if (tags.TryGetValue("landuse", out string lu))
+            {
+                if (lu.Equals("reservoir", StringComparison.OrdinalIgnoreCase)) { kind = WaterBodyKind.Reservoir; return true; }
+                if (lu.Equals("basin", StringComparison.OrdinalIgnoreCase)) { kind = WaterBodyKind.Basin; return true; }
+            }
+
+            return false;
+        }
+
+        private static float GetDefaultWaterwayWidth(WaterBodyKind kind)
+        {
+            switch (kind)
+            {
+                case WaterBodyKind.River: return 18.0f;
+                case WaterBodyKind.Canal: return 8.0f;
+                case WaterBodyKind.Stream: return 4.0f;
+                case WaterBodyKind.Drain: return 2.0f;
+                default: return 6.0f;
+            }
+        }
+
+        private static bool TryClassifyLandArea(Dictionary<string, string> tags, bool isClosedOrArea, out LandAreaKind kind)
+        {
+            kind = LandAreaKind.Park;
+            if (tags == null || !isClosedOrArea) return false;
+
+            if (tags.TryGetValue("leisure", out string lei))
+            {
+                switch (lei.Trim().ToLowerInvariant())
+                {
+                    case "park": kind = LandAreaKind.Park; return true;
+                    case "garden": kind = LandAreaKind.Garden; return true;
+                    case "playground": kind = LandAreaKind.Playground; return true;
+                }
+            }
+
+            if (tags.TryGetValue("landuse", out string lu))
+            {
+                switch (lu.Trim().ToLowerInvariant())
+                {
+                    case "grass":
+                    case "meadow":
+                    case "village_green":
+                        kind = LandAreaKind.Grass; return true;
+                    case "forest":
+                    case "wood":
+                        kind = LandAreaKind.Forest; return true;
+                    case "flowerbed":
+                        kind = LandAreaKind.Flowerbed; return true;
+                }
+            }
+
+            if (tags.TryGetValue("natural", out string nat) && nat.Equals("wood", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = LandAreaKind.Forest;
+                return true;
+            }
+
+            if (tags.TryGetValue("place", out string pl) && pl.Equals("square", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = LandAreaKind.Square;
+                return true;
+            }
+
+            if (tags.TryGetValue("highway", out string hw) &&
+                tags.TryGetValue("area", out string areaVal) &&
+                areaVal.Equals("yes", StringComparison.OrdinalIgnoreCase) &&
+                (hw.Equals("pedestrian", StringComparison.OrdinalIgnoreCase) || hw.Equals("footway", StringComparison.OrdinalIgnoreCase)))
+            {
+                kind = LandAreaKind.Square;
+                return true;
+            }
+
+            if (tags.TryGetValue("amenity", out string am) && am.Equals("parking", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = LandAreaKind.Parking;
+                return true;
+            }
+
+            if (tags.TryGetValue("area:highway", out string ahw))
+            {
+                kind = ahw.Equals("traffic_island", StringComparison.OrdinalIgnoreCase)
+                    ? LandAreaKind.Square
+                    : LandAreaKind.RoadArea;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static CanonicalTree BuildCanonicalTree(ulong id, Vector3 pos, Dictionary<string, string> tags)
+        {
+            int seed = (int)((id * 2654435761UL) & 0x7FFFFFFFUL);
+            float rand01 = (seed % 1000) / 999.0f;
+
+            float height = 6.2f + rand01 * 4.5f;
+            if (tags != null && tags.TryGetValue("height", out string hStr))
+            {
+                float parsed = ParseWidthValue(hStr);
+                if (parsed >= 1.5f) height = Mathf.Clamp(parsed, 2.0f, 22.0f);
+            }
+
+            float radius = Mathf.Clamp(height * 0.42f, 1.4f, 6.5f);
+            if (tags != null && tags.TryGetValue("diameter_crown", out string dcStr))
+            {
+                float crown = ParseWidthValue(dcStr);
+                if (crown >= 1.0f) radius = Mathf.Clamp(crown * 0.5f, 1.0f, 7.0f);
+            }
+
+            TreeLeafType leaf = TreeLeafType.Broadleaved;
+            if (tags != null && tags.TryGetValue("leaf_type", out string lt))
+            {
+                if (lt.Equals("needleleaved", StringComparison.OrdinalIgnoreCase)) leaf = TreeLeafType.Needleleaved;
+                else if (lt.Equals("palm", StringComparison.OrdinalIgnoreCase)) leaf = TreeLeafType.Palm;
+            }
+
+            return new CanonicalTree
+            {
+                OsmNodeId = id,
+                Position = pos,
+                HeightMeters = height,
+                CanopyRadius = radius,
+                LeafType = leaf,
+                Seed = seed
+            };
+        }
+
+        private static void SampleTreeRow(Vector3[] rowLine, ulong wayId, List<CanonicalTree> trees)
+        {
+            const float spacing = 7.5f;
+            float accum = 0f;
+            int idx = 0;
+
+            trees.Add(BuildCanonicalTree(wayId * 1000UL + (ulong)(idx++), rowLine[0], null));
+            for (int i = 1; i < rowLine.Length; i++)
+            {
+                Vector3 a = rowLine[i - 1];
+                Vector3 b = rowLine[i];
+                float len = Vector3.Distance(a, b);
+                if (len < 0.1f) continue;
+
+                float d = spacing - accum;
+                while (d <= len)
+                {
+                    Vector3 p = Vector3.Lerp(a, b, d / len);
+                    trees.Add(BuildCanonicalTree(wayId * 1000UL + (ulong)(idx++), p, null));
+                    d += spacing;
+                }
+                accum = len - (d - spacing);
+            }
+        }
+
+        private static List<Vector3[]> StitchRoleLoops(
+            RawOsmRelation rel,
+            string role,
+            Dictionary<ulong, RawOsmNode> rawNodes,
+            Dictionary<ulong, RawOsmWay> rawWayMap,
+            HashSet<ulong> consumedWayIds)
+        {
+            var loops = new List<Vector3[]>();
+            var openChains = new List<List<ulong>>();
+
+            foreach (var m in rel.Members)
+            {
+                if (m.Type != "way") continue;
+                bool match = string.Equals(m.Role, role, StringComparison.OrdinalIgnoreCase)
+                    || (role == "outer" && string.IsNullOrEmpty(m.Role));
+                if (!match) continue;
+
+                if (!rawWayMap.TryGetValue(m.Ref, out var way) || way.NodeRefs == null || way.NodeRefs.Count < 2)
+                    continue;
+
+                consumedWayIds?.Add(way.Id);
+
+                if (way.NodeRefs.Count >= 4 && way.NodeRefs[0] == way.NodeRefs[way.NodeRefs.Count - 1])
+                {
+                    var ring = ExtractPolygonRing(way.NodeRefs, rawNodes);
+                    if (ring != null && Mathf.Abs(SignedAreaXZ(ring)) >= 2.0f)
+                        loops.Add(ring);
+                }
+                else
+                {
+                    openChains.Add(new List<ulong>(way.NodeRefs));
+                }
+            }
+
+            // Stitch open node-id chains end-to-end into closed polygon loops
+            while (openChains.Count > 0)
+            {
+                var cur = openChains[0];
+                openChains.RemoveAt(0);
+
+                bool extended = true;
+                while (extended && cur.Count >= 2 && cur[0] != cur[cur.Count - 1])
+                {
+                    extended = false;
+                    ulong head = cur[0];
+                    ulong tail = cur[cur.Count - 1];
+
+                    for (int i = 0; i < openChains.Count; i++)
+                    {
+                        var cand = openChains[i];
+                        ulong cHead = cand[0];
+                        ulong cTail = cand[cand.Count - 1];
+
+                        if (cHead == tail)
+                        {
+                            for (int k = 1; k < cand.Count; k++) cur.Add(cand[k]);
+                            openChains.RemoveAt(i);
+                            extended = true;
+                            break;
+                        }
+                        if (cTail == tail)
+                        {
+                            for (int k = cand.Count - 2; k >= 0; k--) cur.Add(cand[k]);
+                            openChains.RemoveAt(i);
+                            extended = true;
+                            break;
+                        }
+                        if (cTail == head)
+                        {
+                            var prefix = new List<ulong>(cand.Count - 1 + cur.Count);
+                            for (int k = 0; k < cand.Count - 1; k++) prefix.Add(cand[k]);
+                            prefix.AddRange(cur);
+                            cur = prefix;
+                            openChains.RemoveAt(i);
+                            extended = true;
+                            break;
+                        }
+                        if (cHead == head)
+                        {
+                            var prefix = new List<ulong>(cand.Count - 1 + cur.Count);
+                            for (int k = cand.Count - 1; k >= 1; k--) prefix.Add(cand[k]);
+                            prefix.AddRange(cur);
+                            cur = prefix;
+                            openChains.RemoveAt(i);
+                            extended = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (cur.Count >= 3)
+                {
+                    var ring = ExtractPolygonRing(cur, rawNodes);
+                    if (ring != null && Mathf.Abs(SignedAreaXZ(ring)) >= 2.0f)
+                        loops.Add(ring);
+                }
+            }
+
+            return loops;
+        }
+
+        private static Vector3[] ExtractPolygonRing(List<ulong> nodeRefs, Dictionary<ulong, RawOsmNode> rawNodes)
+        {
+            var pts = new List<Vector3>(nodeRefs.Count);
+            foreach (var refId in nodeRefs)
+            {
+                if (rawNodes.TryGetValue(refId, out var node))
+                {
+                    Vector3 p = node.LocalPosition;
+                    if (pts.Count == 0 || Vector3.Distance(pts[pts.Count - 1], p) > 0.08f)
+                    {
+                        pts.Add(p);
+                    }
+                }
+            }
+            if (pts.Count > 3 && Vector3.Distance(pts[0], pts[pts.Count - 1]) < 0.12f)
+            {
+                pts.RemoveAt(pts.Count - 1);
+            }
+            return pts.Count >= 3 ? pts.ToArray() : null;
+        }
+
+        private static Vector3[] ExtractPolyline(List<ulong> nodeRefs, Dictionary<ulong, RawOsmNode> rawNodes)
+        {
+            var pts = new List<Vector3>(nodeRefs.Count);
+            foreach (var refId in nodeRefs)
+            {
+                if (rawNodes.TryGetValue(refId, out var node))
+                {
+                    Vector3 p = node.LocalPosition;
+                    if (pts.Count == 0 || Vector3.Distance(pts[pts.Count - 1], p) > 0.08f)
+                    {
+                        pts.Add(p);
+                    }
+                }
+            }
+            return pts.Count >= 2 ? pts.ToArray() : null;
+        }
+
+        private static string ReadLocalizedName(Dictionary<string, string> tags)
+        {
+            if (tags == null) return "";
+            if (tags.TryGetValue("name", out string n) && !string.IsNullOrEmpty(n)) return n;
+            if (tags.TryGetValue("name:vi", out string nvi) && !string.IsNullOrEmpty(nvi)) return nvi;
+            if (tags.TryGetValue("name:en", out string nen) && !string.IsNullOrEmpty(nen)) return nen;
+            return "";
+        }
+
+        private static float SignedAreaXZ(Vector3[] ring)
+        {
+            if (ring == null || ring.Length < 3) return 0f;
+            double sum = 0.0;
+            for (int i = 0; i < ring.Length; i++)
+            {
+                Vector3 a = ring[i];
+                Vector3 b = ring[(i + 1) % ring.Length];
+                sum += (double)a.x * b.z - (double)b.x * a.z;
+            }
+            return (float)(0.5 * sum);
+        }
+
+        private static bool IsPointInPolygonXZ(Vector3 p, Vector3[] poly)
+        {
+            if (poly == null || poly.Length < 3) return false;
+            bool inside = false;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+            {
+                if (((poly[i].z > p.z) != (poly[j].z > p.z)) &&
+                    (p.x < (poly[j].x - poly[i].x) * (p.z - poly[i].z) / ((poly[j].z - poly[i].z) + 1e-6f) + poly[i].x))
+                {
+                    inside = !inside;
+                }
+            }
+            return inside;
         }
 
         private static float ComputeLateralOffset(int direction, int laneIndex, int laneCount, float laneWidth, OnewayType oneway, float totalWidth)

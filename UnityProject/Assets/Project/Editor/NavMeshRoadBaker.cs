@@ -33,9 +33,8 @@ namespace Project.Editor
             {
                 if (mf == null || mf.sharedMesh == null) continue;
 
-                // Exclude visual markings, buildings, or secondary non-drivable elements
-                Transform parent = mf.transform.parent;
-                if (parent != null && (parent.name == "Markings" || parent.name == "Buildings" || (parent.parent != null && parent.parent.name == "Buildings")))
+                // Exclude visual markings, buildings, sidewalks, or secondary non-drivable elements
+                if (IsExcludedFromRoadNavMesh(mf.transform, roadRoot.transform))
                 {
                     continue;
                 }
@@ -108,6 +107,18 @@ namespace Project.Editor
         {
             if (roadRoot == null) return null;
 
+            // Exclude non-drivable hierarchies (Buildings, StreetBuildings, Markings, Sidewalks) from NavMesh bake
+            foreach (var childName in new[] { "Buildings", "StreetBuildings", "Markings", "Sidewalks" })
+            {
+                var child = roadRoot.transform.Find(childName);
+                if (child != null)
+                {
+                    var mod = child.GetComponent<NavMeshModifier>() ?? child.gameObject.AddComponent<NavMeshModifier>();
+                    mod.ignoreFromBuild = true;
+                    mod.applyToChildren = true;
+                }
+            }
+
             var surface = roadRoot.GetComponent<NavMeshSurface>() ?? roadRoot.AddComponent<NavMeshSurface>();
             surface.collectObjects = CollectObjects.Children;
             surface.useGeometry = NavMeshCollectGeometry.RenderMeshes;
@@ -116,6 +127,19 @@ namespace Project.Editor
 
             surface.BuildNavMesh();
             return surface;
+        }
+
+        private static bool IsExcludedFromRoadNavMesh(Transform t, Transform root)
+        {
+            while (t != null && t != root)
+            {
+                if (t.name == "Markings" || t.name == "Buildings" || t.name == "StreetBuildings" || t.name == "Sidewalks")
+                {
+                    return true;
+                }
+                t = t.parent;
+            }
+            return false;
         }
 
         /// <summary>

@@ -23,6 +23,9 @@ namespace Project.Runtime.MapData
         public int JunctionCount;
         public int RestrictionCount;
         public int BuildingCount;
+        public int WaterBodyCount;
+        public int LandAreaCount;
+        public int TreeCount;
         public string AttributionNotice = "© OpenStreetMap contributors (ODbL)";
     }
 
@@ -40,6 +43,9 @@ namespace Project.Runtime.MapData
         public List<CanonicalJunction> Junctions = new List<CanonicalJunction>();
         public List<TurnRestriction> Restrictions = new List<TurnRestriction>();
         public List<CanonicalBuilding> Buildings = new List<CanonicalBuilding>();
+        public List<CanonicalWaterBody> WaterBodies = new List<CanonicalWaterBody>();
+        public List<CanonicalLandArea> LandAreas = new List<CanonicalLandArea>();
+        public List<CanonicalTree> Trees = new List<CanonicalTree>();
 
         // Fast runtime lookup dictionaries (populated via BuildIndexes)
         [NonSerialized] private Dictionary<long, CanonicalRoadSegment> _segmentMap;
@@ -107,6 +113,10 @@ namespace Project.Runtime.MapData
             Metadata.LaneCount = Lanes.Count;
             Metadata.JunctionCount = Junctions.Count;
             Metadata.RestrictionCount = Restrictions.Count;
+            Metadata.BuildingCount = Buildings != null ? Buildings.Count : 0;
+            Metadata.WaterBodyCount = WaterBodies != null ? WaterBodies.Count : 0;
+            Metadata.LandAreaCount = LandAreas != null ? LandAreas.Count : 0;
+            Metadata.TreeCount = Trees != null ? Trees.Count : 0;
         }
 
         public bool TryGetSegment(long segmentId, out CanonicalRoadSegment segment)
@@ -139,6 +149,10 @@ namespace Project.Runtime.MapData
             Lanes.Clear();
             Junctions.Clear();
             Restrictions.Clear();
+            Buildings?.Clear();
+            WaterBodies?.Clear();
+            LandAreas?.Clear();
+            Trees?.Clear();
             _segmentMap?.Clear();
             _laneMap?.Clear();
             _junctionMap?.Clear();
