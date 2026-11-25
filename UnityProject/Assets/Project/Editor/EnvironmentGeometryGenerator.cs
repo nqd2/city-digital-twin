@@ -15,12 +15,17 @@ namespace Project.Editor
     public class EnvironmentGeometryGenerator
     {
         public const float WaterElevationY = -0.18f;
+        public const float SatelliteGroundElevationY = -0.22f;
         public const float GroundElevationY = -0.45f;
 
         public bool GenerateGroundPlane = true;
         public bool GenerateWater = true;
         public bool GenerateLandAreas = true;
         public bool GenerateColliders = false;
+        public GroundImageryProvider GroundImagery = GroundImageryProvider.ProceduralOnly;
+        public bool PersistGroundImageryAsset = true;
+
+        private bool _usingSatelliteGround;
 
         private sealed class MeshBuffer
         {
@@ -100,11 +105,66 @@ namespace Project.Editor
 
         private void BuildBaseGroundPlane(RoadNetworkData data, Transform envRoot)
         {
+            _usingSatelliteGround = false;
+
             // Compute robust urban core extents (outlier ways beyond 1.6 * RadiusMeters are ignored)
             float radius = data.Metadata != null && data.Metadata.RadiusMeters > 20f
                 ? data.Metadata.RadiusMeters
                 : 350f;
             float maxExtent = Mathf.Max(radius * 1.45f, 380f);
+
+            // Try free Esri World Imagery / OSM Raster satellite ground aligned to Web Mercator
+            if (GroundImagery != GroundImageryProvider.ProceduralOnly && data.Metadata != null)
+            {
+                var imagery = MapTileGroundFetcher.FetchAndBuildGround(
+                    data.Metadata.OriginLatitude,
+                    data.Metadata.OriginLongitude,
+                    maxExtent,
+                    GroundImagery,
+                    PersistGroundImageryAsset);
+
+                if (imagery != null && imagery.Success && imagery.Material != null)
+                {
+                    _usingSatelliteGround = true;
+                    float sx0 = imagery.SouthWestLocal.x;
+                    float sx1 = imagery.NorthEastLocal.x;
+                    float sz0 = imagery.SouthWestLocal.z;
+                    float sz1 = imagery.NorthEastLocal.z;
+
+                    var satBuf = new MeshBuffer();
+                    const int sGrid = 8;
+                    for (int iz = 0; iz <= sGrid; iz++)
+                    {
+                        float tz = iz / (float)sGrid;
+                        float z = Mathf.Lerp(sz0, sz1, tz);
+                        for (int ix = 0; ix <= sGrid; ix++)
+                        {
+                            float tx = ix / (float)sGrid;
+                            float x = Mathf.Lerp(sx0, sx1, tx);
+                            satBuf.Vertices.Add(new Vector3(x, SatelliteGroundElevationY, z));
+                            satBuf.Normals.Add(Vector3.up);
+                            satBuf.Uvs.Add(new Vector2(tx, tz));
+                        }
+                    }
+
+                    int sStride = sGrid + 1;
+                    for (int iz = 0; iz < sGrid; iz++)
+                    {
+                        for (int ix = 0; ix < sGrid; ix++)
+                        {
+                            int i0 = iz * sStride + ix;
+                            int i1 = i0 + 1;
+                            int i2 = i0 + sStride;
+                            int i3 = i2 + 1;
+                            AddUpwardTriangle(satBuf, i0, i2, i1);
+                            AddUpwardTriangle(satBuf, i1, i2, i3);
+                        }
+                    }
+
+                    satBuf.BuildObject("BaseGroundPlane_Satellite", envRoot, imagery.Material, receiveShadows: true, castShadows: false, addCollider: GenerateColliders);
+                    return;
+                }
+            }
 
             float minX = -maxExtent, maxX = maxExtent;
             float minZ = -maxExtent, maxZ = maxExtent;
@@ -232,6 +292,22 @@ namespace Project.Editor
                 if (area == null || area.OuterPolygonLocal == null || area.OuterPolygonLocal.Length < 3)
                     continue;
 
+                // When satellite imagery is active, let the real imagery shine through for broad
+                // residential/commercial/industrial/campus zones instead of covering them with flat tiles.
+                if (_usingSatelliteGround &&
+                    (area.Kind == LandAreaKind.ResidentialBlock ||
+                     area.Kind == LandAreaKind.Commercial ||
+                     area.Kind == LandAreaKind.Industrial ||
+                     area.Kind == LandAreaKind.Campus ||
+                     area.Kind == LandAreaKind.Sports))
+                {
+                    continue;
+                }
+
+                // Even in procedural mode, skip broad ResidentialBlock base fill so roads/sidewalks stay crisp
+                if (area.Kind == LandAreaKind.ResidentialBlock)
+                    continue;
+
                 if (!builders.TryGetValue(area.Kind, out var buf))
                 {
                     buf = new MeshBuffer();
@@ -265,12 +341,16 @@ namespace Project.Editor
             switch (kind)
             {
                 case LandAreaKind.RoadArea: return -0.005f;
+                case LandAreaKind.Industrial:
+                case LandAreaKind.Commercial: return 0.004f;
                 case LandAreaKind.Parking: return 0.01f;
+                case LandAreaKind.Campus: return 0.016f;
                 case LandAreaKind.Grass:
                 case LandAreaKind.Forest: return 0.022f;
                 case LandAreaKind.Park:
                 case LandAreaKind.Garden:
-                case LandAreaKind.Playground: return 0.028f;
+                case LandAreaKind.Playground:
+                case LandAreaKind.Sports: return 0.028f;
                 case LandAreaKind.Flowerbed: return 0.085f;
                 case LandAreaKind.Square: return 0.14f;
                 default: return 0.02f;
@@ -284,6 +364,7 @@ namespace Project.Editor
                 case LandAreaKind.Park:
                 case LandAreaKind.Garden:
                 case LandAreaKind.Playground:
+                case LandAreaKind.Sports:
                     return HanoiMaterialManager.GetParkMaterial();
                 case LandAreaKind.Grass:
                 case LandAreaKind.Forest:
@@ -291,8 +372,11 @@ namespace Project.Editor
                 case LandAreaKind.Flowerbed:
                     return HanoiMaterialManager.GetFlowerbedMaterial();
                 case LandAreaKind.Square:
+                case LandAreaKind.Campus:
                     return HanoiMaterialManager.GetPlazaMaterial();
                 case LandAreaKind.Parking:
+                case LandAreaKind.Commercial:
+                case LandAreaKind.Industrial:
                     return HanoiMaterialManager.GetParkingMaterial();
                 case LandAreaKind.RoadArea:
                     return HanoiMaterialManager.GetAsphaltMaterial();

@@ -32,7 +32,8 @@ namespace Project.Editor
 
         private static readonly LocationPreset[] Presets = new[]
         {
-            new LocationPreset("Custom Coordinates...", 21.028511, 105.854444, 500f),
+            new LocationPreset("Custom Coordinates...", 20.996300, 105.808000, 400f),
+            new LocationPreset("Hà Nội — Nguyễn Trãi (ĐH Khoa học Tự nhiên)", 20.996300, 105.808000, 400f),
             new LocationPreset("Hà Nội — Hồ Hoàn Kiếm", 21.028511, 105.854444, 500f),
             new LocationPreset("Hà Nội — Ngã Tư Sở (Nút giao nhiều tầng)", 21.003112, 105.820123, 600f),
             new LocationPreset("Hà Nội — ĐHBK Cổng Giải Phóng (Parabol)", 21.005099, 105.841615, 400f),
@@ -58,13 +59,15 @@ namespace Project.Editor
         };
 
         // Coordinates & Radius (F-01)
-        [SerializeField] private double _latitude = 21.028511;
-        [SerializeField] private double _longitude = 105.854444;
-        [SerializeField] private float _radiusMeters = 500.0f;
+        [SerializeField] private double _latitude = 20.996300;
+        [SerializeField] private double _longitude = 105.808000;
+        [SerializeField] private float _radiusMeters = 400.0f;
         [SerializeField] private int _selectedPresetIndex = 1;
         [SerializeField] private bool _forceRefresh = false;
         [SerializeField] private bool _includeBuildings = true;
         [SerializeField] private bool _includeVegetation = true;
+        [SerializeField] private RoadWidthCalibrationMode _widthCalibration = RoadWidthCalibrationMode.VietnamUrbanRealistic;
+        [SerializeField] private float _roadWidthScale = 1.0f;
 
         // Local File Mode
         [SerializeField] private string _localFilePath = "";
@@ -83,10 +86,13 @@ namespace Project.Editor
         [SerializeField] private bool _generateBuildings = true;
         [SerializeField] private bool _generateSidewalks = true;
         [SerializeField] private bool _autoFillStreetBuildings = true;
+        [SerializeField] private bool _enableServiceAlleyInfill = true;
+        [SerializeField] private bool _enableInteriorBlockInfill = true;
         [SerializeField] private bool _generateWater = true;
         [SerializeField] private bool _generateLandAreas = true;
         [SerializeField] private bool _generateTrees = true;
         [SerializeField] private bool _generateGroundPlane = true;
+        [SerializeField] private GroundImageryProvider _groundImagery = GroundImageryProvider.EsriWorldImagery;
         [SerializeField] private BuildingStyleMode _buildingStyle = BuildingStyleMode.HanoiHybrid;
         [SerializeField] private float _nightLights = 0.0f;
         [SerializeField] private bool _applyHanoiSky = true;
@@ -332,6 +338,15 @@ namespace Project.Editor
             _generateLandAreas = EditorGUILayout.Toggle("Generate Parks, Grass & Plazas", _generateLandAreas);
             _generateTrees = EditorGUILayout.Toggle("Generate 3D Urban Trees", _generateTrees);
             _generateGroundPlane = EditorGUILayout.Toggle("Generate Base Ground Plane", _generateGroundPlane);
+            if (_generateGroundPlane)
+            {
+                EditorGUI.indentLevel++;
+                _groundImagery = (GroundImageryProvider)EditorGUILayout.EnumPopup("Ground Imagery (Free, No API Key)", _groundImagery);
+                EditorGUI.indentLevel--;
+            }
+
+            _widthCalibration = (RoadWidthCalibrationMode)EditorGUILayout.EnumPopup("Road Width Profile", _widthCalibration);
+            _roadWidthScale = EditorGUILayout.Slider("Road Width Scale", _roadWidthScale, 0.8f, 1.5f);
 
             if (_generateBuildings)
             {
@@ -339,6 +354,13 @@ namespace Project.Editor
                 _buildingStyle = (BuildingStyleMode)EditorGUILayout.EnumPopup("Building Style", _buildingStyle);
                 EditorGUI.BeginDisabledGroup(_buildingStyle == BuildingStyleMode.LegacySolidColors);
                 _autoFillStreetBuildings = EditorGUILayout.Toggle("Auto-Fill Street Tube Houses", _autoFillStreetBuildings);
+                if (_autoFillStreetBuildings)
+                {
+                    EditorGUI.indentLevel++;
+                    _enableServiceAlleyInfill = EditorGUILayout.Toggle("Include Service / Alley Infill", _enableServiceAlleyInfill);
+                    _enableInteriorBlockInfill = EditorGUILayout.Toggle("Include Interior Block Infill", _enableInteriorBlockInfill);
+                    EditorGUI.indentLevel--;
+                }
                 EditorGUI.BeginChangeCheck();
                 _nightLights = EditorGUILayout.Slider("Night Window Lights", _nightLights, 0.0f, 1.0f);
                 if (EditorGUI.EndChangeCheck())
@@ -442,9 +464,16 @@ namespace Project.Editor
             EditorGUILayout.EndVertical();
         }
 
+        private string GetActiveProfileId()
+        {
+            return _widthCalibration == RoadWidthCalibrationMode.VietnamUrbanRealistic
+                ? RoadWidthProfile.ProfileIdVietnamRealistic
+                : RoadWidthProfile.ProfileIdStrict;
+        }
+
         private void FetchFromOverpass(bool andGenerate)
         {
-            var request = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, _includeVegetation, "Default", _forceRefresh);
+            var request = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, _includeVegetation, GetActiveProfileId(), _forceRefresh, _roadWidthScale);
 
             try
             {
@@ -584,7 +613,7 @@ namespace Project.Editor
                 EditorUtility.DisplayProgressBar("Đọc File OSM", $"Đang phân tích file {Path.GetFileName(path)}...", 0.4f);
 
                 var parser = new OsmToRoadNetworkParser();
-                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters);
+                var req = new GeoAreaRequest(_latitude, _longitude, _radiusMeters, _includeBuildings, _includeVegetation, GetActiveProfileId(), false, _roadWidthScale);
                 var data = parser.ParseFile(path, req);
 
                 _currentData = data;
@@ -659,10 +688,13 @@ namespace Project.Editor
             _generator.GenerateSidewalks = _generateSidewalks;
             _generator.GenerateBuildings = _generateBuildings;
             _generator.AutoFillStreetBuildings = _autoFillStreetBuildings;
+            _generator.EnableServiceAlleyInfill = _enableServiceAlleyInfill;
+            _generator.EnableInteriorBlockInfill = _enableInteriorBlockInfill;
             _generator.GenerateWater = _generateWater;
             _generator.GenerateLandAreas = _generateLandAreas;
             _generator.GenerateTrees = _generateTrees;
             _generator.GenerateGroundPlane = _generateGroundPlane;
+            _generator.GroundImagery = _groundImagery;
             _generator.BuildingStyle = _buildingStyle;
             _generator.MeshSpacing = _meshSpacing;
 

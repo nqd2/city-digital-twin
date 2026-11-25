@@ -98,18 +98,18 @@ namespace Project.Editor
             return swParent;
         }
 
-        private static float GetSidewalkWidth(RoadClass rc)
+        public static float GetSidewalkWidth(RoadClass rc)
         {
             switch (rc)
             {
                 case RoadClass.Trunk:
                 case RoadClass.Primary:
                 case RoadClass.Secondary:
-                    return 3.2f;
+                    return 2.4f;
                 case RoadClass.Tertiary:
                 case RoadClass.Unclassified:
                 case RoadClass.Residential:
-                    return 2.5f;
+                    return 1.8f;
                 default:
                     return 0f; // Motorway, LivingStreet, Service, Pedestrian, Track have no raised kerb
             }

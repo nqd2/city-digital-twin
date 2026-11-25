@@ -396,6 +396,13 @@ namespace Project.Runtime.MapData
                 bool hasBwd = rawWay.Tags.TryGetValue("lanes:backward", out string bwdStr) && int.TryParse(bwdStr, out parsedBwd);
                 bool hasTot = rawWay.Tags.TryGetValue("lanes", out string totStr) && int.TryParse(totStr, out parsedTot);
 
+                RoadWidthCalibrationMode widthMode = request.HasValue
+                    ? RoadWidthProfile.ResolveMode(request.Value.ProfileId)
+                    : RoadWidthCalibrationMode.StrictOsm;
+                float widthScale = (request.HasValue && request.Value.RoadWidthScale > 0.01f)
+                    ? request.Value.RoadWidthScale
+                    : 1.0f;
+
                 if (hasFwd && hasBwd)
                 {
                     forwardLanes = Math.Max(1, parsedFwd);
@@ -434,8 +441,8 @@ namespace Project.Runtime.MapData
                 }
                 else
                 {
-                    // Inferred defaults per road class
-                    totalLanes = roadClass.GetDefaultTotalLanes();
+                    // Inferred defaults per road class & calibration profile
+                    totalLanes = RoadWidthProfile.GetDefaultTotalLanes(roadClass, oneway, widthMode);
                     laneConf = SourceConfidence.Inferred;
 
                     if (oneway == OnewayType.Forward)
@@ -471,7 +478,13 @@ namespace Project.Runtime.MapData
 
                 if (totalWidth <= 0.0f)
                 {
-                    totalWidth = totalLanes * roadClass.GetDefaultLaneWidth();
+                    totalWidth = RoadWidthProfile.ResolveInferredWidth(
+                        roadClass,
+                        oneway,
+                        totalLanes,
+                        laneConf == SourceConfidence.Explicit,
+                        widthMode,
+                        widthScale);
                     widthConf = SourceConfidence.Inferred;
                 }
 
@@ -1168,36 +1181,125 @@ namespace Project.Runtime.MapData
             kind = LandAreaKind.Park;
             if (tags == null || !isClosedOrArea) return false;
 
+            // Never classify a 3D building footprint as a flat open land area
+            if (tags.ContainsKey("building")) return false;
+
             if (tags.TryGetValue("leisure", out string lei))
             {
                 switch (lei.Trim().ToLowerInvariant())
                 {
-                    case "park": kind = LandAreaKind.Park; return true;
-                    case "garden": kind = LandAreaKind.Garden; return true;
-                    case "playground": kind = LandAreaKind.Playground; return true;
+                    case "park":
+                    case "nature_reserve":
+                        kind = LandAreaKind.Park; return true;
+                    case "garden":
+                        kind = LandAreaKind.Garden; return true;
+                    case "playground":
+                        kind = LandAreaKind.Playground; return true;
+                    case "pitch":
+                    case "stadium":
+                    case "sports_centre":
+                    case "track":
+                    case "recreation_ground":
+                    case "swimming_pool":
+                        kind = LandAreaKind.Sports; return true;
+                }
+            }
+
+            if (tags.TryGetValue("amenity", out string am))
+            {
+                switch (am.Trim().ToLowerInvariant())
+                {
+                    case "parking":
+                    case "bicycle_parking":
+                    case "motorcycle_parking":
+                    case "bus_station":
+                    case "taxi":
+                    case "fuel":
+                        kind = LandAreaKind.Parking; return true;
+                    case "university":
+                    case "college":
+                    case "school":
+                    case "kindergarten":
+                    case "hospital":
+                    case "clinic":
+                    case "police":
+                    case "courthouse":
+                    case "townhall":
+                    case "community_centre":
+                    case "place_of_worship":
+                    case "embassy":
+                    case "research_institute":
+                    case "public_building":
+                    case "post_office":
+                    case "library":
+                    case "arts_centre":
+                    case "theatre":
+                    case "marketplace":
+                        kind = LandAreaKind.Campus; return true;
                 }
             }
 
             if (tags.TryGetValue("landuse", out string lu))
             {
-                switch (lu.Trim().ToLowerInvariant())
+                string l = lu.Trim().ToLowerInvariant();
+                switch (l)
                 {
                     case "grass":
                     case "meadow":
                     case "village_green":
+                    case "farmland":
+                    case "orchard":
+                    case "cemetery":
                         kind = LandAreaKind.Grass; return true;
                     case "forest":
                     case "wood":
                         kind = LandAreaKind.Forest; return true;
                     case "flowerbed":
                         kind = LandAreaKind.Flowerbed; return true;
+                    case "recreation_ground":
+                        kind = LandAreaKind.Sports; return true;
+                    case "institutional":
+                    case "education":
+                    case "religious":
+                    case "military":
+                    case "government":
+                        kind = LandAreaKind.Campus; return true;
+                    case "commercial":
+                    case "retail":
+                        kind = LandAreaKind.Commercial; return true;
+                    case "industrial":
+                    case "construction":
+                    case "brownfield":
+                    case "railway":
+                    case "garages":
+                    case "depot":
+                    case "warehouse":
+                        kind = LandAreaKind.Industrial; return true;
+                    case "residential":
+                    case "allotments":
+                        kind = LandAreaKind.ResidentialBlock; return true;
+                    case "reservoir":
+                    case "basin":
+                        return false; // Already handled by TryClassifyWaterBody
+                    default:
+                        kind = LandAreaKind.ResidentialBlock; return true;
                 }
             }
 
-            if (tags.TryGetValue("natural", out string nat) && nat.Equals("wood", StringComparison.OrdinalIgnoreCase))
+            if (tags.TryGetValue("natural", out string nat))
             {
-                kind = LandAreaKind.Forest;
-                return true;
+                switch (nat.Trim().ToLowerInvariant())
+                {
+                    case "wood":
+                    case "scrub":
+                        kind = LandAreaKind.Forest; return true;
+                    case "grassland":
+                    case "heath":
+                        kind = LandAreaKind.Grass; return true;
+                    case "sand":
+                    case "beach":
+                        kind = LandAreaKind.Playground; return true;
+                }
             }
 
             if (tags.TryGetValue("place", out string pl) && pl.Equals("square", StringComparison.OrdinalIgnoreCase))
@@ -1212,12 +1314,6 @@ namespace Project.Runtime.MapData
                 (hw.Equals("pedestrian", StringComparison.OrdinalIgnoreCase) || hw.Equals("footway", StringComparison.OrdinalIgnoreCase)))
             {
                 kind = LandAreaKind.Square;
-                return true;
-            }
-
-            if (tags.TryGetValue("amenity", out string am) && am.Equals("parking", StringComparison.OrdinalIgnoreCase))
-            {
-                kind = LandAreaKind.Parking;
                 return true;
             }
 

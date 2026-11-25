@@ -8,15 +8,22 @@ using Project.Runtime.MapData;
 namespace Project.Editor
 {
     /// <summary>
-    /// Automatically subdivides empty roadside blocks along ground streets into 4m-wide Hanoi tube-house
-    /// lots (9-12m deep) and places non-overlapping rows of 3D library prefabs via TubeHousePicker.
-    /// Existing OSM buildings, roadways, and intersections are strictly avoided.
+    /// Automatically subdivides empty roadside blocks along ground streets (including curved streets
+    /// via continuous arc-length resampling and Service/LivingStreet alleys) into Hanoi tube-house lots,
+    /// and optionally fills hollow interior residential blocks with rear courtyard houses.
+    /// Strictly protects OSM buildings, roadways, intersections, water, parks, sports fields, and Campus zones.
     /// </summary>
     public class StreetLotInfillGenerator
     {
         public const float DefaultLotWidth = 4.0f;
         public const float MaxLotDepth = 12.0f;
-        public const float MinLotDepth = 9.0f;
+        public const float MinLotDepth = 8.5f;
+        public const float AlleyMinLotDepth = 5.5f;
+        public const float AlleyMaxLotDepth = 8.0f;
+        private const float MaxProtectedAreaSqMeters = 250000.0f; // Ignore giant ward-scale polygons
+
+        public bool EnableServiceAlleyInfill = true;
+        public bool EnableInteriorBlockInfill = true;
 
         private struct RectZone
         {
@@ -84,12 +91,11 @@ namespace Project.Editor
 
             public bool IsLotOccupied(Vector2 facadeCenter, Vector2 tangent, Vector2 facadeDir, float width, float depth)
             {
-                // Lot extends from facadeCenter backward (-facadeDir) by depth
                 float hw = width * 0.44f;
                 Vector2 back = -facadeDir;
                 Vector2 mid = facadeCenter + back * (depth * 0.5f);
-                Vector2 end = facadeCenter + back * (depth - 0.5f);
-                Vector2 front = facadeCenter + back * 0.8f;
+                Vector2 end = facadeCenter + back * Mathf.Max(0.8f, depth - 0.5f);
+                Vector2 front = facadeCenter + back * 0.6f;
 
                 if (IsPointOccupied(front) || IsPointOccupied(mid) || IsPointOccupied(end)) return true;
                 if (IsPointOccupied(front + tangent * hw) || IsPointOccupied(front - tangent * hw)) return true;
@@ -105,10 +111,23 @@ namespace Project.Editor
             public Vector3 FacadePos;
             public Vector3 FacadeDir;
             public float Depth;
-            public Vector2 Center2D;
-            public Vector2 Tangent2D;
-            public Vector2 Facade2D;
+            public float Width;
             public int Seed;
+        }
+
+        private struct EnvPolygonGuard
+        {
+            public float MinX, MaxX, MinZ, MaxZ;
+            public Vector3[] Outer;
+            public List<PolygonRing> Holes;
+            public Vector3[] Centerline;
+            public float HalfWidth;
+        }
+
+        private struct RoadAnchorSample
+        {
+            public Vector2 Pos;
+            public Vector2 Dir;
         }
 
         public GameObject Generate(RoadNetworkData data, Transform parent, float baseElevationY, bool hasSidewalks)
@@ -125,32 +144,192 @@ namespace Project.Editor
 
             var occ = BuildInitialOccupancy(data, hasSidewalks);
             var envBounds = BuildEnvironmentPolygons(data);
+            var majorOneways = CollectMajorOnewaySegments(data);
 
-            foreach (var seg in data.Segments)
+            // Phase 1: Continuous arc-length resampled street frontage infill (major streets first, then service alleys)
+            PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: false, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY);
+            if (EnableServiceAlleyInfill)
             {
-                if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
-                    continue;
+                PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY);
+            }
 
-                float walkW = hasSidewalks ? GetSidewalkWidth(seg.RoadClass) : 0f;
-                if (!IsInfillRoadClass(seg.RoadClass)) continue;
-
-                float halfW = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
-                float rightOff = (seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW;
-                float leftOff = (seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW;
-                float kerbOffset = hasSidewalks ? SidewalkAndKerbGenerator.KerbWidth : 0f;
-
-                // +1f uses Cross(fwd, up) = -X (left side); -1f uses -Cross(fwd, up) = +X (right side)
-                PlaceAlongSide(seg.Polyline, leftOff + kerbOffset + walkW + 0.1f, +1f, occ, envBounds, tubes, infillRoot.transform, baseElevationY, seg.SegmentId);
-                PlaceAlongSide(seg.Polyline, rightOff + kerbOffset + walkW + 0.1f, -1f, occ, envBounds, tubes, infillRoot.transform, baseElevationY, seg.SegmentId + 99991L);
+            // Phase 2: Interior urban residential block infill (only for multi-street urban grids)
+            if (EnableInteriorBlockInfill && data.Segments.Count >= 4)
+            {
+                GenerateInteriorBlockInfill(data, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY);
             }
 
             return infillRoot;
         }
 
-        private static bool IsInfillRoadClass(RoadClass rc)
+        private static List<CanonicalRoadSegment> CollectMajorOnewaySegments(RoadNetworkData data)
+        {
+            var list = new List<CanonicalRoadSegment>();
+            if (data?.Segments == null) return list;
+            foreach (var seg in data.Segments)
+            {
+                if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2) continue;
+                if (seg.Oneway == OnewayType.TwoWay) continue;
+                if (seg.RoadClass == RoadClass.Motorway ||
+                    seg.RoadClass == RoadClass.Trunk ||
+                    seg.RoadClass == RoadClass.Primary ||
+                    seg.RoadClass == RoadClass.Secondary)
+                {
+                    list.Add(seg);
+                }
+            }
+            return list;
+        }
+
+        private static bool IsInsideDualCarriagewayMedian(
+            Vector2 facadePt,
+            Vector2 outDir2D,
+            Vector2 tangent2D,
+            long selfSegmentId,
+            List<CanonicalRoadSegment> majorOneways)
+        {
+            if (majorOneways == null || majorOneways.Count < 2) return false;
+
+            // Probe behind the lot along outDir (into the potential median between twin carriageways)
+            float[] probeDists = { 6f, 14f, 24f };
+            for (int p = 0; p < probeDists.Length; p++)
+            {
+                Vector2 probe = facadePt + outDir2D * probeDists[p];
+                for (int s = 0; s < majorOneways.Count; s++)
+                {
+                    var other = majorOneways[s];
+                    if (other.SegmentId == selfSegmentId) continue;
+
+                    float otherHalfW = (other.TotalWidth > 0f ? other.TotalWidth * 0.5f : 5.0f) + 6.5f;
+                    float threshSq = otherHalfW * otherHalfW;
+                    var poly = other.Polyline;
+                    for (int k = 0; k < poly.Length - 1; k++)
+                    {
+                        Vector2 a = new Vector2(poly[k].x, poly[k].z);
+                        Vector2 b = new Vector2(poly[k + 1].x, poly[k + 1].z);
+                        Vector2 ab = b - a;
+                        float lSq = ab.sqrMagnitude;
+                        if (lSq < 0.25f) continue;
+
+                        float t = Mathf.Clamp01(Vector2.Dot(probe - a, ab) / lSq);
+                        if ((probe - (a + ab * t)).sqrMagnitude <= threshSq)
+                        {
+                            Vector2 otherDir = ab / Mathf.Sqrt(lSq);
+                            if (Mathf.Abs(Vector2.Dot(tangent2D, otherDir)) > 0.65f)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsPointBetweenDualCarriageways(Vector2 pt, List<CanonicalRoadSegment> majorOneways)
+        {
+            if (majorOneways == null || majorOneways.Count < 2) return false;
+
+            int nearbyCount = 0;
+            Vector2 firstDir = Vector2.zero;
+            Vector2 firstSide = Vector2.zero;
+            const float searchRadius = 26.0f;
+
+            for (int s = 0; s < majorOneways.Count; s++)
+            {
+                var seg = majorOneways[s];
+                float halfW = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 5.0f) + searchRadius;
+                float threshSq = halfW * halfW;
+                var poly = seg.Polyline;
+
+                for (int k = 0; k < poly.Length - 1; k++)
+                {
+                    Vector2 a = new Vector2(poly[k].x, poly[k].z);
+                    Vector2 b = new Vector2(poly[k + 1].x, poly[k + 1].z);
+                    Vector2 ab = b - a;
+                    float lSq = ab.sqrMagnitude;
+                    if (lSq < 0.25f) continue;
+
+                    float t = Mathf.Clamp01(Vector2.Dot(pt - a, ab) / lSq);
+                    Vector2 closest = a + ab * t;
+                    Vector2 offset = pt - closest;
+                    if (offset.sqrMagnitude > threshSq) continue;
+
+                    Vector2 dir = ab / Mathf.Sqrt(lSq);
+                    if (nearbyCount == 0)
+                    {
+                        firstDir = dir;
+                        firstSide = offset.normalized;
+                        nearbyCount = 1;
+                    }
+                    else if (Mathf.Abs(Vector2.Dot(firstDir, dir)) > 0.65f && Vector2.Dot(firstSide, offset.normalized) < -0.25f)
+                    {
+                        // Point lies between two parallel major carriageways (opposite sides) -> highway median!
+                        return true;
+                    }
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        private static void PlaceRoadsideInfillPass(
+            RoadNetworkData data,
+            bool hasSidewalks,
+            bool alleysPass,
+            SpatialOccupancy occ,
+            List<EnvPolygonGuard> envBounds,
+            List<CanonicalRoadSegment> majorOneways,
+            List<BuildingVariant> tubes,
+            Transform parent,
+            float baseElevationY)
+        {
+            foreach (var seg in data.Segments)
+            {
+                if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
+                    continue;
+
+                bool isAlley = seg.RoadClass == RoadClass.Service || seg.RoadClass == RoadClass.LivingStreet;
+                if (alleysPass)
+                {
+                    if (!isAlley) continue;
+                }
+                else
+                {
+                    if (!IsMainInfillRoadClass(seg.RoadClass)) continue;
+                }
+
+                float walkW = hasSidewalks ? SidewalkAndKerbGenerator.GetSidewalkWidth(seg.RoadClass) : 0f;
+                float halfW = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
+                float rightOff = (seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW;
+                float leftOff = (seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW;
+                float kerbOffset = (hasSidewalks && walkW > 0.05f) ? SidewalkAndKerbGenerator.KerbWidth : 0f;
+                float edgePad = isAlley ? 0.35f : 0.12f;
+
+                float minDepth = isAlley ? AlleyMinLotDepth : MinLotDepth;
+                float maxDepth = isAlley ? AlleyMaxLotDepth : MaxLotDepth;
+                float cornerMargin = isAlley ? 1.0f : 1.6f;
+                bool checkMedian = seg.Oneway != OnewayType.TwoWay &&
+                    (seg.RoadClass == RoadClass.Primary || seg.RoadClass == RoadClass.Trunk || seg.RoadClass == RoadClass.Motorway || seg.RoadClass == RoadClass.Secondary);
+
+                // +1f uses Cross(fwd, up) = -X (left side); -1f uses -Cross(fwd, up) = +X (right side)
+                PlaceAlongPolylineContinuous(
+                    seg.Polyline, leftOff + kerbOffset + walkW + edgePad, +1f,
+                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId);
+
+                PlaceAlongPolylineContinuous(
+                    seg.Polyline, rightOff + kerbOffset + walkW + edgePad, -1f,
+                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId + 99991L);
+            }
+        }
+
+        private static bool IsMainInfillRoadClass(RoadClass rc)
         {
             switch (rc)
             {
+                case RoadClass.Trunk:
                 case RoadClass.Primary:
                 case RoadClass.Secondary:
                 case RoadClass.Tertiary:
@@ -162,20 +341,27 @@ namespace Project.Editor
             }
         }
 
-        private static float GetSidewalkWidth(RoadClass rc)
+        public static bool IsProtectedZoningKind(LandAreaKind kind)
         {
-            switch (rc)
+            switch (kind)
             {
-                case RoadClass.Trunk:
-                case RoadClass.Primary:
-                case RoadClass.Secondary:
-                    return 3.2f;
-                case RoadClass.Tertiary:
-                case RoadClass.Unclassified:
-                case RoadClass.Residential:
-                    return 2.5f;
+                case LandAreaKind.Park:
+                case LandAreaKind.Garden:
+                case LandAreaKind.Grass:
+                case LandAreaKind.Forest:
+                case LandAreaKind.Flowerbed:
+                case LandAreaKind.Playground:
+                case LandAreaKind.Square:
+                case LandAreaKind.Parking:
+                case LandAreaKind.Campus:
+                case LandAreaKind.Sports:
+                    return true;
+                case LandAreaKind.RoadArea:
+                case LandAreaKind.ResidentialBlock:
+                case LandAreaKind.Commercial:
+                case LandAreaKind.Industrial:
                 default:
-                    return 0f;
+                    return false;
             }
         }
 
@@ -189,8 +375,9 @@ namespace Project.Editor
                 if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
                     continue;
 
-                float walkW = hasSidewalks ? GetSidewalkWidth(seg.RoadClass) + SidewalkAndKerbGenerator.KerbWidth : 0f;
-                float halfW = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f) + walkW + 0.25f;
+                float walkW = hasSidewalks ? SidewalkAndKerbGenerator.GetSidewalkWidth(seg.RoadClass) : 0f;
+                float kerbW = walkW > 0.05f ? SidewalkAndKerbGenerator.KerbWidth : 0f;
+                float halfW = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f) + walkW + kerbW + 0.15f;
 
                 for (int i = 0; i < seg.Polyline.Length - 1; i++)
                 {
@@ -203,17 +390,31 @@ namespace Project.Editor
                     Vector2 dir = ab / len;
                     Vector2 right = new Vector2(dir.y, -dir.x);
                     Vector2 mid = (a + b) * 0.5f;
-                    occ.AddRect(mid, dir, len * 0.5f + 0.5f, right, halfW);
+                    occ.AddRect(mid, dir, len * 0.5f + 0.35f, right, halfW);
                 }
             }
 
-            // 2. Reserve junctions
+            // 2. Reserve junctions with road-width-aware dynamic radius (prevents over-clearing narrow alley intersections)
             if (data.Junctions != null)
             {
+                var segHalfWidthMap = new Dictionary<long, float>(data.Segments.Count);
+                foreach (var seg in data.Segments)
+                {
+                    if (seg != null) segHalfWidthMap[seg.SegmentId] = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
+                }
+
                 foreach (var j in data.Junctions)
                 {
                     if (j == null || j.Layer != 0) continue;
-                    float r = 9.0f;
+                    float maxHalfW = 2.5f;
+                    if (j.ConnectedSegmentIds != null)
+                    {
+                        foreach (long sid in j.ConnectedSegmentIds)
+                        {
+                            if (segHalfWidthMap.TryGetValue(sid, out float hw) && hw > maxHalfW) maxHalfW = hw;
+                        }
+                    }
+                    float r = Mathf.Clamp(maxHalfW + 1.8f, 4.0f, 8.5f);
                     occ.AddRect(new Vector2(j.Position.x, j.Position.z), Vector2.right, r, Vector2.up, r);
                 }
             }
@@ -237,22 +438,13 @@ namespace Project.Editor
                         if (z > maxZ) maxZ = z;
                     }
                     Vector2 c = new Vector2((minX + maxX) * 0.5f, (minZ + maxZ) * 0.5f);
-                    float hx = (maxX - minX) * 0.5f + 0.8f;
-                    float hz = (maxZ - minZ) * 0.5f + 0.8f;
+                    float hx = (maxX - minX) * 0.5f + 0.6f;
+                    float hz = (maxZ - minZ) * 0.5f + 0.6f;
                     occ.AddRect(c, Vector2.right, hx, Vector2.up, hz);
                 }
             }
 
             return occ;
-        }
-
-        private struct EnvPolygonGuard
-        {
-            public float MinX, MaxX, MinZ, MaxZ;
-            public Vector3[] Outer;
-            public List<PolygonRing> Holes;
-            public Vector3[] Centerline;
-            public float HalfWidth;
         }
 
         private static List<EnvPolygonGuard> BuildEnvironmentPolygons(RoadNetworkData data)
@@ -266,13 +458,13 @@ namespace Project.Editor
                     if (wb == null) continue;
                     if (wb.IsArea && wb.OuterPolygonLocal != null && wb.OuterPolygonLocal.Length >= 3)
                     {
-                        ComputePolyBounds(wb.OuterPolygonLocal, 3.0f, out float x0, out float x1, out float z0, out float z1);
+                        ComputePolyBounds(wb.OuterPolygonLocal, 2.5f, out float x0, out float x1, out float z0, out float z1);
                         guards.Add(new EnvPolygonGuard { MinX = x0, MaxX = x1, MinZ = z0, MaxZ = z1, Outer = wb.OuterPolygonLocal, Holes = wb.InnerHoles });
                     }
                     else if (!wb.IsArea && wb.CenterlineLocal != null && wb.CenterlineLocal.Length >= 2)
                     {
-                        ComputePolyBounds(wb.CenterlineLocal, wb.Width * 0.5f + 3.0f, out float x0, out float x1, out float z0, out float z1);
-                        guards.Add(new EnvPolygonGuard { MinX = x0, MaxX = x1, MinZ = z0, MaxZ = z1, Centerline = wb.CenterlineLocal, HalfWidth = wb.Width * 0.5f + 2.5f });
+                        ComputePolyBounds(wb.CenterlineLocal, wb.Width * 0.5f + 2.5f, out float x0, out float x1, out float z0, out float z1);
+                        guards.Add(new EnvPolygonGuard { MinX = x0, MaxX = x1, MinZ = z0, MaxZ = z1, Centerline = wb.CenterlineLocal, HalfWidth = wb.Width * 0.5f + 2.0f });
                     }
                 }
             }
@@ -281,14 +473,30 @@ namespace Project.Editor
             {
                 foreach (var area in data.LandAreas)
                 {
-                    if (area == null || area.Kind == LandAreaKind.RoadArea || area.OuterPolygonLocal == null || area.OuterPolygonLocal.Length < 3)
+                    if (area == null || !IsProtectedZoningKind(area.Kind) || area.OuterPolygonLocal == null || area.OuterPolygonLocal.Length < 3)
                         continue;
-                    ComputePolyBounds(area.OuterPolygonLocal, 1.0f, out float x0, out float x1, out float z0, out float z1);
+
+                    // Ignore overly huge administrative/district-level polygons so they never wipe out entire city blocks
+                    if (ComputePolygonAreaXZ(area.OuterPolygonLocal) > MaxProtectedAreaSqMeters)
+                        continue;
+
+                    ComputePolyBounds(area.OuterPolygonLocal, 0.8f, out float x0, out float x1, out float z0, out float z1);
                     guards.Add(new EnvPolygonGuard { MinX = x0, MaxX = x1, MinZ = z0, MaxZ = z1, Outer = area.OuterPolygonLocal, Holes = area.InnerHoles });
                 }
             }
 
             return guards;
+        }
+
+        private static float ComputePolygonAreaXZ(Vector3[] poly)
+        {
+            if (poly == null || poly.Length < 3) return 0f;
+            double sum = 0.0;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+            {
+                sum += (double)poly[j].x * poly[i].z - (double)poly[i].x * poly[j].z;
+            }
+            return (float)(Math.Abs(sum) * 0.5);
         }
 
         private static bool IsLotInsideEnvironment(List<EnvPolygonGuard> guards, Vector2 facadeCenter, Vector2 tangent, Vector2 facadeDir, float width, float depth)
@@ -382,105 +590,249 @@ namespace Project.Editor
             return inside;
         }
 
-        private static void PlaceAlongSide(
+        /// <summary>
+        /// Walks continuously along the entire polyline arc-length so curved roads with closely spaced
+        /// OSM nodes (&lt; 6m apart) still receive unbroken roadside building rows.
+        /// </summary>
+        private static void PlaceAlongPolylineContinuous(
             Vector3[] polyline,
             float facadeOffset,
             float sideSign,
+            float minDepth,
+            float maxDepth,
+            float cornerMargin,
+            bool checkDualCarriagewayMedian,
+            long selfSegmentId,
             SpatialOccupancy occ,
             List<EnvPolygonGuard> envGuards,
+            List<CanonicalRoadSegment> majorOneways,
             List<BuildingVariant> tubes,
             Transform parent,
             float baseElevationY,
             long seedBase)
         {
+            int n = polyline.Length;
+            if (n < 2) return;
+
+            float[] cumDist = new float[n];
+            cumDist[0] = 0f;
+            for (int i = 1; i < n; i++)
+            {
+                Vector2 a = new Vector2(polyline[i - 1].x, polyline[i - 1].z);
+                Vector2 b = new Vector2(polyline[i].x, polyline[i].z);
+                cumDist[i] = cumDist[i - 1] + Vector2.Distance(a, b);
+            }
+
+            float totalLen = cumDist[n - 1];
+            float startCursor = cornerMargin + DefaultLotWidth * 0.5f;
+            float endLimit = totalLen - cornerMargin - DefaultLotWidth * 0.5f;
+            if (endLimit < startCursor) return;
+
             var currentRow = new List<PlannedLot>();
             int rowIndex = 0;
+            Vector3 prevFwd = Vector3.zero;
+            int segHint = 0;
 
-            for (int s = 0; s < polyline.Length - 1; s++)
+            for (float cursor = startCursor; cursor <= endLimit; cursor += DefaultLotWidth)
             {
-                Vector3 a = polyline[s];
-                Vector3 b = polyline[s + 1];
-                a.y = 0f; b.y = 0f;
-                float segLen = Vector3.Distance(a, b);
-                if (segLen < DefaultLotWidth + 2.0f)
+                while (segHint < n - 2 && cumDist[segHint + 1] < cursor)
                 {
-                    FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
-                    continue;
+                    segHint++;
                 }
 
-                Vector3 fwd = (b - a).normalized;
+                float segStart = cumDist[segHint];
+                float segEnd = cumDist[segHint + 1];
+                float segLen = Mathf.Max(1e-4f, segEnd - segStart);
+                float t = Mathf.Clamp01((cursor - segStart) / segLen);
+
+                Vector3 a = polyline[segHint];
+                Vector3 b = polyline[segHint + 1];
+                a.y = 0f; b.y = 0f;
+
+                Vector3 roadPt = Vector3.Lerp(a, b, t);
+                Vector3 fwd = (b - a);
+                if (fwd.sqrMagnitude < 1e-6f) continue;
+                fwd.Normalize();
+
+                if (prevFwd.sqrMagnitude > 0.5f && Vector3.Dot(prevFwd, fwd) < 0.90f)
+                {
+                    FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
+                }
+                prevFwd = fwd;
+
                 Vector3 right = Vector3.Cross(fwd, Vector3.up).normalized;
                 Vector3 outDir = right * sideSign;
                 Vector3 facadeDir = -outDir;
 
                 Vector2 tangent2D = new Vector2(fwd.x, fwd.z);
                 Vector2 facade2D = new Vector2(facadeDir.x, facadeDir.z);
+                Vector2 out2D = new Vector2(outDir.x, outDir.z);
+                Vector3 facadePt = roadPt + outDir * facadeOffset;
+                Vector2 f2 = new Vector2(facadePt.x, facadePt.z);
 
-                // Skip 2.0m at each end of segment to keep corners clean
-                float cursor = 2.0f + DefaultLotWidth * 0.5f;
-                float endLimit = segLen - 2.0f - DefaultLotWidth * 0.5f;
-
-                while (cursor <= endLimit)
+                if (checkDualCarriagewayMedian && IsInsideDualCarriagewayMedian(f2, out2D, tangent2D, selfSegmentId, majorOneways))
                 {
-                    Vector3 roadPt = Vector3.Lerp(a, b, cursor / segLen);
-                    Vector3 facadePt = roadPt + outDir * facadeOffset;
-                    Vector2 f2 = new Vector2(facadePt.x, facadePt.z);
-
-                    int lotHash = HashPos(facadePt.x, facadePt.z);
-                    float chosenDepth = 9.0f + 3.0f * ((lotHash & 255) / 255f);
-
-                    bool placed = false;
-                    if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth) &&
-                        !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth))
-                    {
-                        placed = true;
-                    }
-                    else if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, MinLotDepth) &&
-                             !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, MinLotDepth))
-                    {
-                        chosenDepth = MinLotDepth;
-                        placed = true;
-                    }
-
-                    if (placed)
-                    {
-                        Vector2 back2D = -facade2D;
-                        occ.AddRect(
-                            f2 + back2D * (chosenDepth * 0.5f),
-                            tangent2D, DefaultLotWidth * 0.5f + 0.1f,
-                            back2D, chosenDepth * 0.5f + 0.2f);
-
-                        currentRow.Add(new PlannedLot
-                        {
-                            FacadePos = facadePt,
-                            FacadeDir = facadeDir,
-                            Depth = chosenDepth,
-                            Center2D = f2,
-                            Tangent2D = tangent2D,
-                            Facade2D = facade2D,
-                            Seed = lotHash
-                        });
-                    }
-                    else
-                    {
-                        FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
-                    }
-
-                    cursor += DefaultLotWidth;
+                    FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
+                    continue;
                 }
 
-                // Flush between significantly angled segments
-                if (s + 1 < polyline.Length - 1)
+                int lotHash = HashPos(facadePt.x, facadePt.z);
+                float chosenDepth = minDepth + (maxDepth - minDepth) * ((lotHash & 255) / 255f);
+
+                bool placed = false;
+                if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth) &&
+                    !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth))
                 {
-                    Vector3 nextDir = (polyline[s + 2] - polyline[s + 1]).normalized;
-                    if (Vector3.Dot(fwd, nextDir) < 0.94f)
+                    placed = true;
+                }
+                else if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, minDepth) &&
+                         !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, minDepth))
+                {
+                    chosenDepth = minDepth;
+                    placed = true;
+                }
+
+                if (placed)
+                {
+                    Vector2 back2D = -facade2D;
+                    occ.AddRect(
+                        f2 + back2D * (chosenDepth * 0.5f),
+                        tangent2D, DefaultLotWidth * 0.5f + 0.08f,
+                        back2D, chosenDepth * 0.5f + 0.15f);
+
+                    currentRow.Add(new PlannedLot
                     {
-                        FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
-                    }
+                        FacadePos = facadePt,
+                        FacadeDir = facadeDir,
+                        Depth = chosenDepth,
+                        Width = DefaultLotWidth,
+                        Seed = lotHash
+                    });
+                }
+                else
+                {
+                    FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
                 }
             }
 
             FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex);
+        }
+
+        /// <summary>
+        /// Phase 2: Fills hollow interior urban residential blocks behind street-front houses with compact
+        /// rear-courtyard tube houses oriented toward the nearest urban street.
+        /// </summary>
+        private static void GenerateInteriorBlockInfill(
+            RoadNetworkData data,
+            SpatialOccupancy occ,
+            List<EnvPolygonGuard> envGuards,
+            List<CanonicalRoadSegment> majorOneways,
+            List<BuildingVariant> tubes,
+            Transform parent,
+            float baseElevationY)
+        {
+            var anchors = new List<RoadAnchorSample>(512);
+            foreach (var seg in data.Segments)
+            {
+                if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2) continue;
+                if (!IsMainInfillRoadClass(seg.RoadClass) && seg.RoadClass != RoadClass.Service && seg.RoadClass != RoadClass.LivingStreet)
+                    continue;
+
+                for (int i = 0; i < seg.Polyline.Length - 1; i++)
+                {
+                    Vector2 a = new Vector2(seg.Polyline[i].x, seg.Polyline[i].z);
+                    Vector2 b = new Vector2(seg.Polyline[i + 1].x, seg.Polyline[i + 1].z);
+                    Vector2 d = b - a;
+                    if (d.sqrMagnitude < 1.0f) continue;
+                    anchors.Add(new RoadAnchorSample { Pos = (a + b) * 0.5f, Dir = d.normalized });
+                }
+            }
+
+            if (anchors.Count == 0) return;
+
+            float radius = (data.Metadata != null && data.Metadata.RadiusMeters > 50f) ? data.Metadata.RadiusMeters : 350f;
+            float bound = radius * 0.98f;
+            float maxDistToRoadSq = 55.0f * 55.0f;
+            const float cellStep = 10.5f;
+            const float interiorWidth = 4.6f;
+            const float interiorDepth = 7.5f;
+
+            // Prefer 2-4 floor mid-rise tube houses for interior courtyard infill
+            var midTubes = tubes.Where(t => t.floors <= 4).ToList();
+            if (midTubes.Count == 0) midTubes = tubes;
+
+            GameObject interiorGroup = null;
+
+            int placedCount = 0;
+            const int maxInteriorHouses = 350;
+
+            for (float z = -bound; z <= bound && placedCount < maxInteriorHouses; z += cellStep)
+            {
+                for (float x = -bound; x <= bound && placedCount < maxInteriorHouses; x += cellStep)
+                {
+                    if (x * x + z * z > bound * bound) continue;
+
+                    int hash = HashPos(x, z);
+                    // Leave ~22% organic small courtyard gaps for breathing room / trees
+                    if ((Mathf.Abs(hash) % 100) < 22) continue;
+
+                    float jx = x + (((hash >> 4) & 31) / 31f - 0.5f) * 2.4f;
+                    float jz = z + (((hash >> 9) & 31) / 31f - 0.5f) * 2.4f;
+                    Vector2 pt = new Vector2(jx, jz);
+
+                    if (occ.IsPointOccupied(pt)) continue;
+                    if (IsPointBetweenDualCarriageways(pt, majorOneways)) continue;
+
+                    // Find nearest street anchor to align orientation and verify urban proximity
+                    float bestDistSq = float.MaxValue;
+                    Vector2 bestDir = Vector2.right;
+                    Vector2 bestToRoad = Vector2.up;
+                    for (int a = 0; a < anchors.Count; a++)
+                    {
+                        Vector2 diff = anchors[a].Pos - pt;
+                        float dSq = diff.sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestDir = anchors[a].Dir;
+                            bestToRoad = diff;
+                        }
+                    }
+
+                    if (bestDistSq > maxDistToRoadSq || bestDistSq < 100f) continue;
+
+                    Vector2 right = new Vector2(bestDir.y, -bestDir.x);
+                    Vector2 facadeDir = Vector2.Dot(right, bestToRoad) >= 0f ? right : -right;
+                    Vector2 tangent = new Vector2(-facadeDir.y, facadeDir.x);
+                    Vector2 facadeCenter = pt + facadeDir * (interiorDepth * 0.5f);
+
+                    if (occ.IsLotOccupied(facadeCenter, tangent, facadeDir, interiorWidth, interiorDepth)) continue;
+                    if (IsLotInsideEnvironment(envGuards, facadeCenter, tangent, facadeDir, interiorWidth, interiorDepth)) continue;
+
+                    occ.AddRect(pt, tangent, interiorWidth * 0.5f + 0.4f, facadeDir, interiorDepth * 0.5f + 0.4f);
+
+                    if (interiorGroup == null)
+                    {
+                        interiorGroup = new GameObject("InteriorBlockBuildings");
+                        interiorGroup.transform.SetParent(parent, false);
+                    }
+
+                    var singleRow = new List<PlannedLot>(1)
+                    {
+                        new PlannedLot
+                        {
+                            FacadePos = new Vector3(facadeCenter.x, 0f, facadeCenter.y),
+                            FacadeDir = new Vector3(facadeDir.x, 0f, facadeDir.y),
+                            Depth = interiorDepth,
+                            Width = interiorWidth,
+                            Seed = hash
+                        }
+                    };
+
+                    FlushRow(singleRow, midTubes, interiorGroup.transform, baseElevationY, hash);
+                    placedCount++;
+                }
+            }
         }
 
         private static void FlushRow(
@@ -518,8 +870,9 @@ namespace Project.Editor
                 Vector3 pos = new Vector3(lot.FacadePos.x, baseElevationY, lot.FacadePos.z);
                 Quaternion rot = Quaternion.LookRotation(lot.FacadeDir, Vector3.up);
                 go.transform.SetPositionAndRotation(pos, rot);
+                float targetW = lot.Width > 0.1f ? lot.Width : DefaultLotWidth;
                 go.transform.localScale = new Vector3(
-                    DefaultLotWidth / Mathf.Max(pick.variant.frontage, 0.1f),
+                    targetW / Mathf.Max(pick.variant.frontage, 0.1f),
                     1.0f,
                     pick.depthScale);
             }

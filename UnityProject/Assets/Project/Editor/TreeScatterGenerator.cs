@@ -170,11 +170,17 @@ namespace Project.Editor
                     if (area == null || area.OuterPolygonLocal == null || area.OuterPolygonLocal.Length < 3)
                         continue;
 
-                    if (area.Kind != LandAreaKind.Park && area.Kind != LandAreaKind.Forest && area.Kind != LandAreaKind.Garden)
+                    if (area.Kind != LandAreaKind.Park &&
+                        area.Kind != LandAreaKind.Forest &&
+                        area.Kind != LandAreaKind.Garden &&
+                        area.Kind != LandAreaKind.Campus)
                         continue;
 
                     ComputeBoundsXZ(area.OuterPolygonLocal, out float minX, out float maxX, out float minZ, out float maxZ);
-                    float step = area.Kind == LandAreaKind.Forest ? 12.0f : 16.0f;
+                    float step = area.Kind == LandAreaKind.Forest ? 12.0f
+                        : area.Kind == LandAreaKind.Campus ? 22.0f
+                        : 16.0f;
+                    float clearance = area.Kind == LandAreaKind.Campus ? 2.8f : 1.5f;
                     int idx = 0;
 
                     for (float z = minZ + step * 0.5f; z < maxZ - 2.0f; z += step)
@@ -189,8 +195,8 @@ namespace Project.Editor
 
                             Vector2 cand = new Vector2(jx, jz);
                             if (!IsPointInsideLandAreaXZ(cand, area)) continue;
-                            if (IsOnRoadOrBuildingOrWater(cand, data, clearanceMargin: 1.5f)) continue;
-                            if (treeGrid.HasNearby(cand, 10.5f)) continue;
+                            if (IsOnRoadOrBuildingOrWater(cand, data, clearanceMargin: clearance)) continue;
+                            if (treeGrid.HasNearby(cand, area.Kind == LandAreaKind.Campus ? 13.5f : 10.5f)) continue;
 
                             treeGrid.Add(cand);
                             float h = 6.5f + (float)rng.NextDouble() * 4.5f;
@@ -209,12 +215,16 @@ namespace Project.Editor
                 {
                     if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
                         continue;
-                    if (seg.RoadClass != RoadClass.Primary && seg.RoadClass != RoadClass.Secondary && seg.RoadClass != RoadClass.Trunk)
+                    if (seg.RoadClass != RoadClass.Primary &&
+                        seg.RoadClass != RoadClass.Secondary &&
+                        seg.RoadClass != RoadClass.Tertiary &&
+                        seg.RoadClass != RoadClass.Trunk)
                         continue;
 
+                    float walkOffset = seg.RoadClass == RoadClass.Tertiary ? 1.05f : 1.35f;
                     float halfW = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
-                    float rightOff = ((seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW) + 1.4f;
-                    float leftOff = ((seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW) + 1.4f;
+                    float rightOff = ((seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW) + walkOffset;
+                    float leftOff = ((seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW) + walkOffset;
 
                     ScatterSidewalkTreesAlongSide(seg, +1f, rightOff, 18.0f, data, junctionCircles, treeGrid, result);
                     ScatterSidewalkTreesAlongSide(seg, -1f, leftOff, 18.0f, data, junctionCircles, treeGrid, result);

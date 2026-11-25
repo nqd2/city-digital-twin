@@ -97,10 +97,14 @@ namespace Project.Editor
         public bool GenerateBuildings = true;
         public bool GenerateSidewalks = true;
         public bool AutoFillStreetBuildings = true;
+        public bool EnableServiceAlleyInfill = true;
+        public bool EnableInteriorBlockInfill = true;
         public bool GenerateWater = true;
         public bool GenerateLandAreas = true;
         public bool GenerateTrees = true;
         public bool GenerateGroundPlane = true;
+        public GroundImageryProvider GroundImagery = GroundImageryProvider.ProceduralOnly;
+        public bool PersistGroundImageryAsset = true;
         public BuildingStyleMode BuildingStyle = BuildingStyleMode.HanoiHybrid;
         public float MeshSpacing = DefaultMeshSpacing;
 
@@ -294,14 +298,18 @@ namespace Project.Editor
                 buildingGen.GenerateBuildings(data.Buildings, buildingsParent.transform);
             }
 
-            // 4. Auto-fill empty street blocks with Hanoi tube-house rows
+            // 4. Auto-fill empty street blocks with Hanoi tube-house rows + alleys + interior blocks
             if (GenerateBuildings && AutoFillStreetBuildings && BuildingStyle != BuildingStyleMode.LegacySolidColors)
             {
-                var infillGen = new StreetLotInfillGenerator();
+                var infillGen = new StreetLotInfillGenerator
+                {
+                    EnableServiceAlleyInfill = EnableServiceAlleyInfill,
+                    EnableInteriorBlockInfill = EnableInteriorBlockInfill
+                };
                 infillGen.Generate(data, rootObj.transform, buildingBaseY, GenerateSidewalks);
             }
 
-            // 5. Generate IRL Environment (Base Ground Plane, Water Bodies + Islands, Parks/Grass/Plazas, 3D Trees)
+            // 5. Generate IRL Environment (Base Ground Plane / Satellite Imagery, Water Bodies + Islands, Parks/Grass/Plazas, 3D Trees)
             if (GenerateGroundPlane || GenerateWater || GenerateLandAreas || GenerateTrees)
             {
                 var envGen = new EnvironmentGeometryGenerator
@@ -309,7 +317,9 @@ namespace Project.Editor
                     GenerateGroundPlane = GenerateGroundPlane,
                     GenerateWater = GenerateWater,
                     GenerateLandAreas = GenerateLandAreas,
-                    GenerateColliders = GenerateColliders
+                    GenerateColliders = GenerateColliders,
+                    GroundImagery = GroundImagery,
+                    PersistGroundImageryAsset = PersistGroundImageryAsset
                 };
                 GameObject envObj = envGen.Generate(data, rootObj.transform);
 

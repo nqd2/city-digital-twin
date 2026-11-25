@@ -146,15 +146,17 @@ namespace Project.Runtime.MapData
 
             if (request.IncludeVegetation)
             {
-                sb.AppendLine(FormattableString.Invariant($"  way[\"natural\"=\"water\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  relation[\"natural\"=\"water\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"natural\"~\"^(water|wood|scrub|grassland|heath|sand|beach)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"natural\"~\"^(water|wood|scrub|grassland)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  way[\"waterway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  relation[\"waterway\"=\"riverbank\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  way[\"landuse\"~\"^(reservoir|basin|grass|meadow|forest|flowerbed|village_green)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  relation[\"landuse\"~\"^(reservoir|basin|grass|forest)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  way[\"leisure\"~\"^(park|garden|playground)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  relation[\"leisure\"~\"^(park|garden)$\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
-                sb.AppendLine(FormattableString.Invariant($"  way[\"amenity\"=\"parking\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                // Fetch ALL urban zoning & land-area polygons (landuse, amenity, leisure)
+                sb.AppendLine(FormattableString.Invariant($"  way[\"landuse\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"landuse\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"amenity\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"amenity\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  way[\"leisure\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
+                sb.AppendLine(FormattableString.Invariant($"  relation[\"leisure\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  way[\"place\"=\"square\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  way[\"area:highway\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));
                 sb.AppendLine(FormattableString.Invariant($"  node[\"natural\"=\"tree\"](around:{queryRadius:F0},{request.Latitude:F6},{request.Longitude:F6});"));

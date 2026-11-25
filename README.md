@@ -96,17 +96,16 @@ new-project/
 1. Mở Unity Hub và chọn **Add project from disk** -> Trỏ tới thư mục `UnityProject/`.
 2. Mở Scene: `Assets/Project/Scenes/TrafficSimulationDemo.unity`.
 3. Nhấn nút **Play** trong Unity Editor:
-   - 20 xe tự động spawn trên các làn hợp lệ của ngã tư 4 chiều (`simple_crossroad.osm`).
-   - Các xe di chuyển đúng chiều tim đường, giữ khoảng cách an toàn (car-following).
-   - Đèn giao thông tự động luân chuyển pha Xanh / Vàng / Đỏ; xe dừng trước vạch khi đèn đỏ.
-   - NavMeshSurface hiển thị vùng đi lại được đã bake trên mặt đường.
+   - Bản đồ mặc định dựng khu vực **334 Nguyễn Trãi — ĐH Khoa học Tự nhiên (Hà Nội, R=400m)** với hồ sơ bề rộng đường `VietnamUrbanRealistic`, lấp đầy nhà ống mặt tiền/ngõ nhỏ/lõi ô phố theo phân khu OSM (bảo vệ khuôn viên trường học, công viên, sân thể thao), và nền ảnh vệ tinh miễn phí **Esri World Imagery** (không cần API key, lưu cache cục bộ).
+   - 200 xe hỗn hợp (xe máy, ô tô, xe tải, xe buýt) tự động spawn và chạy đúng chiều/làn, dừng đèn đỏ và giữ khoảng cách an toàn.
+   - Nhấn `WASD` + giữ chuột phải (hoặc click vào khung hình) để bay tự do kiểu Minecraft Viewer, nhấn `H` để mở/đóng bảng điều khiển giao thông.
 
 ### Sử dụng Editor Tool để Sinh Bản đồ Mới
 1. Trên thanh menu Unity, mở: `OSM2Unity` -> `Road Geometry Generator`.
-2. Chọn file OSM XML hoặc nhập tọa độ GPS (Latitude, Longitude, Bán kính mét).
-3. Nhấn **Generate Road Geometry**: Lưới đường 3D, vạch kẻ đường và colliders được sinh tức thì.
-4. Tích chọn **Bake NavMesh**: NavMeshData tự động được tính toán và gắn vào hierarchy.
-5. Nhấn **Initialize Simulation**: Spawn xe và kích hoạt mô phỏng giao thông.
+2. Chọn preset (như **Hà Nội — Nguyễn Trãi (ĐH KHTN)**, **Hồ Hoàn Kiếm**, **Ngã Tư Sở**...) hoặc nhập tọa độ GPS (Latitude, Longitude, Bán kính mét).
+3. Chọn **Road Width Profile** (`VietnamUrbanRealistic` hoặc `StrictOsm`), **Road Width Scale** (`0.8x–1.5x`) và **Ground Imagery** (`EsriWorldImagery` / `OsmStandardRaster` / `ProceduralOnly` — tất cả đều miễn phí không cần API key).
+4. Nhấn **Fetch & Generate** để dựng lưới đường 3D, vỉa hè cân đối, nhà 3D, lấp đầy lô/lõi phố, cây xanh và nền ảnh vệ tinh.
+5. Tích chọn **Bake NavMesh** & **Setup Traffic Simulation**, sau đó nhấn **Play** để chạy mô phỏng.
 
 ---
 

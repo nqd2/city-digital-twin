@@ -43,8 +43,14 @@ namespace Project.Runtime.MapData
         /// </summary>
         public bool ForceRefresh;
 
+        /// <summary>
+        /// Optional width multiplier applied to inferred road widths (default 1.0).
+        /// </summary>
+        public float RoadWidthScale;
+
         public GeoAreaRequest(double latitude, double longitude, float radiusMeters,
-            bool includeBuildings = false, bool includeVegetation = false, string profileId = "Default", bool forceRefresh = false)
+            bool includeBuildings = false, bool includeVegetation = false, string profileId = "Default", bool forceRefresh = false,
+            float roadWidthScale = 1.0f)
         {
             Latitude = latitude;
             Longitude = longitude;
@@ -53,6 +59,7 @@ namespace Project.Runtime.MapData
             IncludeVegetation = includeVegetation;
             ProfileId = profileId ?? "Default";
             ForceRefresh = forceRefresh;
+            RoadWidthScale = roadWidthScale > 0.01f ? roadWidthScale : 1.0f;
         }
 
         public void Validate()

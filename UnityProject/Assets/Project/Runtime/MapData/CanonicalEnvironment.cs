@@ -26,7 +26,12 @@ namespace Project.Runtime.MapData
         Playground = 5,
         Square = 6,
         Parking = 7,
-        RoadArea = 8
+        RoadArea = 8,
+        Campus = 9,
+        ResidentialBlock = 10,
+        Commercial = 11,
+        Industrial = 12,
+        Sports = 13
     }
 
     public enum TreeLeafType : byte
