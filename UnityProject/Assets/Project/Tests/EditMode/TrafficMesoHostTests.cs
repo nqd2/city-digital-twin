@@ -4,11 +4,11 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using BrainFrameWork;
 using NUnit.Framework;
-using Project.Runtime.Traffic;
-using Project.Runtime.Traffic.BrainAdapter;
-using Project.Runtime.Traffic.BrainAdapter.Meso;
-using Project.Traffic.Framework;
-using Project.Traffic.Framework.Meso;
+using Project.Bootstrap;
+using Project.Traffic;
+using Project.Traffic.Meso;
+using Project.TrafficAI.BrainAdapter;
+using Project.TrafficAI.Meso;
 using UnityEngine;
 using UnityEngine.TestTools;
 

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
-using Project.Traffic.Framework;
+using Project.Traffic;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;

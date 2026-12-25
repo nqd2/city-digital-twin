@@ -1,0 +1,22 @@
+{
+    "name": "Project.Geometry.Unity",
+    "rootNamespace": "Project.Geometry.Unity",
+    "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Project.Geometry.Core",
+        "Project.Configuration",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

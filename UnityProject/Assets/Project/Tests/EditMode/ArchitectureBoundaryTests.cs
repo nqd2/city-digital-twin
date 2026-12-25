@@ -1,0 +1,379 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Project.Tests.EditMode
+{
+    [TestFixture]
+    [Category("Architecture")]
+    public class ArchitectureBoundaryTests
+    {
+        private static readonly string[] ExpectedProjectModules =
+        {
+            "Project.Foundation",
+            "Project.Map",
+            "Project.RoadNetwork",
+            "Project.Configuration",
+            "Project.Geometry.Core",
+            "Project.Geometry.Unity",
+            "Project.Geometry.Editor",
+            "Project.Traffic",
+            "Project.TrafficAI",
+            "Project.Visualization",
+            "Project.Bootstrap",
+            "Project.Diagnostics.Editor"
+        };
+
+        private static readonly string[] RuntimeModules =
+        {
+            "Project.Foundation",
+            "Project.Map",
+            "Project.RoadNetwork",
+            "Project.Configuration",
+            "Project.Geometry.Core",
+            "Project.Geometry.Unity",
+            "Project.Traffic",
+            "Project.TrafficAI",
+            "Project.Visualization",
+            "Project.Bootstrap"
+        };
+
+        private static readonly string[] ObsoleteModules =
+        {
+            "Project.Runtime.MapData",
+            "Project.Traffic.Framework",
+            "Project.Runtime.Traffic",
+            "Project.Runtime.Traffic.BrainAdapter",
+            "Project.Editor"
+        };
+
+        private static readonly string[] AuditedScenes =
+        {
+            "Assets/Project/Scenes/TrafficSimulationDemo.unity",
+            "Assets/NgaTuSo500.unity",
+            "Assets/Project/Scenes/TrafficBrainDemo.unity",
+            "Assets/Project/Scenes/NguyenTrai_200.unity"
+        };
+
+        [Serializable]
+        private class AsmdefData
+        {
+            public string name;
+            public string rootNamespace;
+            public string[] references;
+            public string[] includePlatforms;
+            public bool allowUnsafeCode;
+        }
+
+        private sealed class AsmdefInfo
+        {
+            public string FilePath;
+            public string DirectoryPath;
+            public AsmdefData Data;
+        }
+
+        private static string ProjectAssetsRoot => Path.GetFullPath(Path.Combine(Application.dataPath, "Project"));
+
+        private static Dictionary<string, AsmdefInfo> LoadAllProjectAsmdefs()
+        {
+            string root = ProjectAssetsRoot;
+            string[] files = Directory.GetFiles(root, "*.asmdef", SearchOption.AllDirectories);
+            var map = new Dictionary<string, AsmdefInfo>(StringComparer.Ordinal);
+
+            foreach (string file in files)
+            {
+                string json = File.ReadAllText(file);
+                AsmdefData data = JsonUtility.FromJson<AsmdefData>(json);
+                Assert.IsNotNull(data, $"Failed to parse asmdef JSON at {file}");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(data.name), $"Asmdef missing name at {file}");
+                Assert.IsFalse(map.ContainsKey(data.name), $"Duplicate asmdef name '{data.name}' at {file}");
+
+                map[data.name] = new AsmdefInfo
+                {
+                    FilePath = file,
+                    DirectoryPath = Path.GetFullPath(Path.GetDirectoryName(file)),
+                    Data = data
+                };
+            }
+
+            return map;
+        }
+
+        [Test]
+        public void AsmdefGraph_HasZeroCircularDependencies_AndMatchesModularMonolithLayout()
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+
+            foreach (string expected in ExpectedProjectModules)
+            {
+                Assert.IsTrue(asmdefs.ContainsKey(expected), $"Expected module asmdef '{expected}' was not found under Assets/Project.");
+            }
+
+            foreach (string obsolete in ObsoleteModules)
+            {
+                Assert.IsFalse(asmdefs.ContainsKey(obsolete), $"Obsolete legacy asmdef '{obsolete}' must be removed.");
+            }
+
+            // Kahn's algorithm topological sort across all Assets/Project/**/*.asmdef
+            var inDegree = new Dictionary<string, int>(StringComparer.Ordinal);
+            var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (string name in asmdefs.Keys)
+            {
+                inDegree[name] = 0;
+                dependents[name] = new List<string>();
+            }
+
+            foreach (var kv in asmdefs)
+            {
+                string consumer = kv.Key;
+                string[] refs = kv.Value.Data.references;
+                if (refs == null) continue;
+
+                var seenRefs = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string r in refs)
+                {
+                    if (string.IsNullOrEmpty(r) || !seenRefs.Add(r)) continue;
+                    if (!asmdefs.ContainsKey(r)) continue;
+
+                    Assert.AreNotEqual(consumer, r, $"Self-referential asmdef detected: '{consumer}'");
+                    dependents[r].Add(consumer);
+                    inDegree[consumer]++;
+                }
+            }
+
+            var queue = new Queue<string>();
+            foreach (var kv in inDegree)
+            {
+                if (kv.Value == 0) queue.Enqueue(kv.Key);
+            }
+
+            int visited = 0;
+            while (queue.Count > 0)
+            {
+                string cur = queue.Dequeue();
+                visited++;
+                foreach (string dep in dependents[cur])
+                {
+                    inDegree[dep]--;
+                    if (inDegree[dep] == 0) queue.Enqueue(dep);
+                }
+            }
+
+            if (visited != asmdefs.Count)
+            {
+                var cycleNodes = inDegree.Where(kv => kv.Value > 0).Select(kv => kv.Key).OrderBy(n => n);
+                Assert.Fail($"Circular .asmdef dependency detected involving: {string.Join(", ", cycleNodes)}");
+            }
+        }
+
+        [Test]
+        public void RuntimeModules_HaveZeroUnityEditorReferences()
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+            List<string> allAsmdefDirs = asmdefs.Values
+                .Select(a => NormalizeDir(a.DirectoryPath))
+                .OrderByDescending(d => d.Length)
+                .ToList();
+
+            var violations = new List<string>();
+
+            foreach (string moduleName in RuntimeModules)
+            {
+                Assert.IsTrue(asmdefs.TryGetValue(moduleName, out AsmdefInfo info), $"Missing runtime module '{moduleName}'.");
+
+                if (info.Data.includePlatforms != null &&
+                    info.Data.includePlatforms.Any(p => string.Equals(p, "Editor", StringComparison.OrdinalIgnoreCase)))
+                {
+                    violations.Add($"{moduleName}: runtime asmdef has includePlatforms=['Editor']");
+                }
+
+                if (info.Data.references != null)
+                {
+                    foreach (string r in info.Data.references)
+                    {
+                        if (string.IsNullOrEmpty(r)) continue;
+                        if (r.EndsWith(".Editor", StringComparison.OrdinalIgnoreCase) ||
+                            r.IndexOf("UnityEditor", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            violations.Add($"{moduleName}: runtime asmdef references Editor assembly '{r}'");
+                        }
+                    }
+                }
+
+                string moduleDirNorm = NormalizeDir(info.DirectoryPath);
+                string[] csFiles = Directory.GetFiles(info.DirectoryPath, "*.cs", SearchOption.AllDirectories);
+
+                foreach (string csFile in csFiles)
+                {
+                    // Ensure nested asmdef subdirectories (if any) belong to their closest asmdef
+                    string fileDirNorm = NormalizeDir(Path.GetDirectoryName(csFile));
+                    string owningDir = allAsmdefDirs.FirstOrDefault(d => fileDirNorm.StartsWith(d, StringComparison.OrdinalIgnoreCase));
+                    if (!string.Equals(owningDir, moduleDirNorm, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string raw = File.ReadAllText(csFile);
+                    string stripped = StripComments(raw);
+                    if (Regex.IsMatch(stripped, @"\busing\s+UnityEditor\b") ||
+                        Regex.IsMatch(stripped, @"\bUnityEditor\s*\."))
+                    {
+                        string relPath = csFile.Replace('\\', '/');
+                        violations.Add($"{moduleName}: UnityEditor reference found in {relPath}");
+                    }
+                }
+            }
+
+            Assert.IsEmpty(violations, "Runtime modules must not reference UnityEditor:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void GeometryCore_IsIsolatedFromOsm2UnityPoly2TriAndConfiguration()
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+            Assert.IsTrue(asmdefs.TryGetValue("Project.Geometry.Core", out AsmdefInfo coreInfo), "Missing Project.Geometry.Core.");
+
+            string[] refs = coreInfo.Data.references ?? Array.Empty<string>();
+            foreach (string forbidden in new[] { "OSM2Unity", "OSM2Unity.Editor", "Project.Configuration", "BrainFramework" })
+            {
+                Assert.IsFalse(
+                    refs.Contains(forbidden, StringComparer.OrdinalIgnoreCase),
+                    $"Project.Geometry.Core must not reference '{forbidden}'.");
+            }
+
+            var violations = new List<string>();
+            foreach (string csFile in Directory.GetFiles(coreInfo.DirectoryPath, "*.cs", SearchOption.AllDirectories))
+            {
+                string stripped = StripComments(File.ReadAllText(csFile));
+                if (Regex.IsMatch(stripped, @"\busing\s+(Poly2Tri|OSM2Unity)\b"))
+                {
+                    violations.Add(csFile.Replace('\\', '/'));
+                }
+            }
+
+            Assert.IsEmpty(violations, "Project.Geometry.Core files must not import Poly2Tri or OSM2Unity:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void AuditedScenes_HaveZeroMissingScripts()
+        {
+            var missingScriptErrors = new List<string>();
+
+            try
+            {
+                foreach (string scenePath in AuditedScenes)
+                {
+                    string fullPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", scenePath));
+                    Assert.IsTrue(File.Exists(fullPath), $"Required scene does not exist: {scenePath}");
+
+                    Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+                    Assert.IsTrue(scene.IsValid() && scene.isLoaded, $"Failed to open scene: {scenePath}");
+
+                    GameObject[] roots = scene.GetRootGameObjects();
+                    foreach (GameObject root in roots)
+                    {
+                        Transform[] transforms = root.GetComponentsInChildren<Transform>(includeInactive: true);
+                        foreach (Transform t in transforms)
+                        {
+                            Component[] components = t.gameObject.GetComponents<Component>();
+                            for (int i = 0; i < components.Length; i++)
+                            {
+                                if (components[i] == null)
+                                {
+                                    missingScriptErrors.Add($"{scenePath} :: {GetHierarchyPath(t)} (component index {i})");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+
+            Assert.IsEmpty(
+                missingScriptErrors,
+                $"Found {missingScriptErrors.Count} Missing Script component(s) in audited scenes:\n" +
+                string.Join("\n", missingScriptErrors.Take(50)));
+        }
+
+        [Test]
+        public void HanoiBuildingPrefabs_HaveZeroMissingScripts()
+        {
+            const string prefabsAssetDir = "Assets/Project/Hanoi/Library/Prefabs";
+            string prefabsDiskDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", prefabsAssetDir));
+            if (!Directory.Exists(prefabsDiskDir))
+            {
+                Assert.Ignore($"Prefabs directory not found: {prefabsAssetDir}");
+            }
+
+            string[] prefabFiles = Directory.GetFiles(prefabsDiskDir, "*.prefab", SearchOption.AllDirectories);
+            Assert.Greater(prefabFiles.Length, 0, $"Expected building prefabs under {prefabsAssetDir}.");
+
+            var missing = new List<string>();
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+
+            foreach (string fullFile in prefabFiles)
+            {
+                string relAssetPath = fullFile.Substring(projectRoot.Length + 1).Replace('\\', '/');
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(relAssetPath);
+                if (prefab == null)
+                {
+                    missing.Add($"{relAssetPath} :: failed to load prefab");
+                    continue;
+                }
+
+                Transform[] transforms = prefab.GetComponentsInChildren<Transform>(includeInactive: true);
+                foreach (Transform t in transforms)
+                {
+                    Component[] comps = t.gameObject.GetComponents<Component>();
+                    for (int i = 0; i < comps.Length; i++)
+                    {
+                        if (comps[i] == null)
+                        {
+                            missing.Add($"{relAssetPath} :: {GetHierarchyPath(t)} (component index {i})");
+                        }
+                    }
+                }
+            }
+
+            Assert.IsEmpty(
+                missing,
+                $"Found {missing.Count} Missing Script component(s) in Hanoi building prefabs:\n" +
+                string.Join("\n", missing.Take(50)));
+        }
+
+        private static string NormalizeDir(string dir)
+        {
+            string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return full + Path.DirectorySeparatorChar;
+        }
+
+        private static string StripComments(string source)
+        {
+            // Remove /* ... */ block comments and // ... line comments
+            string noBlock = Regex.Replace(source, @"/\*[\s\S]*?\*/", string.Empty);
+            return Regex.Replace(noBlock, @"//[^\r\n]*", string.Empty);
+        }
+
+        private static string GetHierarchyPath(Transform t)
+        {
+            var parts = new Stack<string>();
+            Transform cur = t;
+            while (cur != null)
+            {
+                parts.Push(cur.name);
+                cur = cur.parent;
+            }
+            return string.Join("/", parts);
+        }
+    }
+}

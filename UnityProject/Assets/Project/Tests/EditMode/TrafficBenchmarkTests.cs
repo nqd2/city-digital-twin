@@ -4,9 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
-using Project.Runtime.MapData;
-using Project.Runtime.Traffic;
-using Project.Traffic.Framework;
+using Project.RoadNetwork;
+using Project.Traffic;
+using Project.Traffic.Adapters;
 using UnityEngine;
 
 namespace Project.Tests.EditMode

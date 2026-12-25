@@ -1,8 +1,12 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
-using Project.Runtime.MapData;
-using Project.Editor;
+using Project.Configuration.Hanoi;
+using Project.Geometry.Core.Roads;
+using Project.Geometry.Editor;
+using Project.Geometry.Editor.Hanoi;
+using Project.RoadNetwork;
+using Project.RoadNetwork.Unity;
 
 namespace Project.Tests.EditMode
 {

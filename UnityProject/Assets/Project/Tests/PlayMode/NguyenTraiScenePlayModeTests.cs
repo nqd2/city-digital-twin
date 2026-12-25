@@ -2,8 +2,9 @@
 using System.Collections;
 using System.Linq;
 using NUnit.Framework;
-using Project.Runtime.Traffic;
-using Project.Runtime.Traffic.BrainAdapter;
+using Project.Bootstrap;
+using Project.TrafficAI.BrainAdapter;
+using Project.Visualization.UI;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;

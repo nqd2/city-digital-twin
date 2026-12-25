@@ -1,0 +1,34 @@
+{
+    "name": "Project.Geometry.Editor",
+    "rootNamespace": "Project.Geometry.Editor",
+    "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "OSM2Unity",
+        "OSM2Unity.Editor",
+        "Unity.AI.Navigation",
+        "Unity.AI.Navigation.Editor",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

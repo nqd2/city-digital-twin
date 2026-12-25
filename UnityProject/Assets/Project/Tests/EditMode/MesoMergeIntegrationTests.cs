@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
-using Project.Traffic.Framework;
-using Project.Traffic.Framework.Meso;
+using Project.Traffic;
+using Project.Traffic.Meso;
 using Unity.Mathematics;
 using UnityEngine;
 

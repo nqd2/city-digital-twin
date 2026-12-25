@@ -3,8 +3,9 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.AI;
 using Unity.AI.Navigation;
-using Project.Runtime.MapData;
-using Project.Editor;
+using Project.Geometry.Editor;
+using Project.RoadNetwork;
+using Project.RoadNetwork.Topology;
 
 namespace Project.Tests.EditMode
 {

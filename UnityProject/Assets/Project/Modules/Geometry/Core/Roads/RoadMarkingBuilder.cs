@@ -1,0 +1,248 @@
+using System.Collections.Generic;
+using Project.Geometry.Core.Common;
+using Project.RoadNetwork;
+using UnityEngine;
+
+namespace Project.Geometry.Core.Roads
+{
+    /// <summary>
+    /// Pure C# builder for QCVN 41:2019 batched road boundary markings (yellow centerlines,
+    /// white dashed lane dividers, white arterial edge lines) writing into <see cref="MeshBlueprint"/>.
+    /// </summary>
+    public static class RoadMarkingBuilder
+    {
+        public static void EmitSegmentBoundaryMarkings(
+            CanonicalRoadSegment segment,
+            List<Vector3> sampledPoints,
+            float layerElevation,
+            MeshBlueprint yellowBuilder,
+            MeshBlueprint whiteBuilder,
+            MeshBlueprint edgeBuilder,
+            RoadWidthTaperSolver taperSolver = null)
+        {
+            if (sampledPoints == null || sampledPoints.Count < 2) return;
+            if (segment.RoadClass == RoadClass.Pedestrian ||
+                segment.RoadClass == RoadClass.Footway ||
+                segment.RoadClass == RoadClass.Cycleway ||
+                segment.RoadClass == RoadClass.Track ||
+                segment.RoadClass == RoadClass.Other)
+            {
+                return;
+            }
+
+            float y = layerElevation + 0.025f;
+            float totalWidth = segment.TotalWidth > 0f ? segment.TotalWidth : 7.0f;
+            float halfWidth = totalWidth * 0.5f;
+            RoadWidthTaperSolver.GetBaseOffsets(segment, out float baseLeftOff, out float baseRightOff);
+            bool useTaper = taperSolver != null && taperSolver.HasTaper(segment.SegmentId);
+
+            float totalLen = 0f;
+            for (int i = 1; i < sampledPoints.Count; i++)
+                totalLen += Vector3.Distance(sampledPoints[i - 1], sampledPoints[i]);
+
+            float endTrim = totalLen > 6.0f ? 1.2f : 0f;
+            float minDist = endTrim;
+            float maxDist = totalLen - endTrim;
+            if (maxDist <= minDist + 0.5f) return;
+
+            if (segment.Oneway == OnewayType.TwoWay)
+            {
+                if (segment.ForwardLaneCount > 0 && segment.BackwardLaneCount > 0)
+                {
+                    if (segment.TotalLaneCount >= 4)
+                    {
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, -0.11f, 0.10f, minDist, maxDist, dashed: false);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, +0.11f, 0.10f, minDist, maxDist, dashed: false);
+                    }
+                    else
+                    {
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, 0.0f, 0.14f, minDist, maxDist, dashed: false);
+                    }
+
+                    float fwdWidth = segment.ForwardWidth > 0f ? segment.ForwardWidth : halfWidth;
+                    float fwdLaneW = fwdWidth / segment.ForwardLaneCount;
+                    for (int k = 1; k < segment.ForwardLaneCount; k++)
+                    {
+                        float frac = k / (float)segment.ForwardLaneCount;
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +frac, edgeInset: 0f);
+                    }
+
+                    float bwdWidth = segment.BackwardWidth > 0f ? segment.BackwardWidth : halfWidth;
+                    float bwdLaneW = bwdWidth / segment.BackwardLaneCount;
+                    for (int k = 1; k < segment.BackwardLaneCount; k++)
+                    {
+                        float frac = k / (float)segment.BackwardLaneCount;
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -frac, edgeInset: 0f);
+                    }
+                }
+            }
+            else
+            {
+                int laneCount = segment.TotalLaneCount > 0
+                    ? segment.TotalLaneCount
+                    : Mathf.Max(segment.ForwardLaneCount, segment.BackwardLaneCount);
+                if (laneCount >= 2)
+                {
+                    float laneW = totalWidth / laneCount;
+                    for (int k = 1; k < laneCount; k++)
+                    {
+                        float offset = -halfWidth + k * laneW;
+                        float normFrac = -1f + 2f * (k / (float)laneCount);
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, normFrac, edgeInset: 0f);
+                    }
+                }
+            }
+
+            if (IsMajorArterial(segment.RoadClass) && totalWidth >= 5.0f)
+            {
+                float posEdge = (segment.Oneway == OnewayType.TwoWay && segment.ForwardWidth > 0f) ? segment.ForwardWidth : halfWidth;
+                float negEdge = (segment.Oneway == OnewayType.TwoWay && segment.BackwardWidth > 0f) ? segment.BackwardWidth : halfWidth;
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, 0.12f, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +1f, edgeInset: 0.15f);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, 0.12f, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -1f, edgeInset: 0.15f);
+            }
+        }
+
+        public static bool IsMajorArterial(RoadClass rc)
+        {
+            switch (rc)
+            {
+                case RoadClass.Motorway:
+                case RoadClass.MotorwayLink:
+                case RoadClass.Trunk:
+                case RoadClass.TrunkLink:
+                case RoadClass.Primary:
+                case RoadClass.PrimaryLink:
+                case RoadClass.Secondary:
+                case RoadClass.SecondaryLink:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void EmitRibbonLine(
+            MeshBlueprint builder,
+            List<Vector3> sampledPoints,
+            float y,
+            float lateralOffset,
+            float lineWidth,
+            float minDist,
+            float maxDist,
+            bool dashed,
+            RoadWidthTaperSolver taperSolver = null,
+            long segmentId = 0L,
+            float baseLeftOff = 0f,
+            float baseRightOff = 0f,
+            float totalLen = 0f,
+            float normalizedSideFrac = 0f,
+            float edgeInset = 0f)
+        {
+            const float dashLen = 3.0f;
+            const float gapLen = 4.0f;
+            const float cycleLen = dashLen + gapLen;
+
+            float halfW = lineWidth * 0.5f;
+            int count = sampledPoints.Count;
+
+            var centers = new Vector3[count];
+            var rights = new Vector3[count];
+            var cumDist = new float[count];
+
+            float accum = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0) accum += Vector3.Distance(sampledPoints[i - 1], sampledPoints[i]);
+                cumDist[i] = accum;
+
+                Vector3 fwd;
+                if (i == 0) fwd = sampledPoints[1] - sampledPoints[0];
+                else if (i == count - 1) fwd = sampledPoints[i] - sampledPoints[i - 1];
+                else fwd = (sampledPoints[i] - sampledPoints[i - 1]).normalized + (sampledPoints[i + 1] - sampledPoints[i]).normalized;
+
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.forward;
+                else fwd.Normalize();
+
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                rights[i] = right;
+
+                float curLat = lateralOffset;
+                if (taperSolver != null && totalLen > 1e-3f)
+                {
+                    taperSolver.EvaluateOffsets(segmentId, accum, totalLen, baseLeftOff, baseRightOff, out float curL, out float curR);
+                    if (normalizedSideFrac > 0f)
+                        curLat = Mathf.Max(0f, curR * normalizedSideFrac - edgeInset);
+                    else if (normalizedSideFrac < 0f)
+                        curLat = Mathf.Min(0f, curL * normalizedSideFrac + edgeInset);
+                }
+
+                Vector3 pt = sampledPoints[i];
+                pt.y = y;
+                centers[i] = pt + right * curLat;
+            }
+
+            for (int i = 0; i < count - 1; i++)
+            {
+                float d0 = cumDist[i];
+                float d1 = cumDist[i + 1];
+                float segLen = d1 - d0;
+                if (segLen < 0.01f) continue;
+
+                float clipStart = Mathf.Max(d0, minDist);
+                float clipEnd = Mathf.Min(d1, maxDist);
+                if (clipEnd <= clipStart + 0.01f) continue;
+
+                if (!dashed)
+                {
+                    EmitRibbonSubSegment(builder, centers[i], centers[i + 1], rights[i], rights[i + 1],
+                        (clipStart - d0) / segLen, (clipEnd - d0) / segLen, halfW);
+                }
+                else
+                {
+                    int firstCycle = Mathf.Max(0, Mathf.FloorToInt((clipStart - minDist) / cycleLen));
+                    int lastCycle = Mathf.FloorToInt((clipEnd - minDist) / cycleLen) + 1;
+                    for (int c = firstCycle; c <= lastCycle; c++)
+                    {
+                        float cycleStart = minDist + c * cycleLen;
+                        float dashS = Mathf.Max(clipStart, cycleStart);
+                        float dashE = Mathf.Min(clipEnd, cycleStart + dashLen);
+                        if (dashE > dashS + 0.05f)
+                        {
+                            EmitRibbonSubSegment(builder, centers[i], centers[i + 1], rights[i], rights[i + 1],
+                                (dashS - d0) / segLen, (dashE - d0) / segLen, halfW);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void EmitRibbonSubSegment(
+            MeshBlueprint builder,
+            Vector3 c0,
+            Vector3 c1,
+            Vector3 r0,
+            Vector3 r1,
+            float t0,
+            float t1,
+            float halfW)
+        {
+            Vector3 p0 = Vector3.Lerp(c0, c1, t0);
+            Vector3 p1 = Vector3.Lerp(c0, c1, t1);
+            Vector3 n0 = Vector3.Lerp(r0, r1, t0);
+            if (n0.sqrMagnitude > 1e-6f) n0.Normalize(); else n0 = r0;
+            Vector3 n1 = Vector3.Lerp(r0, r1, t1);
+            if (n1.sqrMagnitude > 1e-6f) n1.Normalize(); else n1 = r1;
+
+            builder.AddUpwardQuad(
+                p0 - n0 * halfW,
+                p0 + n0 * halfW,
+                p1 - n1 * halfW,
+                p1 + n1 * halfW);
+        }
+    }
+}

@@ -1,0 +1,19 @@
+{
+    "name": "Project.Configuration",
+    "rootNamespace": "Project.Configuration",
+    "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

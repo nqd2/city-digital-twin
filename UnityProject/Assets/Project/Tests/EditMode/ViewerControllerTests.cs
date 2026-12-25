@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using NUnit.Framework;
-using Project.Runtime.MapData;
-using Project.Runtime.Traffic;
+using Project.RoadNetwork;
+using Project.Visualization.Camera;
 using UnityEngine;
 
 namespace Project.Tests.EditMode

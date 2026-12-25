@@ -1,0 +1,27 @@
+{
+    "name": "Project.Bootstrap",
+    "rootNamespace": "Project.Bootstrap",
+    "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "BrainFramework",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

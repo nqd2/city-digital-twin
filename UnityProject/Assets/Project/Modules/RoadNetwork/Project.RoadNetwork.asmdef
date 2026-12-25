@@ -1,0 +1,17 @@
+{
+    "name": "Project.RoadNetwork",
+    "rootNamespace": "Project.RoadNetwork",
+    "references": [
+        "Project.Foundation",
+        "Project.Map"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

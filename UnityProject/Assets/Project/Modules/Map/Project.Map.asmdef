@@ -1,0 +1,16 @@
+{
+    "name": "Project.Map",
+    "rootNamespace": "Project.Map",
+    "references": [
+        "Project.Foundation"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

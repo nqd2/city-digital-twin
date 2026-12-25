@@ -1,0 +1,33 @@
+{
+    "name": "Project.Diagnostics.Editor",
+    "rootNamespace": "Project.Diagnostics.Editor",
+    "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Geometry.Editor",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "BrainFramework",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.AI.Navigation"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

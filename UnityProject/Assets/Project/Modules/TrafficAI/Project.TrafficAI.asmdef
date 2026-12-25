@@ -1,0 +1,19 @@
+{
+    "name": "Project.TrafficAI",
+    "rootNamespace": "Project.TrafficAI",
+    "references": [
+        "Project.Foundation",
+        "Project.Traffic",
+        "BrainFramework",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
