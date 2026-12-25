@@ -58,6 +58,10 @@ namespace Project.Editor
             // Collect ground-level vehicular road segments once for exact intersection & width clamping
             var vehicularRoads = CollectVehicularRoads(data);
 
+            // Track open sidewalk run endpoints so corners & split runs can be joined with smooth cubic Bezier curves
+            var endpoints = new List<RunEndpoint>();
+            int nextRunId = 0;
+
             foreach (var seg in data.Segments)
             {
                 if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
@@ -76,15 +80,29 @@ namespace Project.Editor
                 // Left side (+rightNormal where rightNormal = Cross(fwd, up) = -X)
                 EmitSidewalkRuns(
                     pts, seg, leftOff, walkWidth, +1f, data, vehicularRoads, obstacles,
+                    endpoints, ref nextRunId,
                     kerbVerts, kerbNorms, kerbUvs, kerbTris,
                     walkVerts, walkNorms, walkUvs, walkTris);
 
                 // Right side (-rightNormal = +X true right)
                 EmitSidewalkRuns(
                     pts, seg, rightOff, walkWidth, -1f, data, vehicularRoads, obstacles,
+                    endpoints, ref nextRunId,
                     kerbVerts, kerbNorms, kerbUvs, kerbTris,
                     walkVerts, walkNorms, walkUvs, walkTris);
             }
+
+            // Smoothly stitch matching sidewalk/kerb endpoints around corners & small gaps using cubic Bezier curves
+            ConnectEndpointsWithCubicBezier(
+                endpoints, data, vehicularRoads, obstacles,
+                kerbVerts, kerbNorms, kerbUvs, kerbTris,
+                walkVerts, walkNorms, walkUvs, walkTris);
+
+            // Cap any remaining unconnected ends cleanly so no open hollow kerb/skirt faces remain
+            CapOpenEndpoints(
+                endpoints,
+                kerbVerts, kerbNorms, kerbUvs, kerbTris,
+                walkVerts, walkNorms, walkUvs, walkTris);
 
             if (kerbTris.Count > 0)
             {
@@ -208,6 +226,18 @@ namespace Project.Editor
             return list;
         }
 
+        private struct RunEndpoint
+        {
+            public int RunId;
+            public long SegmentId;
+            public Vector3 EdgePos;      // Kerb base at y = 0
+            public Vector3 TangentOut;   // Unit XZ heading OUT of the run end toward the corner
+            public Vector3 OutDir;       // Unit XZ heading from road edge toward sidewalk
+            public float WalkWidth;
+            public bool OutIsRightOfTangent; // Cross(Up, TangentOut) matches OutDir?
+            public bool Used;
+        }
+
         private static void EmitSidewalkRuns(
             List<Vector3> pts,
             CanonicalRoadSegment selfSeg,
@@ -217,6 +247,8 @@ namespace Project.Editor
             RoadNetworkData data,
             List<VehicularRoadRef> vehicularRoads,
             List<ObstacleFootprint> obstacles,
+            List<RunEndpoint> endpoints,
+            ref int nextRunId,
             List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
             List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
         {
@@ -277,6 +309,18 @@ namespace Project.Editor
                 }
             }
 
+            // Smooth width transitions (never expanding beyond obstacle clearance) to eliminate jagged width steps
+            var smoothedWidths = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (!valid[i]) continue;
+                float sum = widths[i];
+                int cnt = 1;
+                if (i > 0 && valid[i - 1]) { sum += widths[i - 1]; cnt++; }
+                if (i < n - 1 && valid[i + 1]) { sum += widths[i + 1]; cnt++; }
+                smoothedWidths[i] = Mathf.Min(widths[i], sum / cnt);
+            }
+
             // Split valid contiguous runs
             int idx = 0;
             while (idx < n)
@@ -290,9 +334,45 @@ namespace Project.Editor
                 if (end - start >= 2)
                 {
                     SweepRun(
-                        edgePts, outDirs, widths, start, end, sideSign,
+                        edgePts, outDirs, smoothedWidths, start, end, sideSign,
                         kerbVerts, kerbNorms, kerbUvs, kerbTris,
                         walkVerts, walkNorms, walkUvs, walkTris);
+
+                    int runId = nextRunId++;
+                    Vector3 startTanOut = FlattenNormalize(edgePts[start] - edgePts[start + 1]);
+                    Vector3 endTanOut = FlattenNormalize(edgePts[end] - edgePts[end - 1]);
+                    Vector3 startOut = FlattenNormalize(outDirs[start]);
+                    Vector3 endOut = FlattenNormalize(outDirs[end]);
+
+                    if (startTanOut.sqrMagnitude > 0.5f)
+                    {
+                        endpoints.Add(new RunEndpoint
+                        {
+                            RunId = runId,
+                            SegmentId = selfSeg.SegmentId,
+                            EdgePos = edgePts[start],
+                            TangentOut = startTanOut,
+                            OutDir = startOut,
+                            WalkWidth = smoothedWidths[start],
+                            OutIsRightOfTangent = Vector3.Dot(Vector3.Cross(Vector3.up, startTanOut), startOut) > 0f,
+                            Used = false
+                        });
+                    }
+
+                    if (endTanOut.sqrMagnitude > 0.5f)
+                    {
+                        endpoints.Add(new RunEndpoint
+                        {
+                            RunId = runId,
+                            SegmentId = selfSeg.SegmentId,
+                            EdgePos = edgePts[end],
+                            TangentOut = endTanOut,
+                            OutDir = endOut,
+                            WalkWidth = smoothedWidths[end],
+                            OutIsRightOfTangent = Vector3.Dot(Vector3.Cross(Vector3.up, endTanOut), endOut) > 0f,
+                            Used = false
+                        });
+                    }
                 }
             }
         }
@@ -610,6 +690,387 @@ namespace Project.Editor
                 }
             }
             return inside;
+        }
+
+        private struct EndpointPair
+        {
+            public int A;
+            public int B;
+            public float Score;
+            public Vector3 P0, P1, P2, P3;
+            public Vector3 F0, F1;
+            public float H0, H1;
+        }
+
+        private static void ConnectEndpointsWithCubicBezier(
+            List<RunEndpoint> endpoints,
+            RoadNetworkData data,
+            List<VehicularRoadRef> vehicularRoads,
+            List<ObstacleFootprint> obstacles,
+            List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
+            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
+        {
+            const float minDist = 0.15f;
+            const float maxDist = 11.5f;
+            const float maxHandle = 8.5f;
+            const int bezierSegments = 8;
+
+            var candidates = new List<EndpointPair>();
+            int count = endpoints.Count;
+
+            // Spatial bucket grid (16m cells) so pairing stays fast even for dense Hanoi maps
+            const float cellSize = 16.0f;
+            var grid = new Dictionary<long, List<int>>();
+            long PackKey(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = endpoints[i].EdgePos;
+                long key = PackKey(Mathf.FloorToInt(p.x / cellSize), Mathf.FloorToInt(p.z / cellSize));
+                if (!grid.TryGetValue(key, out var list))
+                {
+                    list = new List<int>(8);
+                    grid[key] = list;
+                }
+                list.Add(i);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                var eA = endpoints[i];
+                if (!eA.OutIsRightOfTangent) continue; // Only iterate Right-sided anchors; pair with Left-sided partners
+
+                int cx0 = Mathf.FloorToInt(eA.EdgePos.x / cellSize);
+                int cz0 = Mathf.FloorToInt(eA.EdgePos.z / cellSize);
+
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (!grid.TryGetValue(PackKey(cx0 + dx, cz0 + dz), out var bucket)) continue;
+                        for (int bi = 0; bi < bucket.Count; bi++)
+                        {
+                            int j = bucket[bi];
+                            if (i == j) continue;
+                            var eB = endpoints[j];
+                            if (eB.OutIsRightOfTangent) continue;
+                            if (eA.RunId == eB.RunId) continue;
+
+                            Vector3 delta = eB.EdgePos - eA.EdgePos;
+                            delta.y = 0f;
+                            float dist = delta.magnitude;
+                            if (dist < minDist || dist > maxDist) continue;
+
+                            Vector3 f0 = eA.TangentOut;
+                            Vector3 f1 = -eB.TangentOut; // Points into B away from the corner
+                            float turnDot = Vector3.Dot(f0, f1);
+                            if (turnDot < -0.45f) continue; // Reject U-turns / anti-parallel wrong-side pairings
+
+                            float fwdProj = Vector3.Dot(delta, f0);
+                            float tgtProj = Vector3.Dot(delta, f1);
+                            if (fwdProj < -0.4f || tgtProj < -0.4f) continue;
+
+                            // For a right-side sidewalk turning around a block corner, the turn bends RIGHT (crossY <= 0)
+                            // or straight (turnDot > 0.78). Reject left-curving bridges that cut across the road mouth.
+                            float crossY = f0.x * f1.z - f0.z * f1.x;
+                            if (turnDot <= 0.78f && crossY > 0.20f) continue;
+
+                            // Also require the chord to move toward (not sharply away from) the sidewalk side
+                            float sideProj = Vector3.Dot(delta.normalized, eA.OutDir);
+                            if (turnDot <= 0.78f && sideProj < -0.25f) continue;
+
+                            // Compute cubic Bezier handles (circular arc factor k=0.55228 for corner ray intersection)
+                            float h0, h1;
+                            float denom = f0.x * f1.z - f0.z * f1.x;
+                            if (turnDot < 0.86f && Mathf.Abs(denom) > 0.12f)
+                            {
+                                float t0 = (delta.x * f1.z - delta.z * f1.x) / denom;
+                                float t1 = -(f0.x * delta.z - f0.z * delta.x) / denom;
+                                if (t0 <= 0.05f || t1 <= 0.05f || t0 > maxDist * 1.4f || t1 > maxDist * 1.4f)
+                                {
+                                    // Asymmetric/tight fallback
+                                    h0 = Mathf.Clamp(Mathf.Max(0.15f, fwdProj * 0.45f), 0.15f, Mathf.Min(maxHandle, dist * 0.65f));
+                                    h1 = Mathf.Clamp(Mathf.Max(0.15f, tgtProj * 0.45f), 0.15f, Mathf.Min(maxHandle, dist * 0.65f));
+                                }
+                                else
+                                {
+                                    const float arcKappa = 0.55228f;
+                                    h0 = Mathf.Clamp(t0 * arcKappa, 0.15f, Mathf.Min(maxHandle, t0 * 0.85f));
+                                    h1 = Mathf.Clamp(t1 * arcKappa, 0.15f, Mathf.Min(maxHandle, t1 * 0.85f));
+                                }
+                            }
+                            else
+                            {
+                                float h = Mathf.Clamp(dist * 0.35f, 0.15f, maxHandle);
+                                h0 = h;
+                                h1 = h;
+                            }
+
+                            Vector3 p0 = eA.EdgePos;
+                            Vector3 p3 = eB.EdgePos;
+                            Vector3 p1 = p0 + f0 * h0;
+                            Vector3 p2 = p3 - f1 * h1;
+
+                            // Reject curves whose interior cuts across any vehicular carriageway or water body
+                            bool hitsRoad = false;
+                            for (int s = 1; s <= 3; s++)
+                            {
+                                Vector3 sample = EvaluateCubicBezier(p0, p1, p2, p3, s * 0.25f);
+                                Vector2 s2 = new Vector2(sample.x, sample.z);
+                                if (IsPointOnVehicularRef(s2, -1L, vehicularRoads, -0.08f) ||
+                                    IsPointInsideWater(s2, data))
+                                {
+                                    hitsRoad = true;
+                                    break;
+                                }
+                            }
+                            if (hitsRoad) continue;
+
+                            // Slight preference for same-angle straight gaps and shorter distances
+                            float anglePenalty = (turnDot < 0.78f && crossY > 0.05f) ? 2.0f : 0f;
+                            candidates.Add(new EndpointPair
+                            {
+                                A = i,
+                                B = j,
+                                Score = dist + anglePenalty,
+                                P0 = p0, P1 = p1, P2 = p2, P3 = p3,
+                                F0 = f0, F1 = f1,
+                                H0 = h0, H1 = h1
+                            });
+                        }
+                    }
+                }
+            }
+
+            candidates.Sort((x, y) => x.Score.CompareTo(y.Score));
+
+            for (int c = 0; c < candidates.Count; c++)
+            {
+                var pair = candidates[c];
+                if (endpoints[pair.A].Used || endpoints[pair.B].Used) continue;
+
+                var eA = endpoints[pair.A];
+                var eB = endpoints[pair.B];
+                eA.Used = true;
+                eB.Used = true;
+                endpoints[pair.A] = eA;
+                endpoints[pair.B] = eB;
+
+                SweepCornerBezier(
+                    pair, eA, eB, bezierSegments, obstacles, vehicularRoads,
+                    kerbVerts, kerbNorms, kerbUvs, kerbTris,
+                    walkVerts, walkNorms, walkUvs, walkTris);
+            }
+        }
+
+        private static void SweepCornerBezier(
+            EndpointPair pair,
+            RunEndpoint eA,
+            RunEndpoint eB,
+            int segments,
+            List<ObstacleFootprint> obstacles,
+            List<VehicularRoadRef> vehicularRoads,
+            List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
+            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
+        {
+            int n = segments + 1;
+            var innerPts = new Vector3[n];
+            var outDirs = new Vector3[n];
+            var kerbInnerOut = new Vector3[n];
+            var walkOuterPts = new Vector3[n];
+
+            Vector3 o0 = eA.EdgePos + eA.OutDir * (KerbWidth + eA.WalkWidth);
+            Vector3 o3 = eB.EdgePos + eB.OutDir * (KerbWidth + eB.WalkWidth);
+            float avgWalkW = (eA.WalkWidth + eB.WalkWidth) * 0.5f;
+
+            float turnDot = Vector3.Dot(pair.F0, pair.F1);
+            float outerH0 = Mathf.Max(0.05f, pair.H0 - (turnDot < 0.78f ? avgWalkW * 0.65f : 0f));
+            float outerH1 = Mathf.Max(0.05f, pair.H1 - (turnDot < 0.78f ? avgWalkW * 0.65f : 0f));
+            Vector3 o1 = o0 + pair.F0 * outerH0;
+            Vector3 o2 = o3 - pair.F1 * outerH1;
+            bool outerPinched = Vector3.Dot(o3 - o0, pair.F0) < -0.1f && Vector3.Dot(o3 - o0, pair.F1) < -0.1f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)segments;
+                Vector3 p = EvaluateCubicBezier(pair.P0, pair.P1, pair.P2, pair.P3, t);
+                p.y = 0f;
+                innerPts[i] = p;
+
+                Vector3 tan = EvaluateCubicBezierTangent(pair.P0, pair.P1, pair.P2, pair.P3, t);
+                tan = FlattenNormalize(tan);
+                if (tan.sqrMagnitude < 0.5f)
+                {
+                    tan = FlattenNormalize(Vector3.Lerp(pair.F0, pair.F1, t));
+                }
+                if (i == 0) tan = pair.F0;
+                else if (i == n - 1) tan = pair.F1;
+
+                // Because A has OutIsRightOfTangent == true, outward normal stays strictly to the RIGHT of tan
+                Vector3 outDir = FlattenNormalize(Vector3.Cross(Vector3.up, tan));
+                outDirs[i] = outDir;
+
+                Vector3 kOut = p + outDir * KerbWidth + Vector3.up * KerbHeight;
+                kerbInnerOut[i] = kOut;
+
+                Vector3 rawOuter;
+                if (i == 0)
+                {
+                    rawOuter = o0;
+                }
+                else if (i == n - 1)
+                {
+                    rawOuter = o3;
+                }
+                else if (outerPinched)
+                {
+                    // Sharp convex corner where the outer sidewalk edge converges to a clean rounded apron apex
+                    rawOuter = Vector3.Lerp(o0, o3, 0.5f);
+                }
+                else
+                {
+                    rawOuter = EvaluateCubicBezier(o0, o1, o2, o3, t);
+                }
+                rawOuter.y = 0f;
+
+                // Clamp outer edge against buildings & vehicular roads, and prevent folding past KerbWidth
+                Vector3 offsetVec = rawOuter - (p + outDir * KerbWidth);
+                offsetVec.y = 0f;
+                float projOut = Vector3.Dot(offsetVec, outDir);
+                if (projOut < 0.05f)
+                {
+                    rawOuter = p + outDir * (KerbWidth + 0.05f);
+                }
+                else if (i > 0 && i < n - 1)
+                {
+                    Vector2 rayOrig = new Vector2(p.x + outDir.x * KerbWidth, p.z + outDir.z * KerbWidth);
+                    Vector2 rayDir = new Vector2(offsetVec.x, offsetVec.z).normalized;
+                    float distOut = offsetVec.magnitude;
+                    float safeDist = ComputeMaxClearanceToObstacles(rayOrig, rayDir, distOut, obstacles, 0.05f);
+                    safeDist = Mathf.Min(safeDist, ComputeMaxClearanceToVehicularRoads(rayOrig, rayDir, safeDist, -1L, vehicularRoads, 0.12f));
+                    rawOuter = new Vector3(rayOrig.x + rayDir.x * safeDist, 0f, rayOrig.y + rayDir.y * safeDist);
+                }
+
+                walkOuterPts[i] = rawOuter + Vector3.up * KerbHeight;
+            }
+
+            float kerbArc01 = Vector2.Distance(KerbProfile[0], KerbProfile[1]) / 0.5f;
+            float kerbArc12 = Vector2.Distance(KerbProfile[1], KerbProfile[2]) / 0.5f;
+            float dist = 0f;
+
+            for (int i = 0; i < segments; i++)
+            {
+                Vector3 p0 = innerPts[i];
+                Vector3 p1 = innerPts[i + 1];
+                Vector3 d0 = outDirs[i];
+                Vector3 d1 = outDirs[i + 1];
+                float segLen = Vector3.Distance(p0, p1);
+                if (segLen < 0.02f) continue;
+
+                float u0 = dist / 2.0f;
+                float u1 = (dist + segLen) / 2.0f;
+                dist += segLen;
+
+                // Kerb slope + top (flip = false because outDir is RIGHT of tan)
+                AddProfileQuad(
+                    p0 + d0 * KerbProfile[0].x + Vector3.up * KerbProfile[0].y,
+                    p0 + d0 * KerbProfile[1].x + Vector3.up * KerbProfile[1].y,
+                    p1 + d1 * KerbProfile[0].x + Vector3.up * KerbProfile[0].y,
+                    p1 + d1 * KerbProfile[1].x + Vector3.up * KerbProfile[1].y,
+                    u0, u1, 0f, kerbArc01, flip: false,
+                    kerbVerts, kerbNorms, kerbUvs, kerbTris);
+
+                AddProfileQuad(
+                    p0 + d0 * KerbProfile[1].x + Vector3.up * KerbProfile[1].y,
+                    p0 + d0 * KerbProfile[2].x + Vector3.up * KerbProfile[2].y,
+                    p1 + d1 * KerbProfile[1].x + Vector3.up * KerbProfile[1].y,
+                    p1 + d1 * KerbProfile[2].x + Vector3.up * KerbProfile[2].y,
+                    u0, u1, kerbArc01, kerbArc01 + kerbArc12, flip: false,
+                    kerbVerts, kerbNorms, kerbUvs, kerbTris);
+
+                // Sidewalk top apron
+                AddWorldUvQuad(kerbInnerOut[i], walkOuterPts[i], kerbInnerOut[i + 1], walkOuterPts[i + 1], flip: false, walkVerts, walkNorms, walkUvs, walkTris);
+
+                // Outer skirt
+                Vector3 s0Bot = new Vector3(walkOuterPts[i].x, 0f, walkOuterPts[i].z);
+                Vector3 s1Bot = new Vector3(walkOuterPts[i + 1].x, 0f, walkOuterPts[i + 1].z);
+                AddWorldUvQuad(walkOuterPts[i], s0Bot, walkOuterPts[i + 1], s1Bot, flip: false, walkVerts, walkNorms, walkUvs, walkTris);
+            }
+        }
+
+        private static void CapOpenEndpoints(
+            List<RunEndpoint> endpoints,
+            List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
+            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
+        {
+            for (int i = 0; i < endpoints.Count; i++)
+            {
+                var e = endpoints[i];
+                if (e.Used) continue;
+
+                Vector3 n = e.TangentOut;
+                Vector3 b0 = e.EdgePos;
+                Vector3 b1 = e.EdgePos + e.OutDir * KerbWidth;
+                Vector3 t0 = e.EdgePos + e.OutDir * KerbSlopeRun + Vector3.up * KerbHeight;
+                Vector3 t1 = b1 + Vector3.up * KerbHeight;
+
+                // End-cap triangle strip on kerb profile
+                AddCapQuad(b0, b1, t0, t1, n, kerbVerts, kerbNorms, kerbUvs, kerbTris);
+
+                // End-cap on sidewalk cross-section
+                Vector3 wInBot = b1;
+                Vector3 wOutBot = e.EdgePos + e.OutDir * (KerbWidth + e.WalkWidth);
+                Vector3 wInTop = t1;
+                Vector3 wOutTop = wOutBot + Vector3.up * KerbHeight;
+                AddCapQuad(wInBot, wOutBot, wInTop, wOutTop, n, walkVerts, walkNorms, walkUvs, walkTris);
+            }
+        }
+
+        private static void AddCapQuad(
+            Vector3 bl, Vector3 br, Vector3 tl, Vector3 tr, Vector3 normal,
+            List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris)
+        {
+            int idx = verts.Count;
+            verts.Add(bl); verts.Add(br); verts.Add(tl); verts.Add(tr);
+            norms.Add(normal); norms.Add(normal); norms.Add(normal); norms.Add(normal);
+            uvs.Add(new Vector2(0f, 0f)); uvs.Add(new Vector2(1f, 0f));
+            uvs.Add(new Vector2(0f, 0.22f)); uvs.Add(new Vector2(1f, 0.22f));
+
+            bool flip = Vector3.Dot(Vector3.Cross(tl - bl, br - bl), normal) < 0f;
+            if (flip)
+            {
+                tris.Add(idx + 0); tris.Add(idx + 1); tris.Add(idx + 2);
+                tris.Add(idx + 1); tris.Add(idx + 3); tris.Add(idx + 2);
+            }
+            else
+            {
+                tris.Add(idx + 0); tris.Add(idx + 2); tris.Add(idx + 1);
+                tris.Add(idx + 1); tris.Add(idx + 2); tris.Add(idx + 3);
+            }
+        }
+
+        private static Vector3 EvaluateCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+        {
+            float u = 1f - t;
+            return (u * u * u) * p0
+                 + (3f * u * u * t) * p1
+                 + (3f * u * t * t) * p2
+                 + (t * t * t) * p3;
+        }
+
+        private static Vector3 EvaluateCubicBezierTangent(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+        {
+            float u = 1f - t;
+            return 3f * u * u * (p1 - p0)
+                 + 6f * u * t * (p2 - p1)
+                 + 3f * t * t * (p3 - p2);
+        }
+
+        private static Vector3 FlattenNormalize(Vector3 v)
+        {
+            v.y = 0f;
+            float sq = v.sqrMagnitude;
+            return sq > 1e-6f ? v / Mathf.Sqrt(sq) : Vector3.zero;
         }
 
         private static void SweepRun(
