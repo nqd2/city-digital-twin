@@ -911,5 +911,119 @@ namespace Project.Tests.EditMode
                     "Vehicles must traverse from outer entry boundary to outer exit boundary and complete trips.");
             }
         }
+
+        [Test]
+        public void ZeroMarginFourWayCrossroad_RightTurnsNeverSpin270Degrees()
+        {
+            // Mimics real OSM geometry where all 4 arms meet directly at the junction node (0,0,0) with zero pre-setback.
+            var builder = new TrafficMapBuilder();
+            var center = builder.AddJunction(1UL, Vector3.zero, TrafficControlKind.None, 0f);
+
+            builder.AddRoadSegment(new Vector3(-60f, 0f, 0f), Vector3.zero, 1, 1, out var westIn, out var westOut, 3.2f, 12f, TrafficRoadClass.Residential, idPrefix: "w");
+            builder.AddRoadSegment(Vector3.zero, new Vector3(60f, 0f, 0f), 1, 1, out var eastOut, out var eastIn, 3.2f, 12f, TrafficRoadClass.Residential, idPrefix: "e");
+            builder.AddRoadSegment(new Vector3(0f, 0f, -60f), Vector3.zero, 1, 1, out var southIn, out var southOut, 3.2f, 12f, TrafficRoadClass.Residential, idPrefix: "s");
+            builder.AddRoadSegment(Vector3.zero, new Vector3(0f, 0f, 60f), 1, 1, out var northOut, out var northIn, 3.2f, 12f, TrafficRoadClass.Residential, idPrefix: "n");
+
+            builder.ConnectLanes(center, westIn[0], eastOut[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(center, westIn[0], northOut[0], TrafficTurnDirection.Left);
+            builder.ConnectLanes(center, westIn[0], southOut[0], TrafficTurnDirection.Right);
+
+            builder.ConnectLanes(center, eastIn[0], westOut[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(center, eastIn[0], southOut[0], TrafficTurnDirection.Left);
+            builder.ConnectLanes(center, eastIn[0], northOut[0], TrafficTurnDirection.Right);
+
+            builder.ConnectLanes(center, southIn[0], northOut[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(center, southIn[0], westOut[0], TrafficTurnDirection.Left);
+            builder.ConnectLanes(center, southIn[0], eastOut[0], TrafficTurnDirection.Right);
+
+            builder.ConnectLanes(center, northIn[0], southOut[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(center, northIn[0], eastOut[0], TrafficTurnDirection.Left);
+            builder.ConnectLanes(center, northIn[0], westOut[0], TrafficTurnDirection.Right);
+
+            TrafficMapDescriptor desc = builder.Build();
+            var cfg = TrafficConfig.Default;
+            cfg.EnableDynamicLaneSelection = false;
+
+            using (var engine = new TrafficSimulationEngine(desc, 0, 12f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            {
+                TrafficGraphData graph = engine.Graph;
+                int rightTurnCount = 0;
+                int southToEastFrom = -1;
+                int southToEastTo = -1;
+
+                for (int t = 0; t < graph.Transitions.Length; t++)
+                {
+                    LaneTransition tr = graph.Transitions[t];
+                    if (tr.TurnType != (byte)TurnKind.Right) continue;
+                    rightTurnCount++;
+
+                    LaneData src = graph.Lanes[tr.FromLaneIndex];
+                    LaneData dst = graph.Lanes[tr.ToLaneIndex];
+                    float3 f0 = math.normalizesafe(new float3(src.ExitForward.x, 0f, src.ExitForward.z));
+                    float3 f1 = math.normalizesafe(new float3(dst.EntryForward.x, 0f, dst.EntryForward.z));
+
+                    float cumAbsDeg = 0f;
+                    float signedDeg = 0f;
+                    float3 prev = f0;
+                    for (int p = 0; p < tr.CurvePointCount - 1; p++)
+                    {
+                        float3 seg = graph.TransitionCurvePoints[tr.CurvePointStart + p + 1] - graph.TransitionCurvePoints[tr.CurvePointStart + p];
+                        seg.y = 0f;
+                        if (math.lengthsq(seg) < 1e-4f) continue;
+                        float3 dir = math.normalize(seg);
+                        float d = math.degrees(math.atan2(prev.x * dir.z - prev.z * dir.x, math.clamp(math.dot(prev, dir), -1f, 1f)));
+                        cumAbsDeg += math.abs(d);
+                        signedDeg += d;
+                        prev = dir;
+                    }
+                    float endD = math.degrees(math.atan2(prev.x * f1.z - prev.z * f1.x, math.clamp(math.dot(prev, f1), -1f, 1f)));
+                    cumAbsDeg += math.abs(endD);
+                    signedDeg += endD;
+
+                    Assert.Less(cumAbsDeg, 125f, $"Right turn transition {t} looped (cumAbsDeg={cumAbsDeg:F1}).");
+                    Assert.Less(signedDeg, -60f, $"Right turn transition {t} rotated wrong direction (signedDeg={signedDeg:F1}).");
+                    Assert.Greater(signedDeg, -120f, $"Right turn transition {t} over-rotated (signedDeg={signedDeg:F1}).");
+
+                    if (f0.z > 0.9f && f1.x > 0.9f)
+                    {
+                        southToEastFrom = tr.FromLaneIndex;
+                        southToEastTo = tr.ToLaneIndex;
+                    }
+                }
+
+                Assert.AreEqual(4, rightTurnCount, "4-way crossroad must have 4 right-turn transitions.");
+                Assert.GreaterOrEqual(southToEastFrom, 0);
+
+                // Drive a real vehicle through the South->East right turn and verify live heading never spins CCW
+                int veh = engine.SpawnVehicleManual(VehicleType.Car, southToEastFrom, 45f, 6f, 0, southToEastTo, computeAStarRoute: false);
+                engine.AssignRouteManual(veh, southToEastFrom, southToEastTo);
+
+                float3 prevFwd = math.normalizesafe(new float3(engine.State.Kinematics[veh].Forward.x, 0f, engine.State.Kinematics[veh].Forward.z));
+                float liveCumAbs = 0f;
+                float liveSigned = 0f;
+                bool enteredTarget = false;
+
+                for (int step = 0; step < 180; step++)
+                {
+                    engine.Step(1f / 30f);
+                    if (engine.State.Active[veh] == 0) break;
+                    var kin = engine.State.Kinematics[veh];
+                    float3 curFwd = math.normalizesafe(new float3(kin.Forward.x, 0f, kin.Forward.z));
+                    float d = math.degrees(math.atan2(prevFwd.x * curFwd.z - prevFwd.z * curFwd.x, math.clamp(math.dot(prevFwd, curFwd), -1f, 1f)));
+                    liveCumAbs += math.abs(d);
+                    liveSigned += d;
+                    prevFwd = curFwd;
+                    if (kin.LaneIndex == southToEastTo && kin.TransitionIndex < 0 && kin.DistanceAlongLane > 3f)
+                    {
+                        enteredTarget = true;
+                        break;
+                    }
+                }
+
+                Assert.IsTrue(enteredTarget, "Vehicle must complete the South->East right turn.");
+                Assert.Less(liveCumAbs, 120f, $"Vehicle spun excessively on right turn (liveCumAbs={liveCumAbs:F1}deg).");
+                Assert.Less(liveSigned, -70f, $"Vehicle rotated wrong way on right turn (liveSigned={liveSigned:F1}deg).");
+            }
+        }
     }
 }

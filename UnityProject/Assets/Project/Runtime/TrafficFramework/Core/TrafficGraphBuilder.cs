@@ -13,8 +13,6 @@ namespace Project.Traffic.Framework
     /// </summary>
     public static class TrafficGraphBuilder
     {
-        private const int DefaultCurveSamples = 7;
-
         public static bool IsNonVehicularRoadClass(TrafficRoadClass rc)
         {
             return rc == TrafficRoadClass.Footway ||
@@ -168,14 +166,14 @@ namespace Project.Traffic.Framework
 
                 // Sort lanes geometrically from left to right relative to travel forward direction
                 var refLane = mapDescriptor.Lanes[group[0]];
-                float3 fwd = NormalizeXZ(ResolveEntryForward(refLane));
+                float3 fwd = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveEntryForward(refLane));
                 float3 rightAxis = new float3(fwd.z, 0f, -fwd.x); // Unity left-handed Y-up: cross(up, fwd) = (fwd.z, 0, -fwd.x)
-                float3 origin = ResolveEntryPosition(refLane);
+                float3 origin = TrafficGeometryMath.ResolveEntryPosition(refLane);
 
                 group.Sort((a, b) =>
                 {
-                    float projA = math.dot(ResolveEntryPosition(mapDescriptor.Lanes[a]) - origin, rightAxis);
-                    float projB = math.dot(ResolveEntryPosition(mapDescriptor.Lanes[b]) - origin, rightAxis);
+                    float projA = math.dot(TrafficGeometryMath.ResolveEntryPosition(mapDescriptor.Lanes[a]) - origin, rightAxis);
+                    float projB = math.dot(TrafficGeometryMath.ResolveEntryPosition(mapDescriptor.Lanes[b]) - origin, rightAxis);
                     int cmp = projA.CompareTo(projB);
                     return cmp != 0 ? cmp : mapDescriptor.Lanes[a].RelativeLaneIndex.CompareTo(mapDescriptor.Lanes[b].RelativeLaneIndex);
                 });
@@ -237,7 +235,7 @@ namespace Project.Traffic.Framework
                 for (int k = 0; k < inc.Count; k++)
                 {
                     int lIdx = inc[k];
-                    float3 dir = NormalizeXZ(ResolveExitForward(mapDescriptor.Lanes[lIdx]));
+                    float3 dir = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveExitForward(mapDescriptor.Lanes[lIdx]));
                     float angle = math.atan2(dir.z, dir.x); // [-PI, PI]
                     // Fold opposite directions onto the same axis [0, PI)
                     float axisAngle = angle < 0f ? angle + math.PI : angle;
@@ -247,7 +245,7 @@ namespace Project.Traffic.Framework
                     float bestDiff = math.radians(38f);
                     for (int g = 0; g < axisAngles.Count; g++)
                     {
-                        float diff = AngularDiffModPi(axisAngle, axisAngles[g]);
+                        float diff = TrafficGeometryMath.AngularDiffModPi(axisAngle, axisAngles[g]);
                         if (diff < bestDiff)
                         {
                             bestDiff = diff;
@@ -268,7 +266,7 @@ namespace Project.Traffic.Framework
                             float minD = float.MaxValue;
                             for (int g = 0; g < axisAngles.Count; g++)
                             {
-                                float diff = AngularDiffModPi(axisAngle, axisAngles[g]);
+                                float diff = TrafficGeometryMath.AngularDiffModPi(axisAngle, axisAngles[g]);
                                 if (diff < minD)
                                 {
                                     minD = diff;
@@ -327,7 +325,9 @@ namespace Project.Traffic.Framework
                 }
                 else
                 {
-                    rawLaneLengths[i] = math.max(0.1f, math.distance(ResolveEntryPosition(l), ResolveExitPosition(l)));
+                    rawLaneLengths[i] = math.max(0.1f, math.distance(
+                        TrafficGeometryMath.ResolveEntryPosition(l),
+                        TrafficGeometryMath.ResolveExitPosition(l)));
                 }
             }
 
@@ -359,8 +359,8 @@ namespace Project.Traffic.Framework
                 }
                 else
                 {
-                    float3 p0 = ResolveEntryPosition(srcLane);
-                    float3 p1 = ResolveExitPosition(srcLane);
+                    float3 p0 = TrafficGeometryMath.ResolveEntryPosition(srcLane);
+                    float3 p1 = TrafficGeometryMath.ResolveExitPosition(srcLane);
                     float d = math.max(0.1f, math.distance(p0, p1));
                     tempPts.Add(p0);
                     tempCum.Add(0f);
@@ -371,45 +371,41 @@ namespace Project.Traffic.Framework
 
                 float tailTrim = 0f;
                 float headTrim = 0f;
-                if (!laneIsNonVehicular[i] && rawLen > 6.0f)
+                if (!laneIsNonVehicular[i] && rawLen > 2.5f)
                 {
-                    float3 rawExitFwd = NormalizeXZ(ResolveExitForward(srcLane));
+                    float3 rawExitPos = tempPts[tempPts.Count - 1];
+                    float3 rawExitFwd = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveExitForward(srcLane));
                     if (laneToDownstreamJunc.TryGetValue(i, out int djTrim) && djTrim >= 0 && djTrim < juncCount)
                     {
-                        bool continuesStraight = HasAlignedLaneAtJunction(
-                            i, rawExitFwd, djTrim, checkOutgoing: true,
+                        tailTrim = TrafficJunctionAnalyzer.ComputeJunctionSetback(
+                            i, rawExitPos, rawExitFwd, isTailTrim: true, djTrim,
                             mapDescriptor, laneIsNonVehicular, junctionIncomingList, junctionOutgoingList);
-                        float crossHalf = ComputePerpendicularCrossHalfWidth(
-                            i, rawExitFwd, rawLen, continuesStraight, djTrim,
-                            mapDescriptor, laneIsNonVehicular, laneGroupCount, rawLaneLengths,
-                            junctionIncomingList, junctionOutgoingList);
-                        if (crossHalf > 0f)
-                        {
-                            tailTrim = math.min(rawLen - 4.0f, crossHalf + 0.5f);
-                        }
                     }
 
-                    float remainingAfterTail = rawLen - tailTrim;
-                    if (remainingAfterTail > 10.0f && laneToUpstreamJunc.TryGetValue(i, out int ujTrim) && ujTrim >= 0 && ujTrim < juncCount)
+                    float3 rawEntryPos = tempPts[0];
+                    float3 rawEntryFwd = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveEntryForward(srcLane));
+                    if (laneToUpstreamJunc.TryGetValue(i, out int ujTrim) && ujTrim >= 0 && ujTrim < juncCount)
                     {
-                        float3 rawEntryFwd = NormalizeXZ(ResolveEntryForward(srcLane));
-                        bool continuesStraight = HasAlignedLaneAtJunction(
-                            i, rawEntryFwd, ujTrim, checkOutgoing: false,
+                        headTrim = TrafficJunctionAnalyzer.ComputeJunctionSetback(
+                            i, rawEntryPos, rawEntryFwd, isTailTrim: false, ujTrim,
                             mapDescriptor, laneIsNonVehicular, junctionIncomingList, junctionOutgoingList);
-                        float upCrossHalf = ComputePerpendicularCrossHalfWidth(
-                            i, rawEntryFwd, rawLen, continuesStraight, ujTrim,
-                            mapDescriptor, laneIsNonVehicular, laneGroupCount, rawLaneLengths,
-                            junctionIncomingList, junctionOutgoingList);
-                        if (upCrossHalf > 0f)
-                        {
-                            headTrim = math.min(remainingAfterTail - 6.0f, upCrossHalf + 0.5f);
-                        }
+                    }
+
+                    // Proportionally cap combined trim so short segments always preserve usable length
+                    float minKeepLen = math.min(rawLen * 0.35f, 3.0f);
+                    float maxTotalTrim = math.max(0f, rawLen - minKeepLen);
+                    float totalTrim = tailTrim + headTrim;
+                    if (totalTrim > maxTotalTrim && totalTrim > 1e-4f)
+                    {
+                        float scale = maxTotalTrim / totalTrim;
+                        tailTrim *= scale;
+                        headTrim *= scale;
                     }
                 }
 
                 if (tailTrim > 0.25f || headTrim > 0.25f)
                 {
-                    AppendTrimmedPolyline(
+                    TrafficGeometryMath.AppendTrimmedPolyline(
                         tempPts, tempCum, headTrim, rawLen - tailTrim,
                         allCenterlinePts, allCenterlineCum,
                         out laneCenterCount[i], out laneActualLength[i],
@@ -427,8 +423,8 @@ namespace Project.Traffic.Framework
                     laneActualLength[i] = rawLen;
                     effectiveEntryPos[i] = tempPts[0];
                     effectiveExitPos[i] = tempPts[tempPts.Count - 1];
-                    effectiveEntryFwd[i] = NormalizeXZ(ResolveEntryForward(srcLane));
-                    effectiveExitFwd[i] = NormalizeXZ(ResolveExitForward(srcLane));
+                    effectiveEntryFwd[i] = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveEntryForward(srcLane));
+                    effectiveExitFwd[i] = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveExitForward(srcLane));
                 }
             }
 
@@ -514,13 +510,13 @@ namespace Project.Traffic.Framework
                             continue;
 
                         // Enforce turn restrictions (segment/junction IDs and OSM way/node IDs)
-                        if (IsTransitionBanned(
+                        if (TrafficJunctionAnalyzer.IsTransitionBanned(
                                 srcLane.ParentSegmentId, viaJunctionId, dstLane.ParentSegmentId,
                                 srcLane.OsmWayId, viaNodeId, dstLane.OsmWayId,
                                 mapDescriptor.Restrictions))
                             continue;
 
-                        TurnKind turnKind = ClassifyTurn(srcLane, dstLane, conn);
+                        TurnKind turnKind = TrafficJunctionAnalyzer.ClassifyTurn(srcLane, dstLane, conn);
                         float3 dstEntryPos = effectiveEntryPos[targetIdx];
                         float3 dstEntryFwd = effectiveEntryFwd[targetIdx];
                         float headingDot = math.dot(srcExitFwd, dstEntryFwd);
@@ -650,14 +646,14 @@ namespace Project.Traffic.Framework
                         var cand = accepted[c];
 
                         int curveStart = allCurvePts.Count;
-                        float curveLen = AppendTransitionCurve(
+                        float curveLen = TrafficGeometryMath.AppendTransitionCurve(
                             effectiveExitPos[i], effectiveExitFwd[i],
                             effectiveEntryPos[cand.targetIdx], effectiveEntryFwd[cand.targetIdx],
                             cand.conn, allCurvePts, allCurveCum);
                         int curveCount = allCurvePts.Count - curveStart;
 
                         bool isRoundabout = srcLane.IsRoundabout || (srcSeg != null && srcSeg.IsRoundabout);
-                        byte priorityRank = ComputePriorityRank(
+                        byte priorityRank = TrafficJunctionAnalyzer.ComputePriorityRank(
                             srcSeg, isRoundabout,
                             downstreamJunc >= 0 ? mapDescriptor.Junctions[downstreamJunc] : null,
                             cand.turnKind);
@@ -692,40 +688,7 @@ namespace Project.Traffic.Framework
             }
 
             // 5. Precompute 2D ConflictMask between transitions within each junction
-            for (int j = 0; j < juncCount; j++)
-            {
-                var transIndices = juncTransLists[j];
-                int n = math.min(transIndices.Count, 64);
-                for (int a = 0; a < n; a++)
-                {
-                    int idxA = transIndices[a];
-                    var tA = allTransitions[idxA];
-
-                    for (int b = a + 1; b < n; b++)
-                    {
-                        int idxB = transIndices[b];
-                        var tB = allTransitions[idxB];
-
-                        // Same incoming lane never conflicts with itself (vehicles are already ordered sequentially)
-                        if (tA.FromLaneIndex == tB.FromLaneIndex)
-                            continue;
-
-                        bool conflicts = (tA.ToLaneIndex == tB.ToLaneIndex) ||
-                                         CurvesIntersectXZ(
-                                             allCurvePts, tA.CurvePointStart, tA.CurvePointCount,
-                                             allCurvePts, tB.CurvePointStart, tB.CurvePointCount);
-
-                        if (conflicts)
-                        {
-                            tA.ConflictMask |= (1UL << b);
-                            tB.ConflictMask |= (1UL << a);
-                            allTransitions[idxB] = tB;
-                        }
-                    }
-
-                    allTransitions[idxA] = tA;
-                }
-            }
+            TrafficJunctionAnalyzer.PopulateConflictMasks(juncCount, juncTransLists, allTransitions, allCurvePts);
 
             // 6. Populate unmanaged TrafficGraphData arrays
             var graph = new TrafficGraphData
@@ -1108,550 +1071,6 @@ namespace Project.Traffic.Framework
             for (int i = 0; i < coreDrivable.Count; i++) graph.CoreDrivableLanes[i] = coreDrivable[i];
 
             return graph;
-        }
-
-        private static bool IsTransitionBanned(
-            long fromSegmentId,
-            ulong viaJunctionId,
-            long toSegmentId,
-            ulong fromWayId,
-            ulong viaNodeId,
-            ulong toWayId,
-            List<TrafficTurnRestrictionDescriptor> restrictions)
-        {
-            if (restrictions == null || restrictions.Count == 0) return false;
-
-            for (int i = 0; i < restrictions.Count; i++)
-            {
-                var r = restrictions[i];
-                if (r == null) continue;
-
-                if (!r.IsProhibitory && !r.IsMandatory) continue;
-                bool isBanned = r.IsProhibitory;
-
-                // Segment/Junction-based restriction matching (standalone maps)
-                if (r.FromSegmentId != 0L && r.FromSegmentId == fromSegmentId)
-                {
-                    if (viaJunctionId != 0UL && r.ViaJunctionId != 0UL && r.ViaJunctionId != viaJunctionId)
-                        continue;
-
-                    if (isBanned)
-                    {
-                        if (r.ToSegmentId == toSegmentId) return true;
-                    }
-                    else
-                    {
-                        if (r.ToSegmentId != toSegmentId) return true;
-                    }
-                    continue;
-                }
-
-                // OSM way/node-based restriction matching (OSM map adapters)
-                if (r.FromOsmWayId != 0UL && r.FromOsmWayId == fromWayId)
-                {
-                    if (viaNodeId != 0UL && r.ViaOsmNodeId != 0UL && r.ViaOsmNodeId != viaNodeId)
-                        continue;
-
-                    if (isBanned)
-                    {
-                        if (r.ToOsmWayId == toWayId) return true;
-                    }
-                    else
-                    {
-                        if (r.ToOsmWayId != toWayId) return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static TurnKind ClassifyTurn(TrafficLaneDescriptor src, TrafficLaneDescriptor dst, TrafficTurnConnectionDescriptor conn)
-        {
-            if (conn != null)
-            {
-                switch (conn.TurnDirection)
-                {
-                    case TrafficTurnDirection.UTurn:
-                        return TurnKind.UTurn;
-                    case TrafficTurnDirection.Left:
-                    case TrafficTurnDirection.SlightLeft:
-                        return TurnKind.Left;
-                    case TrafficTurnDirection.Right:
-                    case TrafficTurnDirection.SlightRight:
-                        return TurnKind.Right;
-                    case TrafficTurnDirection.Straight:
-                        return TurnKind.Straight;
-                }
-            }
-
-            float3 f0 = NormalizeXZ(ResolveExitForward(src));
-            float3 f1 = NormalizeXZ(ResolveEntryForward(dst));
-            float dot = math.clamp(math.dot(f0, f1), -1f, 1f);
-            float crossY = f0.x * f1.z - f0.z * f1.x; // > 0 => turning left in Unity (X east, Z north)
-
-            if (dot < -0.75f) return TurnKind.UTurn;
-            if (dot > 0.78f) return TurnKind.Straight;
-            return crossY > 0f ? TurnKind.Left : TurnKind.Right;
-        }
-
-        private static byte ComputePriorityRank(
-            TrafficSegmentDescriptor srcSeg,
-            bool isRoundabout,
-            TrafficJunctionDescriptor junc,
-            TurnKind turnKind)
-        {
-            if (isRoundabout)
-                return 3; // Circulating roundabout traffic has highest priority
-
-            if (junc != null && (junc.ControlKind == TrafficControlKind.Yield || junc.ControlKind == TrafficControlKind.Stop))
-                return 0;
-
-            int classBonus = 0;
-            if (srcSeg != null)
-            {
-                if (srcSeg.RoadClass == TrafficRoadClass.Motorway ||
-                    srcSeg.RoadClass == TrafficRoadClass.Trunk ||
-                    srcSeg.RoadClass == TrafficRoadClass.Primary)
-                {
-                    classBonus = 1;
-                }
-            }
-
-            if (turnKind == TurnKind.Straight || turnKind == TurnKind.Right)
-                return (byte)(2 + classBonus);
-
-            return (byte)(1 + classBonus); // Left turn / U-turn yields to oncoming straight
-        }
-
-        private static bool HasAlignedLaneAtJunction(
-            int laneIdx,
-            float3 laneFwd,
-            int junctionIdx,
-            bool checkOutgoing,
-            TrafficMapDescriptor mapDescriptor,
-            bool[] laneIsNonVehicular,
-            List<int>[] junctionIncomingList,
-            List<int>[] junctionOutgoingList)
-        {
-            var list = checkOutgoing ? junctionOutgoingList[junctionIdx] : junctionIncomingList[junctionIdx];
-            for (int k = 0; k < list.Count; k++)
-            {
-                int otherIdx = list[k];
-                if (otherIdx == laneIdx || laneIsNonVehicular[otherIdx]) continue;
-                var otherLane = mapDescriptor.Lanes[otherIdx];
-                float3 otherFwd = NormalizeXZ(checkOutgoing ? ResolveEntryForward(otherLane) : ResolveExitForward(otherLane));
-                if (math.dot(laneFwd, otherFwd) > 0.78f)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static float ComputePerpendicularCrossHalfWidth(
-            int laneIdx,
-            float3 laneFwd,
-            float myRawLen,
-            bool continuesStraightThrough,
-            int junctionIdx,
-            TrafficMapDescriptor mapDescriptor,
-            bool[] laneIsNonVehicular,
-            int[] laneGroupCount,
-            float[] rawLaneLengths,
-            List<int>[] junctionIncomingList,
-            List<int>[] junctionOutgoingList)
-        {
-            float maxHalfWidth = 0f;
-            int myGroupCount = laneGroupCount[laneIdx];
-
-            var inc = junctionIncomingList[junctionIdx];
-            for (int k = 0; k < inc.Count; k++)
-            {
-                int otherIdx = inc[k];
-                if (otherIdx == laneIdx || laneIsNonVehicular[otherIdx]) continue;
-                int otherGroup = laneGroupCount[otherIdx];
-                if (otherGroup < 2) continue;
-
-                bool canTrimAgainst = (myGroupCount < otherGroup) ||
-                                      (!continuesStraightThrough && myRawLen < 60.0f) ||
-                                      (!continuesStraightThrough && myRawLen < 48.0f && rawLaneLengths[otherIdx] > myRawLen * 1.15f);
-                if (!canTrimAgainst) continue;
-
-                var otherLane = mapDescriptor.Lanes[otherIdx];
-                float3 otherFwd = NormalizeXZ(ResolveExitForward(otherLane));
-                float maxAbsDot = (myGroupCount == 1 && otherGroup >= 3) ? 0.85f : 0.5f;
-                if (math.abs(math.dot(laneFwd, otherFwd)) >= maxAbsDot) continue;
-
-                float laneW = otherLane.Width > 0.5f ? math.clamp(otherLane.Width, 2.2f, 4.5f) : 3.2f;
-                float halfW = otherGroup * laneW * 0.5f;
-                if (halfW > maxHalfWidth) maxHalfWidth = halfW;
-            }
-
-            var outg = junctionOutgoingList[junctionIdx];
-            for (int k = 0; k < outg.Count; k++)
-            {
-                int otherIdx = outg[k];
-                if (otherIdx == laneIdx || laneIsNonVehicular[otherIdx]) continue;
-                int otherGroup = laneGroupCount[otherIdx];
-                if (otherGroup < 2) continue;
-
-                bool canTrimAgainst = (myGroupCount < otherGroup) ||
-                                      (!continuesStraightThrough && myRawLen < 60.0f) ||
-                                      (!continuesStraightThrough && myRawLen < 48.0f && rawLaneLengths[otherIdx] > myRawLen * 1.15f);
-                if (!canTrimAgainst) continue;
-
-                var otherLane = mapDescriptor.Lanes[otherIdx];
-                float3 otherFwd = NormalizeXZ(ResolveEntryForward(otherLane));
-                float maxAbsDot = (myGroupCount == 1 && otherGroup >= 3) ? 0.85f : 0.5f;
-                if (math.abs(math.dot(laneFwd, otherFwd)) >= maxAbsDot) continue;
-
-                float laneW = otherLane.Width > 0.5f ? math.clamp(otherLane.Width, 2.2f, 4.5f) : 3.2f;
-                float halfW = otherGroup * laneW * 0.5f;
-                if (halfW > maxHalfWidth) maxHalfWidth = halfW;
-            }
-
-            return maxHalfWidth;
-        }
-
-        private static float3 SampleTempPolyline(List<float3> pts, List<float> cum, float dist)
-        {
-            int n = pts.Count;
-            if (n <= 1) return n == 1 ? pts[0] : float3.zero;
-            if (dist <= 0f) return pts[0];
-            float total = cum[n - 1];
-            if (dist >= total) return pts[n - 1];
-
-            for (int i = 0; i < n - 1; i++)
-            {
-                float d0 = cum[i];
-                float d1 = cum[i + 1];
-                if (dist <= d1)
-                {
-                    float seg = d1 - d0;
-                    float t = seg > 1e-4f ? math.clamp((dist - d0) / seg, 0f, 1f) : 0f;
-                    return math.lerp(pts[i], pts[i + 1], t);
-                }
-            }
-            return pts[n - 1];
-        }
-
-        private static void AppendTrimmedPolyline(
-            List<float3> rawPts,
-            List<float> rawCum,
-            float startDist,
-            float endDist,
-            List<float3> outPts,
-            List<float> outCum,
-            out int outCount,
-            out float outLen,
-            out float3 effEntryPos,
-            out float3 effExitPos,
-            out float3 effEntryFwd,
-            out float3 effExitFwd)
-        {
-            int startIdx = outPts.Count;
-            float3 startPt = SampleTempPolyline(rawPts, rawCum, startDist);
-            float3 endPt = SampleTempPolyline(rawPts, rawCum, endDist);
-
-            outPts.Add(startPt);
-            outCum.Add(0f);
-
-            float cum = 0f;
-            float3 prev = startPt;
-            for (int p = 1; p < rawPts.Count - 1; p++)
-            {
-                float d = rawCum[p];
-                if (d > startDist + 0.05f && d < endDist - 0.05f)
-                {
-                    float3 cur = rawPts[p];
-                    cum += math.distance(prev, cur);
-                    outPts.Add(cur);
-                    outCum.Add(cum);
-                    prev = cur;
-                }
-            }
-
-            cum += math.distance(prev, endPt);
-            outPts.Add(endPt);
-            outCum.Add(cum);
-
-            outCount = outPts.Count - startIdx;
-            outLen = math.max(0.1f, cum);
-            effEntryPos = outPts[startIdx];
-            effExitPos = outPts[outPts.Count - 1];
-            effEntryFwd = NormalizeXZ(outPts[startIdx + 1] - outPts[startIdx]);
-            effExitFwd = NormalizeXZ(outPts[outPts.Count - 1] - outPts[outPts.Count - 2]);
-        }
-
-        private static float AppendTransitionCurve(
-            float3 p0,
-            float3 f0,
-            float3 p3,
-            float3 f1,
-            TrafficTurnConnectionDescriptor conn,
-            List<float3> outPts,
-            List<float> outCum)
-        {
-            float chord = math.distance(p0, p3);
-            f0 = NormalizeXZ(f0);
-            f1 = NormalizeXZ(f1);
-            float turnDot = math.dot(f0, f1);
-
-            if (conn != null && conn.CurvePoints != null && conn.CurvePoints.Count >= 2 && IsCurveMonotonicAndSmooth(conn.CurvePoints))
-            {
-                float3 cStart = (float3)conn.CurvePoints[0];
-                float3 cEnd = (float3)conn.CurvePoints[conn.CurvePoints.Count - 1];
-                bool endpointsMatch = math.distancesq(p0, cStart) < 0.25f && math.distancesq(p3, cEnd) < 0.25f;
-                if (endpointsMatch)
-                {
-                    int startIdx = outPts.Count;
-                    float cum = 0f;
-                    float3 prev = cStart;
-                    outPts.Add(prev);
-                    outCum.Add(0f);
-                    for (int k = 1; k < conn.CurvePoints.Count; k++)
-                    {
-                        float3 cur = (float3)conn.CurvePoints[k];
-                        cum += math.distance(prev, cur);
-                        outPts.Add(cur);
-                        outCum.Add(cum);
-                        prev = cur;
-                    }
-                    int count = outPts.Count - startIdx;
-                    if (IsCurveMonotonicAndNoLoop(outPts, startIdx, count, p0, p3, cum, chord, turnDot))
-                    {
-                        return math.max(0.05f, cum);
-                    }
-                    // Roll back looping precomputed curve and synthesize clean geometry below
-                    outPts.RemoveRange(startIdx, count);
-                    outCum.RemoveRange(startIdx, count);
-                }
-            }
-
-            // Synthesize guaranteed monotonic, non-looping curve from src.ExitPosition to dst.EntryPosition
-            if (chord < 0.35f)
-            {
-                return EmitStraightChord(p0, p3, chord, outPts, outCum);
-            }
-
-            float3 delta = p3 - p0;
-            float forwardProj = math.dot(delta, f0);
-            float targetProj = math.dot(delta, f1);
-
-            float handleScale = turnDot < 0f ? 0.22f : 0.34f;
-            float handleLen = math.clamp(chord * handleScale, 0.25f, 7.0f);
-
-            if (turnDot > 0.78f)
-            {
-                // Straight continuation: never overshoot Bezier handles backwards
-                if (forwardProj <= 0.6f)
-                {
-                    return EmitStraightChord(p0, p3, chord, outPts, outCum);
-                }
-                float minProj = math.min(forwardProj, targetProj);
-                handleLen = math.min(handleLen, math.max(0.15f, minProj * 0.35f));
-            }
-
-            float3 p1 = p0 + f0 * handleLen;
-            float3 p2 = p3 - f1 * handleLen;
-
-            int bezStart = outPts.Count;
-            float totalLen = 0f;
-            float3 prevPt = p0;
-            outPts.Add(p0);
-            outCum.Add(0f);
-
-            for (int s = 1; s < DefaultCurveSamples; s++)
-            {
-                float t = s / (float)(DefaultCurveSamples - 1);
-                float u = 1f - t;
-                float3 pt = (u * u * u) * p0
-                          + (3f * u * u * t) * p1
-                          + (3f * u * t * t) * p2
-                          + (t * t * t) * p3;
-                totalLen += math.distance(prevPt, pt);
-                outPts.Add(pt);
-                outCum.Add(totalLen);
-                prevPt = pt;
-            }
-
-            int bezCount = outPts.Count - bezStart;
-            if (!IsCurveMonotonicAndNoLoop(outPts, bezStart, bezCount, p0, p3, totalLen, chord, turnDot))
-            {
-                outPts.RemoveRange(bezStart, bezCount);
-                outCum.RemoveRange(bezStart, bezCount);
-                return EmitStraightChord(p0, p3, chord, outPts, outCum);
-            }
-
-            return math.max(0.05f, totalLen);
-        }
-
-        private static float EmitStraightChord(float3 p0, float3 p3, float chord, List<float3> outPts, List<float> outCum)
-        {
-            float len = math.max(0.05f, chord);
-            outPts.Add(p0);
-            outCum.Add(0f);
-            outPts.Add(p3);
-            outCum.Add(len);
-            return len;
-        }
-
-        private static bool IsCurveMonotonicAndNoLoop(
-            List<float3> pts,
-            int startIdx,
-            int count,
-            float3 p0,
-            float3 p3,
-            float totalLen,
-            float chord,
-            float turnDot)
-        {
-            if (count < 2) return false;
-            if (turnDot > -0.2f && chord > 0.25f && totalLen > chord * 2.2f)
-            {
-                return false;
-            }
-
-            float3 prevDir = float3.zero;
-            bool hasPrev = false;
-            for (int i = 1; i < count; i++)
-            {
-                float3 d = pts[startIdx + i] - pts[startIdx + i - 1];
-                d.y = 0f;
-                float lenSq = math.lengthsq(d);
-                if (lenSq < 1e-4f) continue;
-                float3 dir = d * math.rsqrt(lenSq);
-                if (hasPrev && math.dot(prevDir, dir) < -0.05f)
-                {
-                    return false;
-                }
-                prevDir = dir;
-                hasPrev = true;
-            }
-            return hasPrev;
-        }
-
-        private static bool IsCurveMonotonicAndSmooth(List<Vector3> pts)
-        {
-            if (pts == null || pts.Count < 2) return false;
-            float3 prevDir = float3.zero;
-            bool hasPrev = false;
-            for (int i = 1; i < pts.Count; i++)
-            {
-                float3 d = (float3)pts[i] - (float3)pts[i - 1];
-                d.y = 0f;
-                float lenSq = math.lengthsq(d);
-                if (lenSq < 1e-4f) continue;
-                float3 dir = d * math.rsqrt(lenSq);
-                if (hasPrev && math.dot(prevDir, dir) < 0.15f)
-                {
-                    return false; // Sharp reversal or self-loop cusp -> regenerate smooth curve
-                }
-                prevDir = dir;
-                hasPrev = true;
-            }
-            return hasPrev;
-        }
-
-        private static bool CurvesIntersectXZ(
-            List<float3> pts, int startA, int countA,
-            List<float3> ptsB, int startB, int countB)
-        {
-            if (countA < 2 || countB < 2) return false;
-
-            int segCountA = countA - 1;
-            int segCountB = countB - 1;
-            for (int i = 0; i < segCountA; i++)
-            {
-                float2 a1 = pts[startA + i].xz;
-                float2 a2 = pts[startA + i + 1].xz;
-                for (int j = 0; j < segCountB; j++)
-                {
-                    float2 b1 = ptsB[startB + j].xz;
-                    float2 b2 = ptsB[startB + j + 1].xz;
-                    if (SegmentsIntersect2D(a1, a2, b1, b2, out float t, out float u))
-                    {
-                        bool atCurveEndpointA = (i == 0 && t < 0.05f) || (i == segCountA - 1 && t > 0.95f);
-                        bool atCurveEndpointB = (j == 0 && u < 0.05f) || (j == segCountB - 1 && u > 0.95f);
-                        if (!(atCurveEndpointA && atCurveEndpointB))
-                            return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        private static bool SegmentsIntersect2D(float2 a1, float2 a2, float2 b1, float2 b2, out float t, out float u)
-        {
-            t = 0f;
-            u = 0f;
-            float2 r = a2 - a1;
-            float2 s = b2 - b1;
-            float rxs = r.x * s.y - r.y * s.x;
-            float2 diff = b1 - a1;
-            float qpxr = diff.x * r.y - diff.y * r.x;
-
-            if (math.abs(rxs) < 1e-5f)
-            {
-                return false;
-            }
-
-            t = (diff.x * s.y - diff.y * s.x) / rxs;
-            u = qpxr / rxs;
-            return t >= -1e-4f && t <= 1.0001f && u >= -1e-4f && u <= 1.0001f;
-        }
-
-        private static float3 ResolveEntryPosition(TrafficLaneDescriptor lane)
-        {
-            if (lane.CenterlinePoints != null && lane.CenterlinePoints.Count > 0 && math.lengthsq((float3)lane.EntryPosition) < 1e-6f)
-            {
-                return (float3)lane.CenterlinePoints[0];
-            }
-            return (float3)lane.EntryPosition;
-        }
-
-        private static float3 ResolveExitPosition(TrafficLaneDescriptor lane)
-        {
-            if (lane.CenterlinePoints != null && lane.CenterlinePoints.Count > 0 && math.lengthsq((float3)lane.ExitPosition) < 1e-6f)
-            {
-                return (float3)lane.CenterlinePoints[lane.CenterlinePoints.Count - 1];
-            }
-            return (float3)lane.ExitPosition;
-        }
-
-        private static float3 ResolveEntryForward(TrafficLaneDescriptor lane)
-        {
-            float3 fwd = (float3)lane.EntryForward;
-            if (math.lengthsq(fwd) < 1e-6f && lane.CenterlinePoints != null && lane.CenterlinePoints.Count >= 2)
-            {
-                fwd = (float3)lane.CenterlinePoints[1] - (float3)lane.CenterlinePoints[0];
-            }
-            return fwd;
-        }
-
-        private static float3 ResolveExitForward(TrafficLaneDescriptor lane)
-        {
-            float3 fwd = (float3)lane.ExitForward;
-            if (math.lengthsq(fwd) < 1e-6f && lane.CenterlinePoints != null && lane.CenterlinePoints.Count >= 2)
-            {
-                int n = lane.CenterlinePoints.Count;
-                fwd = (float3)lane.CenterlinePoints[n - 1] - (float3)lane.CenterlinePoints[n - 2];
-            }
-            return fwd;
-        }
-
-        private static float AngularDiffModPi(float a, float b)
-        {
-            float diff = math.abs(a - b);
-            return math.min(diff, math.PI - diff);
-        }
-
-        private static float3 NormalizeXZ(float3 v)
-        {
-            v.y = 0f;
-            float lenSq = math.lengthsq(v);
-            return lenSq > 1e-6f ? v * math.rsqrt(lenSq) : new float3(0f, 0f, 1f);
         }
     }
 }

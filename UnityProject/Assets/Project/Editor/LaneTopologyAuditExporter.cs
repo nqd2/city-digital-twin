@@ -1,0 +1,642 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Project.Runtime.MapData;
+using Project.Runtime.Traffic;
+using Project.Traffic.Framework;
+using Unity.Collections;
+using Unity.Mathematics;
+using UnityEditor;
+using UnityEngine;
+
+namespace Project.Editor
+{
+    /// <summary>
+    /// Diagnostic tool that loads the Nguyen Trai 400m RoadNetworkAsset, compiles TrafficGraphData,
+    /// audits every junction transition and runs a 600-step live simulation to catch 270-degree /
+    /// backtracking / looping turn anomalies, and exports crisp no-texture top-down PNG diagrams + JSON report.
+    /// </summary>
+    public static class LaneTopologyAuditExporter
+    {
+        private const string DefaultOutputDir = @"C:\Users\ducnq\.gemini\antigravity\brain\edc0d542-2406-4dbb-87be-6acf7f333b53\scratch\lane_audit";
+
+        private struct TransitionAudit
+        {
+            public int TransitionIndex;
+            public int JunctionIndex;
+            public int FromLane;
+            public int ToLane;
+            public TurnKind TurnType;
+            public float Chord;
+            public float CurveLength;
+            public float ForwardProj;
+            public float TargetProj;
+            public float ExpectedTurnDeg;
+            public float EntrySnapDeg;
+            public float ExitSnapDeg;
+            public float CumAbsYawDeg;
+            public float SignedYawDeg;
+            public float3 MidPos;
+            public int JunctionIncomingCount;
+            public int JunctionOutgoingCount;
+            public string Reason;
+        }
+
+        private struct DynamicSpinEvent
+        {
+            public int VehicleId;
+            public int TransitionIndex;
+            public int JunctionIndex;
+            public int FromLane;
+            public int ToLane;
+            public TurnKind TurnType;
+            public float CumAbsYawDeg;
+            public float NetSignedYawDeg;
+            public float ExpectedTurnDeg;
+            public List<float2> TrailXZ;
+            public float3 JunctionPos;
+        }
+
+        [MenuItem("OSM2Unity/Audit Nguyen Trai 400m Lane Topology (No-Texture PNG)")]
+        public static void ExportNguyenTrai400mMenu()
+        {
+            ExportAudit("Assets/Project/Scenes/DemoRoadNetwork.asset", DefaultOutputDir);
+        }
+
+        public static void ExportNguyenTrai400mBatchmode()
+        {
+            string assetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
+            if (!File.Exists(Path.GetFullPath(Path.Combine(Application.dataPath, "..", assetPath))))
+            {
+                assetPath = "Assets/Project/Scenes/NguyenTrai400mRoadNetwork.asset";
+            }
+            ExportAudit(assetPath, DefaultOutputDir);
+        }
+
+        public static void ExportNguyenTrai400mAfterBatchmode()
+        {
+            string assetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
+            string afterDir = DefaultOutputDir + "_after";
+            ExportAudit(assetPath, afterDir, pinnedJunctions: new[] { 16, 206, 64, 52 });
+        }
+
+        public static void ExportAudit(string roadNetworkAssetPath, string outputDir, int[] pinnedJunctions = null)
+        {
+            Directory.CreateDirectory(outputDir);
+            var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(roadNetworkAssetPath);
+            if (asset == null || asset.Data == null)
+            {
+                Debug.LogError($"[LaneTopologyAudit] Could not load RoadNetworkAsset at {roadNetworkAssetPath}");
+                return;
+            }
+
+            TrafficMapDescriptor desc = OsmRoadNetworkMapAdapter.ToMapDescriptor(asset.Data);
+            var cfg = TrafficConfig.Default;
+            cfg.RandomSeed = 42u;
+
+            using var engine = new TrafficSimulationEngine(
+                desc,
+                targetVehicleCount: 200,
+                globalMaxSpeedMps: 14.0f,
+                config: cfg,
+                initialCapacity: 512,
+                spawnInitialFleet: true);
+
+            TrafficGraphData graph = engine.Graph;
+
+            // 1. Static audit of all transitions
+            var anomalies = new List<TransitionAudit>();
+            var anomalousTransitionSet = new HashSet<int>();
+            int totalTransitions = graph.Transitions.Length;
+
+            for (int t = 0; t < totalTransitions; t++)
+            {
+                LaneTransition tr = graph.Transitions[t];
+                if (tr.FromLaneIndex < 0 || tr.ToLaneIndex < 0 || tr.CurvePointCount < 2) continue;
+
+                LaneData src = graph.Lanes[tr.FromLaneIndex];
+                LaneData dst = graph.Lanes[tr.ToLaneIndex];
+
+                float3 p0 = graph.TransitionCurvePoints[tr.CurvePointStart];
+                float3 p3 = graph.TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 1];
+                float3 f0 = math.normalizesafe(new float3(src.ExitForward.x, 0f, src.ExitForward.z), new float3(0f, 0f, 1f));
+                float3 f1 = math.normalizesafe(new float3(dst.EntryForward.x, 0f, dst.EntryForward.z), new float3(0f, 0f, 1f));
+                float3 delta = p3 - p0;
+                delta.y = 0f;
+                float chord = math.length(delta);
+                float fwdProj = math.dot(delta, f0);
+                float tgtProj = math.dot(delta, f1);
+                float expectedSigned = SignedAngleXZDeg(f0, f1);
+
+                float cumAbs = 0f;
+                float signedSum = 0f;
+                float entrySnap = 0f;
+                float exitSnap = 0f;
+                float3 prevDir = f0;
+                bool firstSeg = true;
+
+                for (int p = 0; p < tr.CurvePointCount - 1; p++)
+                {
+                    float3 seg = graph.TransitionCurvePoints[tr.CurvePointStart + p + 1] - graph.TransitionCurvePoints[tr.CurvePointStart + p];
+                    seg.y = 0f;
+                    if (math.lengthsq(seg) < 1e-4f) continue;
+                    float3 dir = math.normalize(seg);
+                    float stepSigned = SignedAngleXZDeg(prevDir, dir);
+                    if (firstSeg)
+                    {
+                        entrySnap = math.abs(stepSigned);
+                        firstSeg = false;
+                    }
+                    cumAbs += math.abs(stepSigned);
+                    signedSum += stepSigned;
+                    prevDir = dir;
+                }
+
+                float finalSigned = SignedAngleXZDeg(prevDir, f1);
+                exitSnap = math.abs(finalSigned);
+                cumAbs += exitSnap;
+                signedSum += finalSigned;
+
+                // Flag anomalies: large excess rotation (> 45 deg above expected), wrong-way entry/exit snap (> 75 deg),
+                // backtracking (fwdProj < -0.5 or tgtProj < -0.5 with non-trivial chord), or unexpected U-turn
+                float excessYaw = cumAbs - math.abs(expectedSigned);
+                var reasons = new List<string>();
+                if (cumAbs > 150f && (TurnKind)tr.TurnType != TurnKind.UTurn) reasons.Add($"cumYaw={cumAbs:F0}deg");
+                if (excessYaw > 55f) reasons.Add($"excessYaw={excessYaw:F0}deg");
+                if (entrySnap > 75f) reasons.Add($"entrySnap={entrySnap:F0}deg");
+                if (exitSnap > 75f) reasons.Add($"exitSnap={exitSnap:F0}deg");
+                if (fwdProj < -0.75f) reasons.Add($"fwdProj={fwdProj:F1}m");
+                if (tgtProj < -0.75f) reasons.Add($"tgtProj={tgtProj:F1}m");
+                if ((TurnKind)tr.TurnType == TurnKind.UTurn) reasons.Add("UTurn");
+
+                if (reasons.Count > 0)
+                {
+                    int incCount = 0;
+                    int outCount = 0;
+                    if (tr.JunctionIndex >= 0 && tr.JunctionIndex < graph.Junctions.Length)
+                    {
+                        incCount = graph.Junctions[tr.JunctionIndex].IncomingLaneCount;
+                        outCount = desc.Junctions[tr.JunctionIndex].OutgoingLaneIds.Count;
+                    }
+                    float3 mid = (p0 + p3) * 0.5f;
+                    anomalies.Add(new TransitionAudit
+                    {
+                        TransitionIndex = t,
+                        JunctionIndex = tr.JunctionIndex,
+                        FromLane = tr.FromLaneIndex,
+                        ToLane = tr.ToLaneIndex,
+                        TurnType = (TurnKind)tr.TurnType,
+                        Chord = chord,
+                        CurveLength = tr.CurveLength,
+                        ForwardProj = fwdProj,
+                        TargetProj = tgtProj,
+                        ExpectedTurnDeg = expectedSigned,
+                        EntrySnapDeg = entrySnap,
+                        ExitSnapDeg = exitSnap,
+                        CumAbsYawDeg = cumAbs,
+                        SignedYawDeg = signedSum,
+                        MidPos = mid,
+                        JunctionIncomingCount = incCount,
+                        JunctionOutgoingCount = outCount,
+                        Reason = string.Join(", ", reasons)
+                    });
+                    anomalousTransitionSet.Add(t);
+                }
+            }
+
+            // 2. Dynamic simulation audit (600 steps @ 30 Hz = 20s): catch real vehicle 270-deg spins!
+            int cap = engine.State.Capacity;
+            var prevActive = new bool[cap];
+            var prevTr = new int[cap];
+            var prevFwd = new float3[cap];
+            var trCumAbs = new float[cap];
+            var trSigned = new float[cap];
+            var trTrails = new List<float2>[cap];
+            var spinEvents = new List<DynamicSpinEvent>();
+
+            for (int v = 0; v < cap; v++)
+            {
+                prevTr[v] = -1;
+                trTrails[v] = new List<float2>(32);
+            }
+
+            for (int step = 0; step < 600; step++)
+            {
+                engine.Step(1f / 30f);
+                var st = engine.State;
+                for (int v = 0; v < cap; v++)
+                {
+                    bool act = st.Active[v] != 0;
+                    if (!act)
+                    {
+                        prevActive[v] = false;
+                        prevTr[v] = -1;
+                        trTrails[v].Clear();
+                        continue;
+                    }
+
+                    var kin = st.Kinematics[v];
+                    float3 curFwd = math.normalizesafe(new float3(kin.Forward.x, 0f, kin.Forward.z), new float3(0f, 0f, 1f));
+
+                    if (prevActive[v])
+                    {
+                        if (kin.TransitionIndex >= 0)
+                        {
+                            if (prevTr[v] != kin.TransitionIndex)
+                            {
+                                trCumAbs[v] = 0f;
+                                trSigned[v] = 0f;
+                                trTrails[v].Clear();
+                                trTrails[v].Add(kin.Position.xz);
+                            }
+                            else
+                            {
+                                float dYaw = SignedAngleXZDeg(prevFwd[v], curFwd);
+                                trCumAbs[v] += math.abs(dYaw);
+                                trSigned[v] += dYaw;
+                                trTrails[v].Add(kin.Position.xz);
+                            }
+                        }
+                        else if (prevTr[v] >= 0)
+                        {
+                            // Finished a junction transition; also include final alignment step
+                            float dYaw = SignedAngleXZDeg(prevFwd[v], curFwd);
+                            trCumAbs[v] += math.abs(dYaw);
+                            trSigned[v] += dYaw;
+                            trTrails[v].Add(kin.Position.xz);
+
+                            int finishedTr = prevTr[v];
+                            LaneTransition tr = graph.Transitions[finishedTr];
+                            LaneData src = graph.Lanes[tr.FromLaneIndex];
+                            LaneData dst = graph.Lanes[tr.ToLaneIndex];
+                            float expDeg = SignedAngleXZDeg(
+                                math.normalizesafe(new float3(src.ExitForward.x, 0f, src.ExitForward.z)),
+                                math.normalizesafe(new float3(dst.EntryForward.x, 0f, dst.EntryForward.z)));
+
+                            if (trCumAbs[v] > 155f || (trCumAbs[v] - math.abs(expDeg)) > 65f)
+                            {
+                                float3 jp = tr.JunctionIndex >= 0 && tr.JunctionIndex < graph.Junctions.Length
+                                    ? graph.Junctions[tr.JunctionIndex].Position
+                                    : kin.Position;
+                                spinEvents.Add(new DynamicSpinEvent
+                                {
+                                    VehicleId = v,
+                                    TransitionIndex = finishedTr,
+                                    JunctionIndex = tr.JunctionIndex,
+                                    FromLane = tr.FromLaneIndex,
+                                    ToLane = tr.ToLaneIndex,
+                                    TurnType = (TurnKind)tr.TurnType,
+                                    CumAbsYawDeg = trCumAbs[v],
+                                    NetSignedYawDeg = trSigned[v],
+                                    ExpectedTurnDeg = expDeg,
+                                    TrailXZ = new List<float2>(trTrails[v]),
+                                    JunctionPos = jp
+                                });
+                            }
+                            trTrails[v].Clear();
+                        }
+                    }
+
+                    prevActive[v] = true;
+                    prevTr[v] = kin.TransitionIndex;
+                    prevFwd[v] = curFwd;
+                }
+            }
+
+            // Sort anomalies by worst cumulative yaw / excess yaw first
+            anomalies.Sort((a, b) => (b.CumAbsYawDeg - math.abs(b.ExpectedTurnDeg)).CompareTo(a.CumAbsYawDeg - math.abs(a.ExpectedTurnDeg)));
+            spinEvents.Sort((a, b) => b.CumAbsYawDeg.CompareTo(a.CumAbsYawDeg));
+
+            // 3. Pick distinct anomalous junctions to zoom in on
+            var focusJunctions = new List<(int juncIdx, float2 center, string tag)>();
+            var seenJunc = new HashSet<int>();
+            foreach (var ev in spinEvents)
+            {
+                if (ev.JunctionIndex >= 0 && seenJunc.Add(ev.JunctionIndex))
+                {
+                    focusJunctions.Add((ev.JunctionIndex, ev.JunctionPos.xz, $"SPIN_{ev.CumAbsYawDeg:F0}deg_tr{ev.TransitionIndex}"));
+                    if (focusJunctions.Count >= 6) break;
+                }
+            }
+            foreach (var an in anomalies)
+            {
+                if (an.JunctionIndex >= 0 && seenJunc.Add(an.JunctionIndex))
+                {
+                    focusJunctions.Add((an.JunctionIndex, graph.Junctions[an.JunctionIndex].Position.xz, $"STATIC_{an.CumAbsYawDeg:F0}deg_tr{an.TransitionIndex}"));
+                    if (focusJunctions.Count >= 6) break;
+                }
+            }
+
+            // 4. Render crisp No-Texture Overview PNG (2048x2048)
+            float2 minB = new float2(float.MaxValue, float.MaxValue);
+            float2 maxB = new float2(float.MinValue, float.MinValue);
+            for (int i = 0; i < graph.LaneCenterlinePoints.Length; i++)
+            {
+                float2 p = graph.LaneCenterlinePoints[i].xz;
+                minB = math.min(minB, p);
+                maxB = math.max(maxB, p);
+            }
+            float2 centerAll = (minB + maxB) * 0.5f;
+            float spanAll = math.max(maxB.x - minB.x, maxB.y - minB.y) * 1.06f;
+            RenderTopDownPng(
+                graph, anomalousTransitionSet, spinEvents, focusJunctions,
+                centerAll, spanAll, 2048,
+                Path.Combine(outputDir, "overview_400m.png"),
+                drawArrows: false, drawEndpoints: false, drawFocusCircles: true);
+
+            // 5. Render zoomed-in 52m x 52m close-ups of top 6 anomalous junctions
+            for (int i = 0; i < focusJunctions.Count; i++)
+            {
+                var fj = focusJunctions[i];
+                RenderTopDownPng(
+                    graph, anomalousTransitionSet, spinEvents, focusJunctions,
+                    fj.center, 52f, 1024,
+                    Path.Combine(outputDir, $"zoom_{i + 1:D2}_j{fj.juncIdx}_{fj.tag}.png"),
+                    drawArrows: true, drawEndpoints: true, drawFocusCircles: false);
+            }
+
+            if (pinnedJunctions != null)
+            {
+                for (int i = 0; i < pinnedJunctions.Length; i++)
+                {
+                    int jIdx = pinnedJunctions[i];
+                    if (jIdx < 0 || jIdx >= graph.Junctions.Length) continue;
+                    RenderTopDownPng(
+                        graph, anomalousTransitionSet, spinEvents, focusJunctions,
+                        graph.Junctions[jIdx].Position.xz, 52f, 1024,
+                        Path.Combine(outputDir, $"pinned_j{jIdx}.png"),
+                        drawArrows: true, drawEndpoints: true, drawFocusCircles: false);
+                }
+            }
+
+            // 6. Write JSON/text summary report
+            var sb = new StringBuilder();
+            sb.AppendLine($"Asset: {roadNetworkAssetPath}");
+            sb.AppendLine($"Lanes: {graph.Lanes.Length}, Junctions: {graph.Junctions.Length}, Transitions: {graph.Transitions.Length}");
+            sb.AppendLine($"Static anomalous transitions: {anomalies.Count}");
+            sb.AppendLine($"Dynamic spin events (>155 deg or >65 deg excess): {spinEvents.Count}");
+            sb.AppendLine();
+            sb.AppendLine("=== TOP 25 STATIC ANOMALOUS TRANSITIONS ===");
+            for (int i = 0; i < math.min(25, anomalies.Count); i++)
+            {
+                var a = anomalies[i];
+                sb.AppendLine($"#{i + 1} tr={a.TransitionIndex} j={a.JunctionIndex} (in={a.JunctionIncomingCount}, out={a.JunctionOutgoingCount}) " +
+                              $"lane {a.FromLane}->{a.ToLane} [{a.TurnType}] exp={a.ExpectedTurnDeg:F0}deg cumYaw={a.CumAbsYawDeg:F0}deg signed={a.SignedYawDeg:F0}deg " +
+                              $"entrySnap={a.EntrySnapDeg:F0}deg exitSnap={a.ExitSnapDeg:F0}deg chord={a.Chord:F1}m len={a.CurveLength:F1}m " +
+                              $"fwdProj={a.ForwardProj:F1}m tgtProj={a.TargetProj:F1}m pos=({a.MidPos.x:F1},{a.MidPos.z:F1}) | {a.Reason}");
+            }
+            sb.AppendLine();
+            sb.AppendLine("=== TOP 20 DYNAMIC VEHICLE SPIN EVENTS (600 steps) ===");
+            for (int i = 0; i < math.min(20, spinEvents.Count); i++)
+            {
+                var e = spinEvents[i];
+                sb.AppendLine($"#{i + 1} veh={e.VehicleId} tr={e.TransitionIndex} j={e.JunctionIndex} lane {e.FromLane}->{e.ToLane} [{e.TurnType}] " +
+                              $"exp={e.ExpectedTurnDeg:F0}deg cumAbsYaw={e.CumAbsYawDeg:F0}deg netSigned={e.NetSignedYawDeg:F0}deg " +
+                              $"pos=({e.JunctionPos.x:F1},{e.JunctionPos.z:F1}) pts={e.TrailXZ.Count}");
+            }
+
+            File.WriteAllText(Path.Combine(outputDir, "audit_report.txt"), sb.ToString());
+            Debug.Log($"[LaneTopologyAudit] Done! Static anomalies={anomalies.Count}, Dynamic spins={spinEvents.Count}. Output: {outputDir}");
+        }
+
+        private static void RenderTopDownPng(
+            TrafficGraphData graph,
+            HashSet<int> anomalousTr,
+            List<DynamicSpinEvent> spinEvents,
+            List<(int juncIdx, float2 center, string tag)> focusJunctions,
+            float2 worldCenter,
+            float worldSpan,
+            int size,
+            string path,
+            bool drawArrows,
+            bool drawEndpoints,
+            bool drawFocusCircles)
+        {
+            var pixels = new Color32[size * size];
+            Color32 bg = new Color32(13, 17, 23, 255);
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
+
+            float scale = size / math.max(1f, worldSpan);
+            float half = size * 0.5f;
+
+            Vector2Int ToPx(float2 w)
+            {
+                int px = Mathf.RoundToInt(half + (w.x - worldCenter.x) * scale);
+                int py = Mathf.RoundToInt(half + (w.y - worldCenter.y) * scale);
+                return new Vector2Int(px, py);
+            }
+
+            bool InView(float2 w) => math.abs(w.x - worldCenter.x) <= worldSpan * 0.65f &&
+                                     math.abs(w.y - worldCenter.y) <= worldSpan * 0.65f;
+
+            // Subtle 10m grid in zoomed views
+            if (worldSpan <= 100f)
+            {
+                Color32 grid = new Color32(28, 36, 48, 255);
+                int gx0 = Mathf.FloorToInt((worldCenter.x - worldSpan * 0.5f) / 10f) * 10;
+                int gx1 = Mathf.CeilToInt((worldCenter.x + worldSpan * 0.5f) / 10f) * 10;
+                int gz0 = Mathf.FloorToInt((worldCenter.y - worldSpan * 0.5f) / 10f) * 10;
+                int gz1 = Mathf.CeilToInt((worldCenter.y + worldSpan * 0.5f) / 10f) * 10;
+                for (int x = gx0; x <= gx1; x += 10)
+                    DrawLine(pixels, size, ToPx(new float2(x, gz0)), ToPx(new float2(x, gz1)), grid, 1);
+                for (int z = gz0; z <= gz1; z += 10)
+                    DrawLine(pixels, size, ToPx(new float2(gx0, z)), ToPx(new float2(gx1, z)), grid, 1);
+            }
+
+            // 1. Draw lane centerlines
+            Color32 fwdLane = new Color32(45, 200, 245, 255);
+            Color32 bwdLane = new Color32(245, 145, 55, 255);
+            int laneThick = worldSpan <= 80f ? 2 : 1;
+
+            for (int l = 0; l < graph.Lanes.Length; l++)
+            {
+                LaneData lane = graph.Lanes[l];
+                if (lane.CenterlineCount < 2) continue;
+                if (!InView(lane.EntryPosition.xz) && !InView(lane.ExitPosition.xz)) continue;
+
+                Color32 c = lane.TravelDirection > 0 ? fwdLane : bwdLane;
+                int start = lane.CenterlineStart;
+                for (int p = 0; p < lane.CenterlineCount - 1; p++)
+                {
+                    DrawLine(pixels, size,
+                        ToPx(graph.LaneCenterlinePoints[start + p].xz),
+                        ToPx(graph.LaneCenterlinePoints[start + p + 1].xz),
+                        c, laneThick);
+                }
+
+                if (drawArrows && lane.Length > 2.0f)
+                {
+                    float sampleD = math.max(0.5f, lane.Length - 2.5f);
+                    TrafficGraphQueries.EvaluatePolyline(
+                        graph.LaneCenterlinePoints, graph.LaneCenterlineCumDist,
+                        lane.CenterlineStart, lane.CenterlineCount,
+                        sampleD, lane.EntryPosition, lane.EntryForward,
+                        out float3 tip3, out float3 fwd3);
+                    float2 tip = tip3.xz;
+                    float2 f = math.normalizesafe(fwd3.xz);
+                    float2 r = new float2(f.y, -f.x);
+                    DrawLine(pixels, size, ToPx(tip), ToPx(tip - f * 1.4f + r * 0.65f), c, 2);
+                    DrawLine(pixels, size, ToPx(tip), ToPx(tip - f * 1.4f - r * 0.65f), c, 2);
+                }
+
+                if (drawEndpoints)
+                {
+                    DrawCircleFilled(pixels, size, ToPx(lane.EntryPosition.xz), 4, new Color32(80, 140, 255, 255)); // blue = entry
+                    DrawCircleFilled(pixels, size, ToPx(lane.ExitPosition.xz), 4, new Color32(60, 235, 120, 255));  // green = exit
+                }
+            }
+
+            // 2. Draw normal transitions first, then anomalous transitions on top in bright red
+            Color32 straightCol = new Color32(55, 210, 105, 255);
+            Color32 leftCol = new Color32(250, 215, 45, 255);
+            Color32 rightCol = new Color32(190, 110, 255, 255);
+            Color32 badCol = new Color32(255, 45, 55, 255);
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool drawBad = pass == 1;
+                for (int t = 0; t < graph.Transitions.Length; t++)
+                {
+                    bool isBad = anomalousTr.Contains(t);
+                    if (isBad != drawBad) continue;
+
+                    LaneTransition tr = graph.Transitions[t];
+                    if (tr.CurvePointCount < 2) continue;
+                    float2 p0 = graph.TransitionCurvePoints[tr.CurvePointStart].xz;
+                    float2 pEnd = graph.TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 1].xz;
+                    if (!InView(p0) && !InView(pEnd)) continue;
+
+                    Color32 c = isBad
+                        ? badCol
+                        : (tr.TurnType == (byte)TurnKind.Straight
+                            ? straightCol
+                            : (tr.TurnType == (byte)TurnKind.Left ? leftCol : rightCol));
+                    int thick = isBad ? (worldSpan <= 80f ? 4 : 2) : (worldSpan <= 80f ? 2 : 1);
+
+                    for (int p = 0; p < tr.CurvePointCount - 1; p++)
+                    {
+                        DrawLine(pixels, size,
+                            ToPx(graph.TransitionCurvePoints[tr.CurvePointStart + p].xz),
+                            ToPx(graph.TransitionCurvePoints[tr.CurvePointStart + p + 1].xz),
+                            c, thick);
+                    }
+                }
+            }
+
+            // 3. Draw dynamic vehicle spin trails in bright white/magenta on zoomed views
+            if (worldSpan <= 80f)
+            {
+                Color32 trailCol = new Color32(255, 255, 255, 255);
+                for (int i = 0; i < spinEvents.Count; i++)
+                {
+                    var ev = spinEvents[i];
+                    if (!InView(ev.JunctionPos.xz) || ev.TrailXZ == null || ev.TrailXZ.Count < 2) continue;
+                    for (int p = 0; p < ev.TrailXZ.Count - 1; p++)
+                    {
+                        DrawLine(pixels, size, ToPx(ev.TrailXZ[p]), ToPx(ev.TrailXZ[p + 1]), trailCol, 2);
+                    }
+                }
+            }
+
+            // 4. Draw junction markers & focus circles
+            Color32 juncCol = new Color32(235, 240, 250, 255);
+            for (int j = 0; j < graph.Junctions.Length; j++)
+            {
+                float2 jp = graph.Junctions[j].Position.xz;
+                if (!InView(jp)) continue;
+                var px = ToPx(jp);
+                DrawLine(pixels, size, new Vector2Int(px.x - 4, px.y), new Vector2Int(px.x + 4, px.y), juncCol, 1);
+                DrawLine(pixels, size, new Vector2Int(px.x, px.y - 4), new Vector2Int(px.x, px.y + 4), juncCol, 1);
+            }
+
+            if (drawFocusCircles)
+            {
+                Color32 ring = new Color32(255, 60, 80, 255);
+                for (int i = 0; i < focusJunctions.Count; i++)
+                {
+                    DrawCircleOutline(pixels, size, ToPx(focusJunctions[i].center), 34, ring, 3);
+                }
+            }
+
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.SetPixels32(pixels);
+            tex.Apply(false, false);
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+
+        private static float SignedAngleXZDeg(float3 a, float3 b)
+        {
+            float dot = math.clamp(a.x * b.x + a.z * b.z, -1f, 1f);
+            float crossY = a.x * b.z - a.z * b.x;
+            return math.degrees(math.atan2(crossY, dot));
+        }
+
+        private static void DrawLine(Color32[] pixels, int size, Vector2Int a, Vector2Int b, Color32 c, int thickness)
+        {
+            int dx = Mathf.Abs(b.x - a.x);
+            int dy = Mathf.Abs(b.y - a.y);
+            int steps = Mathf.Max(dx, dy);
+            if (steps == 0)
+            {
+                PutDot(pixels, size, a.x, a.y, c, thickness);
+                return;
+            }
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                int x = Mathf.RoundToInt(Mathf.Lerp(a.x, b.x, t));
+                int y = Mathf.RoundToInt(Mathf.Lerp(a.y, b.y, t));
+                PutDot(pixels, size, x, y, c, thickness);
+            }
+        }
+
+        private static void PutDot(Color32[] pixels, int size, int cx, int cy, Color32 c, int thickness)
+        {
+            int r = thickness / 2;
+            for (int dy = -r; dy <= r; dy++)
+            {
+                int y = cy + dy;
+                if (y < 0 || y >= size) continue;
+                int row = y * size;
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    int x = cx + dx;
+                    if (x < 0 || x >= size) continue;
+                    pixels[row + x] = c;
+                }
+            }
+        }
+
+        private static void DrawCircleFilled(Color32[] pixels, int size, Vector2Int center, int radius, Color32 c)
+        {
+            int r2 = radius * radius;
+            for (int dy = -radius; dy <= radius; dy++)
+            {
+                int y = center.y + dy;
+                if (y < 0 || y >= size) continue;
+                int row = y * size;
+                for (int dx = -radius; dx <= radius; dx++)
+                {
+                    if (dx * dx + dy * dy > r2) continue;
+                    int x = center.x + dx;
+                    if (x < 0 || x >= size) continue;
+                    pixels[row + x] = c;
+                }
+            }
+        }
+
+        private static void DrawCircleOutline(Color32[] pixels, int size, Vector2Int center, int radius, Color32 c, int thickness)
+        {
+            int steps = math.max(36, radius * 6);
+            for (int i = 0; i < steps; i++)
+            {
+                float ang = (i / (float)steps) * math.PI * 2f;
+                int x = center.x + Mathf.RoundToInt(math.cos(ang) * radius);
+                int y = center.y + Mathf.RoundToInt(math.sin(ang) * radius);
+                PutDot(pixels, size, x, y, c, thickness);
+            }
+        }
+    }
+}

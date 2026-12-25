@@ -52,6 +52,7 @@ namespace Project.Runtime.Traffic
         [Header("Visuals & Scene Debug Overlays")]
         public bool RenderVehicles = true;
         public bool ShowSignalBeacons = true;
+        public bool NoTextureLaneView = false;
         public bool ShowLaneCenterlines = false;
         public bool ShowCongestionHeatmap = false;
         public bool ShowJunctionCurves = false;
@@ -65,6 +66,7 @@ namespace Project.Runtime.Traffic
 
         private TrafficSimulationEngine _engine;
         private TrafficVisualRenderer _renderer;
+        private TrafficLaneWireframeRenderer _wireframeRenderer;
         private float _stepAccumulator = 0f;
         private ITrafficDecisionProvider _attachedDecisionProvider;
         private TrafficDecisionOptions _attachedDecisionOptions = TrafficDecisionOptions.Default;
@@ -115,6 +117,16 @@ namespace Project.Runtime.Traffic
             {
                 _renderer.UseInstanceColors = ColorVehiclesByBrain;
                 _renderer.Render(_engine, ShowSignalBeacons);
+            }
+
+            if (NoTextureLaneView)
+            {
+                if (_wireframeRenderer == null) _wireframeRenderer = new TrafficLaneWireframeRenderer();
+                _wireframeRenderer.Render(_engine, true);
+            }
+            else if (_wireframeRenderer != null)
+            {
+                _wireframeRenderer.Render(_engine, false);
             }
         }
 
@@ -292,6 +304,9 @@ namespace Project.Runtime.Traffic
 
             _renderer?.Dispose();
             _renderer = null;
+
+            _wireframeRenderer?.Dispose();
+            _wireframeRenderer = null;
 
             _stepAccumulator = 0f;
             _isInitialized = false;

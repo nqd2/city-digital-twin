@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using Project.Traffic.Framework.Meso;
 using Unity.Collections;
@@ -39,21 +38,18 @@ namespace Project.Traffic.Framework
         private int _stepIndex;
         private double _simTimeSec;
         private readonly Stopwatch _stepWatch = new Stopwatch();
-        private readonly Dictionary<int, int[]> _reachableBoundaryExitsCache = new Dictionary<int, int[]>();
 
         private TrafficWorldObservationProvider _observationProvider;
-        private ITrafficDecisionProvider _decisionProvider;
-        private TrafficDecisionOptions _decisionOptions = TrafficDecisionOptions.Default;
+        private readonly TrafficDecisionBridge _decisionBridge = new TrafficDecisionBridge();
+        private readonly TrafficFleetSpawner _fleetSpawner = new TrafficFleetSpawner();
         private IMesoCoordinator _mesoCoordinator;
         private bool _mesoAppliedLastStep;
-        private VehicleControlOverride[] _lastProviderOverrides = Array.Empty<VehicleControlOverride>();
-        private uint[] _lastProviderTripIds = Array.Empty<uint>();
 
         public bool IsInitialized => Graph != null && Graph.IsCreated && State != null && State.IsCreated;
         public int ActiveVehicleCount => Metrics.ActiveVehicles;
-        public ITrafficDecisionProvider DecisionProvider => _decisionProvider;
+        public ITrafficDecisionProvider DecisionProvider => _decisionBridge.Provider;
         public ITrafficObservationProvider ObservationProvider => _observationProvider;
-        public TrafficDecisionOptions DecisionOptions => _decisionOptions;
+        public TrafficDecisionOptions DecisionOptions => _decisionBridge.Options;
         public IMesoCoordinator MesoCoordinator => _mesoCoordinator;
         public int StepIndex => _stepIndex;
         public double SimulationTimeSec => _simTimeSec;
@@ -101,7 +97,13 @@ namespace Project.Traffic.Framework
 
             if (spawnInitialFleet && TargetVehicleCount > 0 && Graph.DrivableLanes.Length > 0)
             {
-                try { SpawnInitialVehicles(TargetVehicleCount); }
+                try
+                {
+                    _fleetSpawner.SpawnInitialVehicles(
+                        Graph, State, Pathfinder, _pathRequestBatch,
+                        in Config, GlobalMaxSpeedMps, ref _rng, ref _tripCounter,
+                        _decisionBridge.ComputeInitialCooldown, TargetVehicleCount);
+                }
                 catch { Dispose(); throw; }
             }
 
@@ -115,31 +117,7 @@ namespace Project.Traffic.Framework
         /// </summary>
         public void SetDecisionProvider(ITrafficDecisionProvider provider, TrafficDecisionOptions options = default)
         {
-            if (provider == null)
-            {
-                ClearDecisionProvider();
-                return;
-            }
-
-            _decisionProvider = provider;
-            _decisionOptions = new TrafficDecisionOptions
-            {
-                DecisionIntervalSec = math.max(0f, options.DecisionIntervalSec),
-                EnableStaggeredUpdates = options.EnableStaggeredUpdates,
-                MaxControlledVehicles = options.MaxControlledVehicles > 0 ? options.MaxControlledVehicles : int.MaxValue
-            };
-
-            if (State != null && State.IsCreated)
-            {
-                EnsureProviderCacheCapacity(State.Capacity);
-                for (int i = 0; i < State.Capacity; i++)
-                {
-                    State.ControlOverrides[i] = VehicleControlOverride.None;
-                    State.DecisionCooldowns[i] = ComputeInitialDecisionCooldown(i);
-                    _lastProviderOverrides[i] = VehicleControlOverride.None;
-                    _lastProviderTripIds[i] = 0u;
-                }
-            }
+            _decisionBridge.SetProvider(provider, options, State);
         }
 
         /// <summary>
@@ -148,22 +126,7 @@ namespace Project.Traffic.Framework
         /// </summary>
         public void ClearDecisionProvider()
         {
-            _decisionProvider = null;
-            _decisionOptions = TrafficDecisionOptions.Default;
-
-            if (State != null && State.IsCreated)
-            {
-                for (int i = 0; i < State.Capacity; i++)
-                {
-                    State.ControlOverrides[i] = VehicleControlOverride.None;
-                    State.DecisionCooldowns[i] = 0f;
-                }
-            }
-            for (int i = 0; i < _lastProviderOverrides.Length; i++)
-            {
-                _lastProviderOverrides[i] = VehicleControlOverride.None;
-                _lastProviderTripIds[i] = 0u;
-            }
+            _decisionBridge.Clear(State);
         }
 
         /// <summary>
@@ -194,21 +157,7 @@ namespace Project.Traffic.Framework
             _mesoAppliedLastStep = false;
             if (State != null && State.IsCreated)
             {
-                if (State.StopLineEvents.IsCreated)
-                {
-                    State.StopLineEvents.Clear();
-                }
-                if (_decisionProvider == null)
-                {
-                    for (int i = 0; i < State.Capacity; i++)
-                    {
-                        State.ControlOverrides[i] = VehicleControlOverride.None;
-                    }
-                }
-                else
-                {
-                    RestoreCachedProviderOverrides();
-                }
+                ClearMesoStateOverrides();
             }
         }
 
@@ -266,25 +215,11 @@ namespace Project.Traffic.Framework
             }
 
             bool hasMeso = _mesoCoordinator != null && _mesoCoordinator.IsEnabled;
-            bool hasDecisionProvider = _decisionProvider != null;
+            bool hasDecisionProvider = _decisionBridge.HasProvider;
             if (!hasMeso && _mesoAppliedLastStep)
             {
                 _mesoAppliedLastStep = false;
-                if (State.StopLineEvents.IsCreated)
-                {
-                    State.StopLineEvents.Clear();
-                }
-                if (!hasDecisionProvider)
-                {
-                    for (int i = 0; i < State.Capacity; i++)
-                    {
-                        State.ControlOverrides[i] = VehicleControlOverride.None;
-                    }
-                }
-                else
-                {
-                    RestoreCachedProviderOverrides();
-                }
+                ClearMesoStateOverrides();
             }
 
             if (hasMeso || hasDecisionProvider)
@@ -303,7 +238,7 @@ namespace Project.Traffic.Framework
                 if (hasDecisionProvider)
                 {
                     _observationProvider.BeginStep(_stepIndex, _simTimeSec, clampedDt, Config, GlobalMaxSpeedMps);
-                    EvaluateExternalDecisions(clampedDt, preserveExistingWhenDefault: hasMeso);
+                    _decisionBridge.EvaluateStep(State, _observationProvider, clampedDt, preserveExistingWhenDefault: hasMeso);
                 }
                 deps = default;
             }
@@ -390,188 +325,10 @@ namespace Project.Traffic.Framework
                 _mesoCoordinator.OnStepCompleted(_stepIndex, _simTimeSec);
             }
 
-            if (_decisionProvider != null)
-            {
-                _decisionProvider.OnStepCompleted(_stepIndex, _simTimeSec);
-            }
+            _decisionBridge.OnStepCompleted(_stepIndex, _simTimeSec);
 
             _stepWatch.Stop();
             RefreshMetrics((float)_stepWatch.Elapsed.TotalMilliseconds);
-        }
-
-        private void ApplyMesoGoals()
-        {
-            int cap = State.Capacity;
-            double simTime = _simTimeSec;
-            for (int v = 0; v < cap; v++)
-            {
-                if (State.Active[v] == 0)
-                {
-                    State.ControlOverrides[v] = VehicleControlOverride.None;
-                    continue;
-                }
-
-                uint tripId = State.Behavior[v].TripId;
-                if (_mesoCoordinator.TryGetVehicleGoal(v, tripId, simTime, out MesoGoal goal) &&
-                    goal.Matches(v, tripId, simTime))
-                {
-                    State.ControlOverrides[v] = goal.ToSafeControlOverride();
-                }
-                else
-                {
-                    State.ControlOverrides[v] = VehicleControlOverride.None;
-                }
-            }
-        }
-
-        private void EnsureProviderCacheCapacity(int capacity)
-        {
-            if (_lastProviderOverrides.Length >= capacity) return;
-            int oldLen = _lastProviderOverrides.Length;
-            Array.Resize(ref _lastProviderOverrides, capacity);
-            Array.Resize(ref _lastProviderTripIds, capacity);
-            for (int i = oldLen; i < capacity; i++)
-            {
-                _lastProviderOverrides[i] = VehicleControlOverride.None;
-                _lastProviderTripIds[i] = 0u;
-            }
-        }
-
-        private void RestoreCachedProviderOverrides()
-        {
-            int cap = State.Capacity;
-            EnsureProviderCacheCapacity(cap);
-            for (int v = 0; v < cap; v++)
-            {
-                if (State.Active[v] != 0 && _lastProviderTripIds[v] == State.Behavior[v].TripId)
-                {
-                    State.ControlOverrides[v] = _lastProviderOverrides[v];
-                }
-                else
-                {
-                    State.ControlOverrides[v] = VehicleControlOverride.None;
-                    _lastProviderOverrides[v] = VehicleControlOverride.None;
-                    _lastProviderTripIds[v] = 0u;
-                }
-            }
-        }
-
-        private static VehicleControlOverride MergeOverrides(in VehicleControlOverride baseOv, in VehicleControlOverride topOv)
-        {
-            if (!topOv.HasAny) return baseOv;
-            VehicleControlOverride merged = baseOv;
-            if (topOv.HasLongitudinal)
-            {
-                merged.OverrideFlags |= VehicleControlOverride.FlagLongitudinal;
-                merged.LongitudinalMode = topOv.LongitudinalMode;
-                merged.JunctionIntent = topOv.JunctionIntent;
-                merged.TargetSpeedMps = topOv.TargetSpeedMps;
-                merged.AccelerationMps2 = topOv.AccelerationMps2;
-            }
-            if (topOv.HasLateral)
-            {
-                merged.OverrideFlags |= VehicleControlOverride.FlagLateral;
-                merged.LateralIntent = topOv.LateralIntent;
-                merged.TargetSubLaneIndex = topOv.TargetSubLaneIndex;
-                merged.RespectSafetyGap = topOv.RespectSafetyGap;
-                merged.TargetLateralOffset = topOv.TargetLateralOffset;
-            }
-            if (topOv.HasRouting)
-            {
-                merged.OverrideFlags |= VehicleControlOverride.FlagRouting;
-                merged.PreferredTransitionIndex = topOv.PreferredTransitionIndex;
-            }
-            return merged;
-        }
-
-        private void EvaluateExternalDecisions(float dt, bool preserveExistingWhenDefault)
-        {
-            float interval = _decisionOptions.DecisionIntervalSec;
-            int maxControlled = _decisionOptions.MaxControlledVehicles > 0
-                ? _decisionOptions.MaxControlledVehicles
-                : int.MaxValue;
-            int controlledCount = 0;
-            int cap = State.Capacity;
-            EnsureProviderCacheCapacity(cap);
-
-            for (int v = 0; v < cap; v++)
-            {
-                if (State.Active[v] == 0)
-                {
-                    _lastProviderOverrides[v] = VehicleControlOverride.None;
-                    _lastProviderTripIds[v] = 0u;
-                    continue;
-                }
-
-                uint tripId = State.Behavior[v].TripId;
-                if (_lastProviderTripIds[v] != tripId)
-                {
-                    _lastProviderOverrides[v] = VehicleControlOverride.None;
-                    _lastProviderTripIds[v] = tripId;
-                }
-
-                VehicleType vType = State.Types[v];
-                if (!_decisionProvider.ShouldControlVehicle(v, vType))
-                {
-                    _lastProviderOverrides[v] = VehicleControlOverride.None;
-                    if (!preserveExistingWhenDefault)
-                    {
-                        State.ControlOverrides[v] = VehicleControlOverride.None;
-                    }
-                    continue;
-                }
-
-                if (controlledCount >= maxControlled)
-                {
-                    _lastProviderOverrides[v] = VehicleControlOverride.None;
-                    if (!preserveExistingWhenDefault)
-                    {
-                        State.ControlOverrides[v] = VehicleControlOverride.None;
-                    }
-                    continue;
-                }
-
-                controlledCount++;
-
-                if (interval > 0f)
-                {
-                    float remaining = State.DecisionCooldowns[v] - dt;
-                    if (remaining > 0f)
-                    {
-                        State.DecisionCooldowns[v] = remaining;
-                        if (preserveExistingWhenDefault && _lastProviderOverrides[v].HasAny)
-                        {
-                            // Keep staggered provider override on top of current meso goal during cooldown ticks
-                            State.ControlOverrides[v] = MergeOverrides(State.ControlOverrides[v], _lastProviderOverrides[v]);
-                        }
-                        continue;
-                    }
-                    State.DecisionCooldowns[v] = interval;
-                }
-
-                VehicleDecisionSet decision = _decisionProvider.EvaluateVehicle(v, _observationProvider);
-                VehicleControlOverride providerOv = VehicleControlOverride.FromDecisionSet(in decision);
-                _lastProviderOverrides[v] = providerOv;
-                _lastProviderTripIds[v] = tripId;
-
-                if (!preserveExistingWhenDefault)
-                {
-                    State.ControlOverrides[v] = providerOv;
-                }
-                else if (providerOv.HasAny)
-                {
-                    State.ControlOverrides[v] = MergeOverrides(State.ControlOverrides[v], providerOv);
-                }
-            }
-        }
-
-        private float ComputeInitialDecisionCooldown(int slot)
-        {
-            if (_decisionProvider == null || !_decisionOptions.EnableStaggeredUpdates || _decisionOptions.DecisionIntervalSec <= 0f)
-            {
-                return 0f;
-            }
-            return (slot * 0.033f) % _decisionOptions.DecisionIntervalSec;
         }
 
         /// <summary>
@@ -587,94 +344,12 @@ namespace Project.Traffic.Framework
             int destinationLaneIndex = -1,
             bool computeAStarRoute = true)
         {
-            if (!IsInitialized || laneIndex < 0 || laneIndex >= Graph.Lanes.Length)
-                return -1;
-
-            int slot = FindFreeSlot();
-            if (slot < 0) return -1;
-
-            LaneData lane = Graph.Lanes[laneIndex];
-            VehicleSpec spec = VehicleSpec.Get(type, Config.Profile);
-            float dist = math.clamp(distanceAlongLane, 0f, math.max(0.1f, lane.Length - 0.1f));
-            float latOffset = TrafficGraphQueries.ComputeSubLaneOffset(lane, type, spec, subLaneIndex, Config.Profile);
-
-            TrafficGraphQueries.EvaluatePolyline(
-                Graph.LaneCenterlinePoints, Graph.LaneCenterlineCumDist,
-                lane.CenterlineStart, lane.CenterlineCount,
-                dist, lane.EntryPosition, lane.EntryForward,
-                out float3 pos, out float3 fwd);
-
-            float3 right = new float3(fwd.z, 0f, -fwd.x);
-            pos += right * latOffset;
-
-            State.Active[slot] = 1;
-            State.Types[slot] = type;
-            State.ControlOverrides[slot] = VehicleControlOverride.None;
-            State.DecisionCooldowns[slot] = ComputeInitialDecisionCooldown(slot);
-            State.Kinematics[slot] = new VehicleKinematics
-            {
-                Speed = math.max(0f, initialSpeed),
-                Acceleration = 0f,
-                LaneIndex = laneIndex,
-                DistanceAlongLane = dist,
-                TransitionIndex = -1,
-                DistanceAlongCurve = 0f,
-                SubLaneIndex = subLaneIndex,
-                LateralOffset = latOffset,
-                TargetLateralOffset = latOffset,
-                Position = pos,
-                Forward = fwd
-            };
-
-            uint tripId = ++_tripCounter;
-            State.Behavior[slot] = new VehicleBehaviorState
-            {
-                TripId = tripId,
-                TransitState = (byte)VehicleTransitState.Cruising,
-                RecklessFlag = 0,
-                ReachedDestination = 0,
-                NeedsReroute = 0,
-                SpeedPreference = 1.0f,
-                CooperationWillingness = MesoDriverTraits.ComputeCooperationWillingness(Config.RandomSeed, tripId),
-                WaitTimer = 0f,
-                BlockTimer = 0f,
-                LaneChangeCooldown = 0f,
-                ColorTint = 1.0f,
-                PlannedTransitionIndex = -1
-            };
-
-            int goalLane = destinationLaneIndex >= 0 ? destinationLaneIndex : laneIndex;
-            State.RouteHeaders[slot] = new VehicleRouteHeader
-            {
-                CurrentStep = 0,
-                RouteLength = 1,
-                DestinationLaneIndex = goalLane
-            };
-            State.RouteLaneBuffer[slot * TrafficSimulationState.MaxRouteLength] = laneIndex;
-
-            if (computeAStarRoute && goalLane != laneIndex)
-            {
-                _pathRequestBatch[0] = new PathfindRequest
-                {
-                    VehicleId = slot,
-                    StartLaneIndex = laneIndex,
-                    GoalLaneIndex = goalLane,
-                    VehicleType = type,
-                    Seed = ++_tripCounter
-                };
-                Pathfinder.ExecuteBatch(
-                    _pathRequestBatch, 1, Graph, State.LaneStats,
-                    State.RouteHeaders, State.RouteLaneBuffer, State.Behavior,
-                    Config.EnableCongestionRouting, Config.Profile);
-            }
-
-            // Populate initial render transform immediately
-            quaternion rot = quaternion.LookRotationSafe(fwd, new float3(0f, 1f, 0f));
-            State.InstanceMatrices[slot] = float4x4.TRS(pos + new float3(0f, 0.04f, 0f), rot, new float3(spec.Width, spec.Height, spec.Length));
-            State.InstanceColors[slot] = spec.BaseColor;
-            State.InstanceVisible[slot] = 1;
-
-            return slot;
+            if (!IsInitialized) return -1;
+            return _fleetSpawner.SpawnVehicleManual(
+                Graph, State, Pathfinder, _pathRequestBatch,
+                in Config, ref _tripCounter, _decisionBridge.ComputeInitialCooldown,
+                type, laneIndex, distanceAlongLane, initialSpeed,
+                subLaneIndex, destinationLaneIndex, computeAStarRoute);
         }
 
         /// <summary>
@@ -682,29 +357,8 @@ namespace Project.Traffic.Framework
         /// </summary>
         public void AssignRouteManual(int vehicleId, params int[] laneSequence)
         {
-            if (!IsInitialized || vehicleId < 0 || vehicleId >= State.Capacity || laneSequence == null || laneSequence.Length == 0)
-                return;
-
-            int len = math.min(laneSequence.Length, TrafficSimulationState.MaxRouteLength);
-            int routeBase = vehicleId * TrafficSimulationState.MaxRouteLength;
-            for (int i = 0; i < len; i++)
-            {
-                State.RouteLaneBuffer[routeBase + i] = laneSequence[i];
-            }
-
-            State.RouteHeaders[vehicleId] = new VehicleRouteHeader
-            {
-                CurrentStep = 0,
-                RouteLength = len,
-                DestinationLaneIndex = laneSequence[len - 1]
-            };
-
-            var beh = State.Behavior[vehicleId];
-            beh.NeedsReroute = 0;
-            beh.PlannedTransitionIndex = len > 1
-                ? TrafficGraphQueries.FindTransitionIndex(Graph.Lanes, Graph.Transitions, laneSequence[0], laneSequence[1])
-                : -1;
-            State.Behavior[vehicleId] = beh;
+            if (!IsInitialized) return;
+            TrafficFleetSpawner.AssignRouteManual(Graph, State, vehicleId, laneSequence);
         }
 
         /// <summary>
@@ -764,11 +418,7 @@ namespace Project.Traffic.Framework
                 State.ControlOverrides[i] = VehicleControlOverride.None;
                 State.DecisionCooldowns[i] = 0f;
             }
-            for (int i = 0; i < _lastProviderOverrides.Length; i++)
-            {
-                _lastProviderOverrides[i] = VehicleControlOverride.None;
-                _lastProviderTripIds[i] = 0u;
-            }
+            _decisionBridge.ResetCache();
             if (State.StopLineEvents.IsCreated)
             {
                 State.StopLineEvents.Clear();
@@ -777,273 +427,70 @@ namespace Project.Traffic.Framework
             _totalCompletedTrips = 0;
             if (TargetVehicleCount > 0 && Graph.DrivableLanes.Length > 0)
             {
-                SpawnInitialVehicles(TargetVehicleCount);
+                _fleetSpawner.SpawnInitialVehicles(
+                    Graph, State, Pathfinder, _pathRequestBatch,
+                    in Config, GlobalMaxSpeedMps, ref _rng, ref _tripCounter,
+                    _decisionBridge.ComputeInitialCooldown, TargetVehicleCount);
             }
             RefreshMetrics(0f);
         }
 
-        private struct InitialPlace
+        public void Dispose()
         {
-            public int Lane;
-            public float Distance;
-            public byte SubLane;
-            public VehicleType Type;
-            public float2 Center, Forward;
-            public float HalfLength, HalfWidth;
+            _mesoCoordinator = null;
+            _mesoAppliedLastStep = false;
+            _decisionBridge.Detach();
+            _observationProvider = null;
+            if (_pathRequestBatch.IsCreated) _pathRequestBatch.Dispose();
+            Pathfinder?.Dispose();
+            Pathfinder = null;
+            State?.Dispose();
+            State = null;
+            Graph?.Dispose();
+            Graph = null;
+        }
 
-            public bool Overlaps(InitialPlace other)
+        private void ClearMesoStateOverrides()
+        {
+            if (State.StopLineEvents.IsCreated)
             {
-                float2 delta = other.Center - Center;
-                float reach = HalfLength + HalfWidth + other.HalfLength + other.HalfWidth;
-                if (math.lengthsq(delta) > reach * reach) return false;
-                return !Separated(delta, other) && !other.Separated(delta, this);
+                State.StopLineEvents.Clear();
             }
-
-            // Separating axes for oriented footprints, including where two ways overlap.
-            private bool Separated(float2 delta, InitialPlace other)
+            if (!_decisionBridge.HasProvider)
             {
-                float2 right = new float2(Forward.y, -Forward.x);
-                float c = math.abs(math.dot(Forward, other.Forward));
-                float s = math.abs(math.dot(right, other.Forward));
-                return math.abs(math.dot(delta, Forward)) >= HalfLength + other.HalfLength * c + other.HalfWidth * s ||
-                       math.abs(math.dot(delta, right)) >= HalfWidth + other.HalfWidth * c + other.HalfLength * s;
+                for (int i = 0; i < State.Capacity; i++)
+                {
+                    State.ControlOverrides[i] = VehicleControlOverride.None;
+                }
+            }
+            else
+            {
+                _decisionBridge.RestoreCachedOverrides(State);
             }
         }
 
-        private void SpawnRandomFleet(int target)
+        private void ApplyMesoGoals()
         {
-            // Generate feasible rows first, then sample without replacement. Under heavy
-            // demand prefer motorbike rows rather than shortening or stacking vehicles.
-            var candidates = new List<InitialPlace>();
-            var places = new List<InitialPlace>(target);
-            for (int pass = 0; pass < 3 && places.Count < target; pass++)
+            int cap = State.Capacity;
+            double simTime = _simTimeSec;
+            for (int v = 0; v < cap; v++)
             {
-                candidates.Clear();
-                places.Clear();
-                foreach (int index in Graph.DrivableLanes)
+                if (State.Active[v] == 0)
                 {
-                    LaneData lane = Graph.Lanes[index];
-                    if ((lane.Flags & (byte)LaneFlags.DeadEndTrap) != 0 || lane.Layer != 0) continue;
-                    float cursor = _rng.NextFloat(0.5f, 1.7f);
-                    while (cursor < lane.Length)
-                    {
-                        VehicleType type = Config.SampleVehicleType(ref _rng);
-                        if (pass > 0 && (pass == 2 || _rng.NextFloat() < 0.7f)) type = VehicleType.Motorbike;
-                        if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(type)) == 0) type = VehicleType.Motorbike;
-                        if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(type)) == 0) break;
-                        VehicleSpec spec = VehicleSpec.Get(type, Config.Profile);
-                        if (cursor + spec.Length + 0.5f > lane.Length) break;
-                        int columns = spec.CanUseSubLane != 0 ? lane.SubLaneCount : 1;
-                        for (byte column = 0; column < columns; column++)
-                        {
-                            float distance = cursor + spec.Length * 0.5f + _rng.NextFloat(0f, 0.24f);
-                            TrafficGraphQueries.EvaluatePolyline(Graph.LaneCenterlinePoints, Graph.LaneCenterlineCumDist,
-                                lane.CenterlineStart, lane.CenterlineCount, distance, lane.EntryPosition, lane.EntryForward,
-                                out float3 pos, out float3 forward);
-                            float offset = TrafficGraphQueries.ComputeSubLaneOffset(lane, type, spec, column, Config.Profile);
-                            candidates.Add(new InitialPlace {
-                                Lane = index, Distance = distance, SubLane = column, Type = type,
-                                Center = pos.xz + new float2(forward.z, -forward.x) * offset,
-                                Forward = math.normalizesafe(forward.xz), HalfLength = spec.Length * 0.5f + 0.04f,
-                                HalfWidth = spec.Width * 0.5f + 0.03f
-                            });
-                        }
-                        cursor += spec.Length + spec.MinGap + _rng.NextFloat(0f, 0.25f);
-                    }
-                }
-                for (int n = candidates.Count; n > 0 && places.Count < target; n--)
-                {
-                    int pick = _rng.NextInt(n);
-                    InitialPlace place = candidates[pick];
-                    candidates[pick] = candidates[n - 1];
-                    bool blocked = false;
-                    foreach (var used in places)
-                        if (place.Overlaps(used)) { blocked = true; break; }
-                    if (!blocked) places.Add(place);
-                }
-            }
-            if (places.Count < target)
-                throw new InvalidOperationException($"Found only {places.Count} non-overlapping starting positions for {target} vehicles.");
-
-            int batch = 0;
-            for (int slot = 0; slot < places.Count; slot++)
-            {
-                InitialPlace p = places[slot];
-                bool atExit = (Graph.Lanes[p.Lane].Flags & (byte)LaneFlags.BoundaryExit) != 0;
-                int goal = atExit ? p.Lane : PickDestinationLane(p.Lane);
-                InitializeVehicleSlot(slot, p.Type, p.Lane, p.Distance, p.SubLane, goal, startWithCruiseSpeed: false);
-                var k = State.Kinematics[slot];
-                k.Speed = 0f;
-                State.Kinematics[slot] = k;
-                if (goal != p.Lane)
-                    _pathRequestBatch[batch++] = new PathfindRequest { VehicleId = slot, StartLaneIndex = p.Lane,
-                        GoalLaneIndex = goal, VehicleType = p.Type, Seed = ++_tripCounter };
-            }
-            if (batch > 0) ExecutePathBatchWithRetry(batch, maxRetries: 3);
-        }
-
-        private void SpawnInitialVehicles(int count)
-        {
-            if (Config.RandomizeInitialFleet)
-            {
-                SpawnRandomFleet(math.min(count, State.Capacity));
-                return;
-            }
-            if (Config.StrictBoundaryToBoundaryFlow && Graph.BoundaryEntryLanes.Length > 0)
-            {
-                // Spawn only an initial wave right at the outer boundary entry lanes; continuous demand streams the rest in
-                int entryCount = Graph.BoundaryEntryLanes.Length;
-                int initialWave = math.min(math.min(count, entryCount), State.Capacity);
-                int initBatch = 0;
-                int spawnedCount = 0;
-
-                for (int i = 0; i < entryCount && spawnedCount < initialWave; i++)
-                {
-                    int laneIdx = Graph.BoundaryEntryLanes[i];
-                    LaneData lane = Graph.Lanes[laneIdx];
-                    VehicleType vType = Config.SampleVehicleType(ref _rng);
-                    VehicleSpec spec = VehicleSpec.Get(vType, Config.Profile);
-
-                    if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(vType)) == 0)
-                    {
-                        vType = VehicleType.Motorbike;
-                        spec = VehicleSpec.Get(vType, Config.Profile);
-                    }
-                    if (lane.Length < spec.Length + 3.0f) continue;
-
-                    int slot = spawnedCount;
-                    byte subLane = SampleSubLane(lane, spec);
-                    int goalLane = PickDestinationLane(laneIdx);
-                    InitializeVehicleSlot(slot, vType, laneIdx, 2.0f, subLane, goalLane, startWithCruiseSpeed: true);
-
-                    if (initBatch < _pathRequestBatch.Length && goalLane != laneIdx)
-                    {
-                        _pathRequestBatch[initBatch++] = new PathfindRequest
-                        {
-                            VehicleId = slot,
-                            StartLaneIndex = laneIdx,
-                            GoalLaneIndex = goalLane,
-                            VehicleType = vType,
-                            Seed = ++_tripCounter
-                        };
-                    }
-                    spawnedCount++;
+                    State.ControlOverrides[v] = VehicleControlOverride.None;
+                    continue;
                 }
 
-                if (initBatch > 0)
+                uint tripId = State.Behavior[v].TripId;
+                if (_mesoCoordinator.TryGetVehicleGoal(v, tripId, simTime, out MesoGoal goal) &&
+                    goal.Matches(v, tripId, simTime))
                 {
-                    ExecutePathBatchWithRetry(initBatch, maxRetries: 3);
+                    State.ControlOverrides[v] = goal.ToSafeControlOverride();
                 }
-                return;
-            }
-
-            var pool = Graph.CoreDrivableLanes.Length > 0 ? Graph.CoreDrivableLanes : Graph.DrivableLanes;
-            int drivableCount = pool.Length;
-            if (drivableCount == 0) return;
-
-            int target = math.min(count, State.Capacity);
-            int batchCount = 0;
-
-            // Track next free spawn distance per lane to avoid overlapping vehicles on spawn
-            var laneCursor = new NativeArray<float>(Graph.Lanes.Length, Allocator.Temp);
-            for (int l = 0; l < laneCursor.Length; l++) laneCursor[l] = 3.0f;
-
-            try
-            {
-                int spawned = 0;
-                int attempts = 0;
-                int maxAttempts = target * 8 + 64;
-
-                while (spawned < target && attempts < maxAttempts)
+                else
                 {
-                    attempts++;
-                    int laneIdx = pool[_rng.NextInt(0, drivableCount)];
-                    LaneData lane = Graph.Lanes[laneIdx];
-                    VehicleType vType = Config.SampleVehicleType(ref _rng);
-                    VehicleSpec spec = VehicleSpec.Get(vType, Config.Profile);
-
-                    if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(vType)) == 0)
-                    {
-                        vType = VehicleType.Motorbike;
-                        spec = VehicleSpec.Get(vType, Config.Profile);
-                    }
-
-                    float cursor = laneCursor[laneIdx];
-                    if (cursor + spec.Length + 2.0f > lane.Length)
-                        continue;
-
-                    int slot = spawned;
-                    byte subLane = SampleSubLane(lane, spec);
-                    float dist = cursor;
-                    laneCursor[laneIdx] = cursor + spec.Length + spec.MinGap + _rng.NextFloat(3.0f, 10.0f);
-
-                    int goalLane = PickDestinationLane(laneIdx);
-                    InitializeVehicleSlot(slot, vType, laneIdx, dist, subLane, goalLane, startWithCruiseSpeed: true);
-
-                    if (batchCount < _pathRequestBatch.Length && goalLane != laneIdx)
-                    {
-                        _pathRequestBatch[batchCount++] = new PathfindRequest
-                        {
-                            VehicleId = slot,
-                            StartLaneIndex = laneIdx,
-                            GoalLaneIndex = goalLane,
-                            VehicleType = vType,
-                            Seed = ++_tripCounter
-                        };
-                    }
-
-                    spawned++;
+                    State.ControlOverrides[v] = VehicleControlOverride.None;
                 }
-
-                // Run initial A* routes immediately + retry up to 2 times for unreachable O-D pairs
-                if (batchCount > 0)
-                {
-                    ExecutePathBatchWithRetry(batchCount, maxRetries: 2);
-                }
-            }
-            finally
-            {
-                laneCursor.Dispose();
-            }
-        }
-
-        private void ExecutePathBatchWithRetry(int batchCount, int maxRetries)
-        {
-            Pathfinder.ExecuteBatch(
-                _pathRequestBatch, batchCount, Graph, State.LaneStats,
-                State.RouteHeaders, State.RouteLaneBuffer, State.Behavior,
-                Config.EnableCongestionRouting, Config.Profile);
-
-            for (int retry = 0; retry < maxRetries; retry++)
-            {
-                int retryCount = 0;
-                for (int r = 0; r < batchCount; r++)
-                {
-                    int v = _pathRequestBatch[r].VehicleId;
-                    if (State.Active[v] != 0 && State.RouteHeaders[v].RouteLength <= 1)
-                    {
-                        int startLane = State.Kinematics[v].LaneIndex;
-                        int newGoal = PickDestinationLane(startLane);
-                        if (newGoal != startLane)
-                        {
-                            _pathRequestBatch[retryCount++] = new PathfindRequest
-                            {
-                                VehicleId = v,
-                                StartLaneIndex = startLane,
-                                GoalLaneIndex = newGoal,
-                                VehicleType = State.Types[v],
-                                Seed = ++_tripCounter
-                            };
-                        }
-                    }
-                }
-
-                if (retryCount == 0) break;
-                batchCount = retryCount;
-                Pathfinder.ExecuteBatch(
-                    _pathRequestBatch, batchCount, Graph, State.LaneStats,
-                    State.RouteHeaders, State.RouteLaneBuffer, State.Behavior,
-                    Config.EnableCongestionRouting, Config.Profile);
             }
         }
 
@@ -1081,7 +528,7 @@ namespace Project.Traffic.Framework
                         VehicleRouteHeader hdr = State.RouteHeaders[v];
                         int goal = hdr.DestinationLaneIndex >= 0 && hdr.DestinationLaneIndex != kin.LaneIndex
                             ? hdr.DestinationLaneIndex
-                            : PickDestinationLane(kin.LaneIndex);
+                            : _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, kin.LaneIndex);
 
                         _pathRequestBatch[batchCount++] = new PathfindRequest
                         {
@@ -1132,11 +579,15 @@ namespace Project.Traffic.Framework
                     {
                         if (State.Active[v] != 0) continue;
 
-                        int originLane = PickOriginLaneWithClearance(out VehicleType vType, out byte subLane);
+                        int originLane = _fleetSpawner.PickOriginLaneWithClearance(
+                            Graph, State, in Config, ref _rng, out VehicleType vType, out byte subLane);
                         if (originLane < 0) break;
 
-                        int goalLane = PickDestinationLane(originLane);
-                        InitializeVehicleSlot(v, vType, originLane, 2.0f, subLane, goalLane, startWithCruiseSpeed: false);
+                        int goalLane = _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, originLane);
+                        _fleetSpawner.InitializeVehicleSlot(
+                            Graph, State, in Config, GlobalMaxSpeedMps, ref _rng, ref _tripCounter,
+                            _decisionBridge.ComputeInitialCooldown,
+                            v, vType, originLane, 2.0f, subLane, goalLane, startWithCruiseSpeed: false);
 
                         if (batchCount < budget)
                         {
@@ -1167,262 +618,10 @@ namespace Project.Traffic.Framework
             // 4. Execute budgeted A* batch in Burst (with 1 fast retry for unreachable O-D pairs)
             if (batchCount > 0)
             {
-                ExecutePathBatchWithRetry(batchCount, maxRetries: 1);
+                _fleetSpawner.ExecutePathBatchWithRetry(
+                    Graph, State, Pathfinder, _pathRequestBatch,
+                    in Config, ref _rng, ref _tripCounter, batchCount, maxRetries: 1);
             }
-        }
-
-        private void InitializeVehicleSlot(
-            int slot,
-            VehicleType vType,
-            int laneIdx,
-            float distAlongLane,
-            byte subLane,
-            int goalLaneIdx,
-            bool startWithCruiseSpeed)
-        {
-            LaneData lane = Graph.Lanes[laneIdx];
-            VehicleSpec spec = VehicleSpec.Get(vType, Config.Profile);
-            float latOffset = TrafficGraphQueries.ComputeSubLaneOffset(lane, vType, spec, subLane, Config.Profile);
-
-            TrafficGraphQueries.EvaluatePolyline(
-                Graph.LaneCenterlinePoints, Graph.LaneCenterlineCumDist,
-                lane.CenterlineStart, lane.CenterlineCount,
-                distAlongLane, lane.EntryPosition, lane.EntryForward,
-                out float3 pos, out float3 fwd);
-
-            float3 right = new float3(fwd.z, 0f, -fwd.x);
-            pos += right * latOffset;
-
-            float speedPref = _rng.NextFloat(0.86f, 1.14f);
-            float initSpeed = startWithCruiseSpeed
-                ? math.min(lane.SpeedLimitMps, math.min(spec.MaxSpeedMps, GlobalMaxSpeedMps)) * _rng.NextFloat(0.45f, 0.85f)
-                : math.min(lane.SpeedLimitMps * 0.5f, 6.0f);
-
-            byte reckless = (byte)(_rng.NextFloat() < Config.RecklessDriverRatio ? 1 : 0);
-            float tint = _rng.NextFloat(0.82f, 1.12f);
-
-            State.Active[slot] = 1;
-            State.Types[slot] = vType;
-            State.ControlOverrides[slot] = VehicleControlOverride.None;
-            State.DecisionCooldowns[slot] = ComputeInitialDecisionCooldown(slot);
-            State.Kinematics[slot] = new VehicleKinematics
-            {
-                Speed = initSpeed,
-                Acceleration = 0f,
-                LaneIndex = laneIdx,
-                DistanceAlongLane = distAlongLane,
-                TransitionIndex = -1,
-                DistanceAlongCurve = 0f,
-                SubLaneIndex = subLane,
-                LateralOffset = latOffset,
-                TargetLateralOffset = latOffset,
-                Position = pos,
-                Forward = fwd
-            };
-
-            uint tripId = ++_tripCounter;
-            State.Behavior[slot] = new VehicleBehaviorState
-            {
-                TripId = tripId,
-                TransitState = (byte)VehicleTransitState.Cruising,
-                RecklessFlag = reckless,
-                ReachedDestination = 0,
-                NeedsReroute = 0,
-                SpeedPreference = speedPref,
-                CooperationWillingness = MesoDriverTraits.ComputeCooperationWillingness(Config.RandomSeed, tripId),
-                WaitTimer = 0f,
-                BlockTimer = 0f,
-                LaneChangeCooldown = _rng.NextFloat(0.5f, 2.0f),
-                ColorTint = tint,
-                PlannedTransitionIndex = -1
-            };
-
-            State.RouteHeaders[slot] = new VehicleRouteHeader
-            {
-                CurrentStep = 0,
-                RouteLength = 1,
-                DestinationLaneIndex = goalLaneIdx
-            };
-            State.RouteLaneBuffer[slot * TrafficSimulationState.MaxRouteLength] = laneIdx;
-
-            quaternion rot = quaternion.LookRotationSafe(fwd, new float3(0f, 1f, 0f));
-            State.InstanceMatrices[slot] = float4x4.TRS(pos + new float3(0f, 0.04f, 0f), rot, new float3(spec.Width, spec.Height, spec.Length));
-            float4 col = spec.BaseColor * tint;
-            col.w = 1f;
-            State.InstanceColors[slot] = col;
-            State.InstanceVisible[slot] = 1;
-        }
-
-        private int PickOriginLaneWithClearance(out VehicleType vType, out byte subLane)
-        {
-            vType = Config.SampleVehicleType(ref _rng);
-            VehicleSpec spec = VehicleSpec.Get(vType, Config.Profile);
-            subLane = 0;
-
-            var corePool = Graph.CoreDrivableLanes.Length > 0 ? Graph.CoreDrivableLanes : Graph.DrivableLanes;
-            bool strictBoundary = Config.StrictBoundaryToBoundaryFlow && Graph.BoundaryEntryLanes.Length > 0;
-            bool useBoundary = strictBoundary || (Graph.BoundaryEntryLanes.Length > 0 && _rng.NextFloat() < 0.45f);
-            int poolLen = useBoundary ? Graph.BoundaryEntryLanes.Length : corePool.Length;
-            if (poolLen == 0) return -1;
-
-            int maxAttempts = strictBoundary ? math.max(12, poolLen) : 12;
-            for (int attempt = 0; attempt < maxAttempts; attempt++)
-            {
-                int laneIdx = useBoundary
-                    ? Graph.BoundaryEntryLanes[_rng.NextInt(0, poolLen)]
-                    : corePool[_rng.NextInt(0, poolLen)];
-
-                LaneData lane = Graph.Lanes[laneIdx];
-                if (lane.Length < spec.Length + 3.0f) continue;
-
-                if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(vType)) == 0)
-                {
-                    vType = VehicleType.Motorbike;
-                    spec = VehicleSpec.Get(vType, Config.Profile);
-                }
-
-                // Require enough entry clearance so newly spawned vehicle never overlaps an existing queue
-                if (State.LaneStats[laneIdx].TailClearance >= spec.Length + 3.0f)
-                {
-                    subLane = SampleSubLane(lane, spec);
-                    return laneIdx;
-                }
-            }
-
-            return -1;
-        }
-
-        private byte SampleSubLane(in LaneData lane, in VehicleSpec spec)
-        {
-            if (spec.CanUseSubLane == 0 || !lane.AllowsSubLane)
-                return 0;
-
-            int count = Config.Profile == TrafficProfile.VietnamUrban
-                ? lane.SubLaneCount
-                : math.min(2, lane.SubLaneCount);
-
-            if (count >= 3)
-            {
-                // In Vietnam Urban, weight motorbikes naturally toward the curb/right sub-lane (20% left / 35% mid / 45% right)
-                float r = _rng.NextFloat();
-                if (r < 0.20f) return 0;
-                if (r < 0.55f) return 1;
-                return 2;
-            }
-            if (count == 2)
-            {
-                return (byte)_rng.NextInt(0, 2);
-            }
-            return 0;
-        }
-
-        private int PickDestinationLane(int originLane)
-        {
-            if (Config.StrictBoundaryToBoundaryFlow && Graph.BoundaryExitLanes.Length > 0)
-            {
-                int[] reachableExits = GetReachableBoundaryExits(originLane);
-                if (reachableExits != null && reachableExits.Length > 0)
-                {
-                    return reachableExits[_rng.NextInt(0, reachableExits.Length)];
-                }
-
-                int exitCount = Graph.BoundaryExitLanes.Length;
-                int fallback = Graph.BoundaryExitLanes[_rng.NextInt(0, exitCount)];
-                for (int attempt = 0; attempt < math.max(12, exitCount); attempt++)
-                {
-                    int cand = Graph.BoundaryExitLanes[_rng.NextInt(0, exitCount)];
-                    if (cand != originLane) return cand;
-                }
-                return fallback;
-            }
-
-            var corePool = Graph.CoreDrivableLanes.Length > 0 ? Graph.CoreDrivableLanes : Graph.DrivableLanes;
-            bool preferBoundaryExit = Graph.BoundaryExitLanes.Length > 0 && _rng.NextFloat() < 0.4f;
-            int poolLen = preferBoundaryExit ? Graph.BoundaryExitLanes.Length : corePool.Length;
-            if (poolLen == 0) return originLane;
-
-            for (int attempt = 0; attempt < 8; attempt++)
-            {
-                int cand = preferBoundaryExit
-                    ? Graph.BoundaryExitLanes[_rng.NextInt(0, poolLen)]
-                    : corePool[_rng.NextInt(0, poolLen)];
-                if (cand != originLane) return cand;
-            }
-
-            return corePool[_rng.NextInt(0, corePool.Length)];
-        }
-
-        private int[] GetReachableBoundaryExits(int originLane)
-        {
-            if (originLane < 0 || originLane >= Graph.Lanes.Length)
-                return Array.Empty<int>();
-
-            if (_reachableBoundaryExitsCache.TryGetValue(originLane, out int[] cached))
-                return cached;
-
-            var exitSet = new HashSet<int>();
-            for (int i = 0; i < Graph.BoundaryExitLanes.Length; i++)
-            {
-                exitSet.Add(Graph.BoundaryExitLanes[i]);
-            }
-
-            long originSeg = Graph.Lanes[originLane].ParentSegmentId;
-            float3 originEntryPos = Graph.Lanes[originLane].EntryPosition;
-            const float minCrossMapDistSq = 80f * 80f;
-            var visited = new HashSet<int> { originLane };
-            var queue = new Queue<int>();
-            queue.Enqueue(originLane);
-
-            var distantExits = new List<int>();
-            var preferredExits = new List<int>();
-            var anyExits = new List<int>();
-
-            while (queue.Count > 0)
-            {
-                int cur = queue.Dequeue();
-                LaneData curLane = Graph.Lanes[cur];
-
-                if (cur != originLane && exitSet.Contains(cur))
-                {
-                    anyExits.Add(cur);
-                    if (curLane.ParentSegmentId != originSeg)
-                    {
-                        preferredExits.Add(cur);
-                        float dx = curLane.ExitPosition.x - originEntryPos.x;
-                        float dz = curLane.ExitPosition.z - originEntryPos.z;
-                        if (dx * dx + dz * dz >= minCrossMapDistSq)
-                        {
-                            distantExits.Add(cur);
-                        }
-                    }
-                }
-
-                // Traverse outgoing directed transitions ONLY (matches TrafficPathfinder graph!)
-                int trEnd = curLane.TransitionStart + curLane.TransitionCount;
-                for (int t = curLane.TransitionStart; t < trEnd; t++)
-                {
-                    int next = Graph.Transitions[t].ToLaneIndex;
-                    if (next >= 0 && next < Graph.Lanes.Length && visited.Add(next))
-                    {
-                        queue.Enqueue(next);
-                    }
-                }
-            }
-
-            int[] result = distantExits.Count > 0
-                ? distantExits.ToArray()
-                : (preferredExits.Count > 0 ? preferredExits.ToArray() : anyExits.ToArray());
-            _reachableBoundaryExitsCache[originLane] = result;
-            return result;
-        }
-
-        private int FindFreeSlot()
-        {
-            for (int i = 0; i < State.Capacity; i++)
-            {
-                if (State.Active[i] == 0) return i;
-            }
-            return -1;
         }
 
         private void RefreshMetrics(float lastStepMs)
@@ -1478,21 +677,6 @@ namespace Project.Traffic.Framework
                 LastStepDurationMs = lastStepMs,
                 SimulationTimeSec = _simTimeSec
             };
-        }
-
-        public void Dispose()
-        {
-            _mesoCoordinator = null;
-            _mesoAppliedLastStep = false;
-            _decisionProvider = null;
-            _observationProvider = null;
-            if (_pathRequestBatch.IsCreated) _pathRequestBatch.Dispose();
-            Pathfinder?.Dispose();
-            Pathfinder = null;
-            State?.Dispose();
-            State = null;
-            Graph?.Dispose();
-            Graph = null;
         }
     }
 }

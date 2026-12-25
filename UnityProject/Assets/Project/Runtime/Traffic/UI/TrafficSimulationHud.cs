@@ -21,6 +21,7 @@ namespace Project.Runtime.Traffic
 
         public KeyCode ToggleKey = KeyCode.H;
         public KeyCode ToggleF3Key = KeyCode.F3;
+        public KeyCode ToggleWireframeKey = KeyCode.V;
         public bool StartDrawerExpanded = true;
         public bool ShowF3Info = true;
         public bool AutoAttachViewerToMainCamera = true;
@@ -76,6 +77,7 @@ namespace Project.Runtime.Traffic
         private UnityEngine.UI.Toggle _congestionToggle;
         private UnityEngine.UI.Toggle _blockedToggle;
         private UnityEngine.UI.Toggle _beaconsToggle;
+        private UnityEngine.UI.Toggle _noTextureToggle;
         private UnityEngine.UI.Toggle _heatmapToggle;
         private UnityEngine.UI.Toggle _routesToggle;
         private UnityEngine.UI.Toggle _curvesToggle;
@@ -134,6 +136,12 @@ namespace Project.Runtime.Traffic
             if (Input.GetKeyDown(ToggleF3Key))
             {
                 SetF3Visible(!ShowF3Info);
+            }
+
+            if (Input.GetKeyDown(ToggleWireframeKey) && Manager != null)
+            {
+                Manager.NoTextureLaneView = !Manager.NoTextureLaneView;
+                SyncControlsFromModel();
             }
 
             bool isLocked = Viewer != null && Viewer.IsCursorLocked;
@@ -305,6 +313,7 @@ namespace Project.Runtime.Traffic
                 if (_congestionToggle != null) _congestionToggle.SetIsOnWithoutNotify(Manager.Config.EnableCongestionRouting);
                 if (_blockedToggle != null) _blockedToggle.SetIsOnWithoutNotify(Manager.Config.EnableBlockedJunctionCheck);
                 if (_beaconsToggle != null) _beaconsToggle.SetIsOnWithoutNotify(Manager.ShowSignalBeacons);
+                if (_noTextureToggle != null) _noTextureToggle.SetIsOnWithoutNotify(Manager.NoTextureLaneView);
                 if (_heatmapToggle != null) _heatmapToggle.SetIsOnWithoutNotify(Manager.ShowCongestionHeatmap);
                 if (_routesToggle != null) _routesToggle.SetIsOnWithoutNotify(Manager.ShowSampleRoutes);
                 if (_curvesToggle != null) _curvesToggle.SetIsOnWithoutNotify(Manager.ShowJunctionCurves);
@@ -583,6 +592,11 @@ namespace Project.Runtime.Traffic
             {
                 if (_suppressCallbacks || Manager == null) return;
                 Manager.ShowSignalBeacons = v;
+            });
+            _noTextureToggle = CreateToggleRow(contentObj.transform, "No-Texture Lane/Path View [V]", false, v =>
+            {
+                if (_suppressCallbacks || Manager == null) return;
+                Manager.NoTextureLaneView = v;
             });
             _heatmapToggle = CreateToggleRow(contentObj.transform, "Scene Gizmo: Congestion Heatmap", false, v =>
             {
