@@ -24,7 +24,7 @@ namespace Project.Runtime.Traffic
         private int _builtLaneCount = -1;
         private int _builtTransitionCount = -1;
 
-        public void Render(TrafficSimulationEngine engine, bool noTextureMode)
+        public void Render(TrafficSimulationEngine engine, bool noTextureMode, Camera targetCamera = null)
         {
             if (engine == null || !engine.IsInitialized)
             {
@@ -38,12 +38,15 @@ namespace Project.Runtime.Traffic
                 return;
             }
 
-            HideSceneVisuals();
+            if (targetCamera == null)
+            {
+                HideSceneVisuals();
+            }
             EnsureLineResources(engine.Graph);
 
             if (_lineMesh != null && _lineMaterial != null)
             {
-                Graphics.DrawMesh(_lineMesh, Matrix4x4.identity, _lineMaterial, 0);
+                Graphics.DrawMesh(_lineMesh, Matrix4x4.identity, _lineMaterial, 0, targetCamera);
             }
         }
 

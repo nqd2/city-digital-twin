@@ -8,7 +8,9 @@ using Project.Traffic.Framework;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Project.Editor
 {
@@ -79,6 +81,163 @@ namespace Project.Editor
             string assetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
             string afterDir = DefaultOutputDir + "_after";
             ExportAudit(assetPath, afterDir, pinnedJunctions: new[] { 16, 206, 64, 52 });
+        }
+
+        [MenuItem("OSM2Unity/Record No-Texture Audit Angles Demo (1800 Vehicles)")]
+        public static void RecordAuditAnglesDemoMenu()
+        {
+            RecordAuditAnglesDemo("Assets/Project/Scenes/DemoRoadNetwork.asset");
+        }
+
+        public static void RecordAuditAnglesDemoBatchmode()
+        {
+            RecordAuditAnglesDemo("Assets/Project/Scenes/DemoRoadNetwork.asset");
+        }
+
+        public static void RecordAuditAnglesDemo(string roadNetworkAssetPath)
+        {
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
+            string outDir = Path.Combine(repoRoot, "TestResults", "LaneAudit");
+            string framesDir = Path.Combine(outDir, "frames");
+            if (Directory.Exists(framesDir)) Directory.Delete(framesDir, true);
+            Directory.CreateDirectory(framesDir);
+
+            var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(roadNetworkAssetPath);
+            if (asset == null || asset.Data == null)
+            {
+                Debug.LogError($"[LaneTopologyAudit] Could not load RoadNetworkAsset at {roadNetworkAssetPath}");
+                return;
+            }
+
+            // Empty dark scene (zero textures, zero buildings) so lanes, curves, and 1800 vehicles pop
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var lightObj = new GameObject("Directional Light");
+            var dirLight = lightObj.AddComponent<Light>();
+            dirLight.type = LightType.Directional;
+            dirLight.intensity = 1.35f;
+            dirLight.color = new Color(0.95f, 0.97f, 1.0f);
+            lightObj.transform.rotation = Quaternion.Euler(58f, -35f, 0f);
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.45f, 0.48f, 0.54f);
+
+            var camObj = new GameObject("AuditWireframeCamera");
+            camObj.tag = "MainCamera";
+            var cam = camObj.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.05f, 0.07f, 0.10f, 1f);
+            cam.fieldOfView = 52f;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = 2500f;
+
+            TrafficMapDescriptor desc = OsmRoadNetworkMapAdapter.ToMapDescriptor(asset.Data);
+            var cfg = TrafficConfig.Default;
+            cfg.RandomSeed = 42u;
+            cfg.EnableAdaptiveSignals = true;
+            cfg.EnableDynamicLaneSelection = true;
+            cfg.EnableCongestionRouting = true;
+
+            const int targetVehicles = 1800;
+            const float dt = 1f / 30f;
+            const int warmupTicks = 90;
+            const int framesPerShot = 120; // 4s per shot @ 30fps
+            int[] targetJunctions = { 16, 206, 64, 52, 58 };
+            int totalShots = 1 + targetJunctions.Length; // Shot 0 = Overview + 5 audited junctions = 24s (720 frames)
+            int totalFrames = totalShots * framesPerShot;
+
+            using var engine = new TrafficSimulationEngine(
+                desc,
+                targetVehicleCount: targetVehicles,
+                globalMaxSpeedMps: 14.0f,
+                config: cfg,
+                initialCapacity: 2200,
+                spawnInitialFleet: true);
+            using var vehicleRenderer = new TrafficVisualRenderer();
+            using var wireframeRenderer = new TrafficLaneWireframeRenderer();
+
+            for (int w = 0; w < warmupTicks; w++)
+            {
+                engine.Step(dt);
+            }
+
+            TrafficGraphData graph = engine.Graph;
+            var shotTargets = new List<(string label, Vector3 center, float height, float dist)>();
+            shotTargets.Add(("Overview — Nguyen Trai 400m", new Vector3(-20f, 0f, 10f), 320f, 210f));
+            for (int i = 0; i < targetJunctions.Length; i++)
+            {
+                int jIdx = targetJunctions[i];
+                Vector3 pos = (jIdx >= 0 && jIdx < graph.Junctions.Length)
+                    ? (Vector3)graph.Junctions[jIdx].Position
+                    : Vector3.zero;
+                float h = jIdx == 64 ? 54f : 40f;
+                float d = jIdx == 64 ? 30f : 22f;
+                shotTargets.Add(($"Audited Junction #{jIdx} ({pos.x:F0}, {pos.z:F0})", pos, h, d));
+            }
+
+            const int width = 1280;
+            const int height = 720;
+            var rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
+            rt.antiAliasing = 4;
+            rt.Create();
+            var readTex = new Texture2D(width, height, TextureFormat.RGB24, false);
+            cam.targetTexture = rt;
+
+            int maxObservedActive = 0;
+            try
+            {
+                for (int frame = 0; frame < totalFrames; frame++)
+                {
+                    engine.Step(dt);
+                    if (engine.Metrics.ActiveVehicles > maxObservedActive)
+                    {
+                        maxObservedActive = engine.Metrics.ActiveVehicles;
+                    }
+
+                    int shotIdx = math.min(totalShots - 1, frame / framesPerShot);
+                    float u = (frame % framesPerShot) / (float)framesPerShot;
+                    var shot = shotTargets[shotIdx];
+
+                    // Gentle orbital sweep around the target junction so every turn is crystal clear
+                    float orbitDeg = shotIdx == 0
+                        ? Mathf.Lerp(-25f, 20f, u)
+                        : Mathf.Lerp(-28f, 28f, u);
+                    float rad = orbitDeg * Mathf.Deg2Rad;
+                    Vector3 offset = new Vector3(Mathf.Sin(rad) * shot.dist, shot.height, -Mathf.Cos(rad) * shot.dist);
+                    camObj.transform.position = shot.center + offset;
+                    camObj.transform.LookAt(shot.center, Vector3.up);
+
+                    wireframeRenderer.Render(engine, noTextureMode: true, targetCamera: cam);
+                    vehicleRenderer.Render(engine, showSignals: true, targetCamera: cam);
+                    cam.Render();
+
+                    RenderTexture.active = rt;
+                    readTex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                    readTex.Apply(false, false);
+                    RenderTexture.active = null;
+
+                    File.WriteAllBytes(Path.Combine(framesDir, $"frame_{frame:D04}.png"), readTex.EncodeToPNG());
+                }
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                rt.Release();
+                UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(readTex);
+            }
+
+            var metaSb = new StringBuilder();
+            metaSb.AppendLine($"TotalFrames={totalFrames}");
+            metaSb.AppendLine($"ActiveVehiclesEnd={engine.Metrics.ActiveVehicles}");
+            metaSb.AppendLine($"MaxObservedActive={maxObservedActive}");
+            metaSb.AppendLine($"CompletedTrips={engine.Metrics.TotalCompletedTrips}");
+            metaSb.AppendLine($"AvgSpeedMps={engine.Metrics.AverageSpeedMps:F2}");
+            for (int i = 0; i < shotTargets.Count; i++)
+            {
+                metaSb.AppendLine($"Shot{i}={shotTargets[i].label}");
+            }
+            File.WriteAllText(Path.Combine(outDir, "demo_meta.txt"), metaSb.ToString());
+            Debug.Log($"[LaneTopologyAudit] Recorded {totalFrames} wireframe demo frames (maxActive={maxObservedActive}, endActive={engine.Metrics.ActiveVehicles}, trips={engine.Metrics.TotalCompletedTrips}) to {framesDir}");
         }
 
         public static void ExportAudit(string roadNetworkAssetPath, string outputDir, int[] pinnedJunctions = null)
