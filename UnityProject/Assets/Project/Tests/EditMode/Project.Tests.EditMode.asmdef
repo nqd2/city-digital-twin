@@ -1,0 +1,34 @@
+{
+    "name": "Project.Tests.EditMode",
+    "rootNamespace": "Project.Tests.EditMode",
+    "references": [
+        "Project.Runtime.MapData",
+        "Project.Traffic.Framework",
+        "Project.Runtime.Traffic",
+        "BrainFramework",
+        "Project.Runtime.Traffic.BrainAdapter",
+        "Project.Editor",
+        "OSM2Unity",
+        "OSM2Unity.Editor",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.AI.Navigation"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

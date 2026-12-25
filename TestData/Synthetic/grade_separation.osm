@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Unity_Synthetic_Fixture">
+  <bounds minlat="50.7735000" minlon="6.0815000" maxlat="50.7765000" maxlon="6.0860000"/>
+  <!-- Ground level road nodes (layer=0) -->
+  <node id="51" lat="50.7740000" lon="6.0839000" version="1" visible="true"/>
+  <!-- Node 52: Ground crossing point at elevation 0 -->
+  <node id="52" lat="50.7750000" lon="6.0839000" version="1" visible="true"/>
+  <node id="53" lat="50.7760000" lon="6.0839000" version="1" visible="true"/>
+
+  <!-- Elevated bridge road nodes (layer=1) -->
+  <node id="54" lat="50.7750000" lon="6.0823200" version="1" visible="true"/>
+  <!-- Node 55: Bridge crossing point at elevation 1.
+       Shares exact 2D lat/lon with node 52, but is vertically separated by layer=1. -->
+  <node id="55" lat="50.7750000" lon="6.0839000" version="1" visible="true"/>
+  <node id="56" lat="50.7750000" lon="6.0854800" version="1" visible="true"/>
+
+  <!-- Way 501: Ground level 2-way road (layer=0) -->
+  <way id="501" version="1" visible="true">
+    <nd ref="51"/>
+    <nd ref="52"/>
+    <nd ref="53"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="Ground Level Boulevard"/>
+    <tag k="layer" v="0"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- Way 502: Grade-separated overpass bridge (layer=1, bridge=yes).
+       MUST NOT connect to Way 501 despite identical 2D crossing coordinates! -->
+  <way id="502" version="1" visible="true">
+    <nd ref="54"/>
+    <nd ref="55"/>
+    <nd ref="56"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="Flyover Skyway Bridge"/>
+    <tag k="bridge" v="yes"/>
+    <tag k="layer" v="1"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="70"/>
+  </way>
+</osm>

@@ -1,0 +1,59 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: M_HanoiKit
+  m_Shader: {fileID: 4800000, guid: e9fefb5835304074189f0e5bfdc4f0ec, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords:
+  - _PROCEDURAL_ON
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 81dffeae380b9204e947052dfa290029, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _DirtMax: 0.85
+    - _DirtMin: 0.03
+    - _DirtyShare: 0.15
+    - _InteriorGlow: 0.6
+    - _NightLights: 0
+    - _PaintCount: 6
+    - _PaintJitter: 0.15
+    - _Procedural: 1
+    - _RailTexMode: 3
+    - _Smoothness: 0.15
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _GlassRect: {r: -2, g: -2, b: -1, a: -1}
+    - _InteriorRect: {r: 0.25146, g: 0.50146, b: 0.37354, a: 0.62354}
+    - _LightColor: {r: 1, g: 0.8, b: 0.55, a: 1}
+    - _Paint0: {r: 0.93, g: 0.78, b: 0.42, a: 1}
+    - _Paint1: {r: 0.92, g: 0.72, b: 0.66, a: 1}
+    - _Paint2: {r: 0.64, g: 0.8, b: 0.76, a: 1}
+    - _Paint3: {r: 0.68, g: 0.7, b: 0.6, a: 1}
+    - _Paint4: {r: 0.94, g: 0.92, b: 0.85, a: 1}
+    - _Paint5: {r: 0.86, g: 0.6, b: 0.38, a: 1}
+    - _RailBalRect: {r: 0.00146, g: 0.15587, b: 0.24854, a: 0.24854}
+    - _RailCageRect: {r: 0.00146, g: 0.00146, b: 0.24854, a: 0.15587}
+    - _RailRect: {r: 0.00146, g: 0.00146, b: 0.24854, a: 0.24854}
+    - _RollerRect: {r: 0.00146, g: 0.25146, b: 0.24854, a: 0.49854}
+    - _ShutterRect: {r: -2, g: -2, b: -1, a: -1}
+  m_BuildTextureStacks: []

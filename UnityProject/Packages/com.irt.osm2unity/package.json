@@ -1,0 +1,18 @@
+{
+    "name": "com.irt.osm2unity",
+    "version": "1.0.0",
+    "displayName": "OSM2Unity",
+    "description": "Toolkit to procedurally generate 3D Scene from OSM file.",
+    "unity": "2022.3",
+    "dependencies": {},
+    "keywords": [
+        "osm",
+        "real-world",
+        "simulator"
+    ],
+    "author": {
+        "name": "Institute of Automatic Control - RWTH Aachen University",
+        "email": "secretary@irt.rwth-aachen.de",
+        "url": "https://www.irt.rwth-aachen.de"
+    }
+}

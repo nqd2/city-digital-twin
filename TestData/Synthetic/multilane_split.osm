@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Unity_Synthetic_Fixture">
+  <bounds minlat="50.7735000" minlon="6.0815000" maxlat="50.7765000" maxlon="6.0860000"/>
+  <!-- Multi-lane approach base node -->
+  <node id="41" lat="50.7740000" lon="6.0839000" version="1" visible="true"/>
+  <!-- Central split junction node -->
+  <node id="42" lat="50.7750000" lon="6.0839000" version="1" visible="true">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <!-- West branch endpoint (Left turn destination) -->
+  <node id="43" lat="50.7750000" lon="6.0823200" version="1" visible="true"/>
+  <!-- North branch endpoint (Straight ahead destination) -->
+  <node id="44" lat="50.7760000" lon="6.0839000" version="1" visible="true"/>
+  <!-- East branch endpoint (Right turn destination) -->
+  <node id="45" lat="50.7750000" lon="6.0854800" version="1" visible="true"/>
+
+  <!-- Way 401: Asymmetric multi-lane segment with 2 forward lanes and 1 backward lane -->
+  <way id="401" version="1" visible="true">
+    <nd ref="41"/>
+    <nd ref="42"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="Multilane Arterial"/>
+    <tag k="lanes" v="3"/>
+    <tag k="lanes:forward" v="2"/>
+    <tag k="lanes:backward" v="1"/>
+    <tag k="turn:lanes:forward" v="left|through;right"/>
+    <tag k="width" v="10.5"/>
+    <tag k="width:lanes:forward" v="3.5|3.5"/>
+    <tag k="width:lanes:backward" v="3.5"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+
+  <!-- Way 402: Dedicated left turn outgoing ramp -->
+  <way id="402" version="1" visible="true">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="Left Branch"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="40"/>
+  </way>
+
+  <!-- Way 403: Continuing straight northbound -->
+  <way id="403" version="1" visible="true">
+    <nd ref="42"/>
+    <nd ref="44"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="North Straight Branch"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- Way 404: Dedicated right turn outgoing ramp -->
+  <way id="404" version="1" visible="true">
+    <nd ref="42"/>
+    <nd ref="45"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="Right Branch"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="40"/>
+  </way>
+</osm>

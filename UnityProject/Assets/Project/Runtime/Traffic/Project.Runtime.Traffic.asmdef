@@ -1,0 +1,21 @@
+{
+    "name": "Project.Runtime.Traffic",
+    "rootNamespace": "Project.Runtime.Traffic",
+    "references": [
+        "Project.Traffic.Framework",
+        "Project.Runtime.MapData",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

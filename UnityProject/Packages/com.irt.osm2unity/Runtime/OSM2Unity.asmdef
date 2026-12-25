@@ -1,0 +1,21 @@
+{
+	"name": "OSM2Unity",
+	"references": [
+		"Unity.InputSystem"
+	],
+	"includePlatforms": [],
+	"excludePlatforms": [],
+	"allowUnsafeCode": false,
+	"overrideReferences": false,
+	"precompiledReferences": [],
+	"autoReferenced": true,
+	"defineConstraints": [],
+	"versionDefines": [
+		{
+			"name": "com.unity.xr.openxr",
+			"expression": "",
+			"define": "OSM2UNITY_OPENXR"
+		}
+	],
+	"noEngineReferences": false
+}

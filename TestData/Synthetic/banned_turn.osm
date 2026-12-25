@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Unity_Synthetic_Fixture">
+  <bounds minlat="50.7735000" minlon="6.0815000" maxlat="50.7765000" maxlon="6.0860000"/>
+  <!-- South approach start -->
+  <node id="31" lat="50.7740000" lon="6.0839000" version="1" visible="true"/>
+  <!-- Central intersection (VIA node for restriction) -->
+  <node id="32" lat="50.7750000" lon="6.0839000" version="1" visible="true">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <!-- North endpoint (Straight ahead) -->
+  <node id="33" lat="50.7760000" lon="6.0839000" version="1" visible="true"/>
+  <!-- West endpoint (Left turn target - BANNED) -->
+  <node id="34" lat="50.7750000" lon="6.0823200" version="1" visible="true"/>
+  <!-- East endpoint (Right turn target - ALLOWED) -->
+  <node id="35" lat="50.7750000" lon="6.0854800" version="1" visible="true"/>
+
+  <!-- FROM Way: Southbound approach to junction node 32 -->
+  <way id="301" version="1" visible="true">
+    <nd ref="31"/>
+    <nd ref="32"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="South Primary Boulevard"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- Straight Way: Continuing North from junction node 32 (ALLOWED) -->
+  <way id="302" version="1" visible="true">
+    <nd ref="32"/>
+    <nd ref="33"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="North Primary Boulevard"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- TO Way: Turning West from junction node 32 (FORBIDDEN BY RELATION) -->
+  <way id="303" version="1" visible="true">
+    <nd ref="32"/>
+    <nd ref="34"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="West Secondary Road"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- Right Turn Way: Turning East from junction node 32 (ALLOWED) -->
+  <way id="304" version="1" visible="true">
+    <nd ref="32"/>
+    <nd ref="35"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="East Secondary Road"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+  </way>
+
+  <!-- OSM Restriction Relation: Banning left turn from Way 301 via Node 32 to Way 303 -->
+  <relation id="3001" version="1" visible="true">
+    <member type="way" ref="301" role="from"/>
+    <member type="node" ref="32" role="via"/>
+    <member type="way" ref="303" role="to"/>
+    <tag k="type" v="restriction"/>
+    <tag k="restriction" v="no_left_turn"/>
+  </relation>
+</osm>

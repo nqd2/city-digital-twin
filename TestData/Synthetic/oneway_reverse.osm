@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="OSM2Unity_Synthetic_Fixture">
+  <bounds minlat="50.7745000" minlon="6.0790000" maxlat="50.7760000" maxlon="6.0830000"/>
+  <!-- Southern road endpoints (Forward One-Way: West to East) -->
+  <node id="21" lat="50.7750000" lon="6.0800000" version="1" visible="true"/>
+  <node id="22" lat="50.7750000" lon="6.0820000" version="1" visible="true"/>
+
+  <!-- Northern road endpoints (Reverse One-Way: Way nodes 23->24, traffic 24->23) -->
+  <node id="23" lat="50.7755000" lon="6.0800000" version="1" visible="true"/>
+  <node id="24" lat="50.7755000" lon="6.0820000" version="1" visible="true"/>
+
+  <!-- Way 201: oneway=yes. Geometry: 21 -> 22. Legal traffic flow: 21 -> 22 -->
+  <way id="201" version="1" visible="true">
+    <nd ref="21"/>
+    <nd ref="22"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Forward Boulevard"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="maxspeed" v="30"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+
+  <!-- Way 202: oneway=-1. Geometry: 23 -> 24. Legal traffic flow: 24 -> 23 (REVERSE) -->
+  <way id="202" version="1" visible="true">
+    <nd ref="23"/>
+    <nd ref="24"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Reverse Street"/>
+    <tag k="lanes" v="1"/>
+    <tag k="oneway" v="-1"/>
+    <tag k="maxspeed" v="30"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+
+  <!-- Way 203: Two-way connector on the East side (22 <-> 24) -->
+  <way id="203" version="1" visible="true">
+    <nd ref="22"/>
+    <nd ref="24"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="East Connector Link"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="30"/>
+  </way>
+
+  <!-- Way 204: Two-way connector on the West side (23 <-> 21) -->
+  <way id="204" version="1" visible="true">
+    <nd ref="23"/>
+    <nd ref="21"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="West Connector Link"/>
+    <tag k="lanes" v="2"/>
+    <tag k="oneway" v="no"/>
+    <tag k="maxspeed" v="30"/>
+  </way>
+</osm>

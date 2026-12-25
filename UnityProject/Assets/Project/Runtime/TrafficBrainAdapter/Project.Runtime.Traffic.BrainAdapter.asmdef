@@ -1,0 +1,19 @@
+{
+    "name": "Project.Runtime.Traffic.BrainAdapter",
+    "rootNamespace": "Project.Runtime.Traffic.BrainAdapter",
+    "references": [
+        "Project.Traffic.Framework",
+        "Project.Runtime.Traffic",
+        "BrainFramework",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
