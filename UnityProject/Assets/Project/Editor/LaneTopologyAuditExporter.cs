@@ -127,6 +127,74 @@ namespace Project.Editor
             RecordAuditAnglesDemo(assetPath, texturedScene: true);
         }
 
+        public static void RebuildAllSidewalksInDemoSceneAndRenderBatchmode()
+        {
+            const string demoScenePath = "Assets/Project/Scenes/TrafficSimulationDemo.unity";
+            const string assetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
+            var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(assetPath);
+            if (asset == null || asset.Data == null)
+            {
+                Debug.LogError("[LaneTopologyAudit] Missing DemoRoadNetwork.asset");
+                return;
+            }
+
+            EditorSceneManager.OpenScene(demoScenePath, OpenSceneMode.Single);
+            var root = GameObject.Find(RoadGeometryGenerator.DefaultRootName);
+            if (root == null)
+            {
+                Debug.LogError("[LaneTopologyAudit] Could not find [GeneratedRoadNetwork] root in demo scene.");
+                return;
+            }
+
+            // Collect exact rotated XZ footprints of existing procedural infill TubeHouses so sidewalks shrink cleanly
+            var extraObstacles = new List<SidewalkAndKerbGenerator.ObstacleFootprint>();
+            var infillRoot = root.transform.Find("StreetBuildings");
+            if (infillRoot != null)
+            {
+                foreach (var mr in infillRoot.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    if (mr == null) continue;
+                    var mf = mr.GetComponent<MeshFilter>();
+                    if (mf == null || mf.sharedMesh == null) continue;
+                    Bounds lb = mf.sharedMesh.bounds;
+                    Transform tr = mr.transform;
+                    Vector3[] localCorners =
+                    {
+                        new Vector3(lb.min.x, 0f, lb.min.z),
+                        new Vector3(lb.max.x, 0f, lb.min.z),
+                        new Vector3(lb.max.x, 0f, lb.max.z),
+                        new Vector3(lb.min.x, 0f, lb.max.z)
+                    };
+                    var poly = new Vector2[4];
+                    Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
+                    Vector2 max = new Vector2(float.MinValue, float.MinValue);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Vector3 w = tr.TransformPoint(localCorners[i]);
+                        Vector2 p = new Vector2(w.x, w.z);
+                        poly[i] = p;
+                        min = Vector2.Min(min, p);
+                        max = Vector2.Max(max, p);
+                    }
+                    extraObstacles.Add(new SidewalkAndKerbGenerator.ObstacleFootprint { Min = min, Max = max, PolyXZ = poly });
+                }
+            }
+
+            var oldSw = root.transform.Find("Sidewalks");
+            if (oldSw != null) UnityEngine.Object.DestroyImmediate(oldSw.gameObject);
+
+            var swGen = new SidewalkAndKerbGenerator { GenerateColliders = true };
+            var newSw = swGen.Generate(asset.Data, root.transform, extraObstacles);
+            int walkVerts = newSw?.transform.Find("Street_Sidewalks")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;
+            int kerbVerts = newSw?.transform.Find("Street_Kerbs")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;
+            Debug.Log($"[LaneTopologyAudit] Rebuilt ALL sidewalks with {extraObstacles.Count} infill obstacles: Street_Sidewalks={walkVerts} verts, Street_Kerbs={kerbVerts} verts.");
+
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), demoScenePath);
+
+            RecordAuditAnglesDemo(assetPath, texturedScene: true);
+        }
+
         public static void DiagnoseSidewalksAtJunctionsBatchmode()
         {
             var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>("Assets/Project/Scenes/DemoRoadNetwork.asset");
