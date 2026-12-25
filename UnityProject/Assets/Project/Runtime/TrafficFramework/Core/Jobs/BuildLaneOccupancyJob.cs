@@ -35,6 +35,10 @@ namespace Project.Traffic.Framework
         public NativeArray<int> JunctionVehicleCount;
         public NativeArray<JunctionVehicleEntry> JunctionVehicles;
 
+        public NativeArray<int> SpatialCellHead;
+        public NativeArray<int> SpatialVehicleNext;
+        public NativeArray<SpatialVehicleEntry> SpatialEntries;
+
         public void Execute()
         {
             int laneCount = Lanes.Length;
@@ -49,14 +53,41 @@ namespace Project.Traffic.Framework
             {
                 JunctionVehicleCount[j] = 0;
             }
+            for (int c = 0; c < SpatialCellHead.Length; c++)
+            {
+                SpatialCellHead[c] = -1;
+            }
 
-            // 2. Pass 1: Count vehicles per lane & register junction occupants/approachers
+            // 2. Pass 1: Count vehicles per lane, register junction occupants/approachers & populate 2D spatial hash grid
             for (int v = 0; v < VehicleCapacity; v++)
             {
-                if (Active[v] == 0) continue;
+                if (Active[v] == 0)
+                {
+                    SpatialVehicleNext[v] = -1;
+                    continue;
+                }
 
                 VehicleKinematics kin = Kinematics[v];
                 VehicleBehaviorState beh = Behavior[v];
+                VehicleSpec spec = VehicleSpec.Get(Types[v], Profile);
+
+                float2 posXZ = kin.Position.xz;
+                float2 fwdXZ = math.normalizesafe(kin.Forward.xz, new float2(0f, 1f));
+                byte insideJunc = (byte)(kin.TransitionIndex >= 0 && kin.TransitionIndex < Transitions.Length ? 1 : 0);
+                SpatialEntries[v] = new SpatialVehicleEntry
+                {
+                    VehicleId = v,
+                    LaneIndex = kin.LaneIndex,
+                    PosXZ = posXZ,
+                    FwdXZ = fwdXZ,
+                    HalfLength = spec.Length * 0.5f,
+                    HalfWidth = spec.Width * 0.5f,
+                    Speed = kin.Speed,
+                    IsInsideJunction = insideJunc
+                };
+                int bucket = SpatialHitboxGrid.HashCell(SpatialHitboxGrid.CellCoord(posXZ.x), SpatialHitboxGrid.CellCoord(posXZ.y));
+                SpatialVehicleNext[v] = SpatialCellHead[bucket];
+                SpatialCellHead[bucket] = v;
 
                 if (kin.TransitionIndex >= 0 && kin.TransitionIndex < Transitions.Length)
                 {

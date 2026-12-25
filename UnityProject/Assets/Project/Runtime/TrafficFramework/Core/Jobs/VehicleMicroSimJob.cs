@@ -43,6 +43,10 @@ namespace Project.Traffic.Framework
         [ReadOnly] public NativeArray<JunctionVehicleEntry> JunctionVehicles;
         [ReadOnly] public NativeArray<JunctionLightState> JunctionLights;
 
+        [ReadOnly] public NativeArray<int> SpatialCellHead;
+        [ReadOnly] public NativeArray<int> SpatialVehicleNext;
+        [ReadOnly] public NativeArray<SpatialVehicleEntry> SpatialEntries;
+
         [ReadOnly] public NativeArray<byte> Active;
         [ReadOnly] public NativeArray<VehicleType> Types;
         [ReadOnly] public NativeArray<VehicleControlOverride> ControlOverrides;
@@ -208,6 +212,18 @@ namespace Project.Traffic.Framework
                 v, laneIdx, kin.DistanceAlongLane, spec.Length, mySubMask,
                 plannedTr, nextLaneIdx,
                 out float gapToLeader, out float leaderSpeed);
+
+            // 1b. 2D Spatial Hash OBB hitbox check for crossing/merging vehicles & overlapping adjacent lanes
+            SpatialHitboxGrid.QueryForwardClearance(
+                v, laneIdx, myIsInsideJunction: 0,
+                kin.Position.xz, kin.Forward.xz, spec.Length * 0.5f, spec.Width * 0.5f, kin.Speed,
+                SpatialCellHead, SpatialVehicleNext, SpatialEntries,
+                out bool obbBlocked, out float obbGap, out float obbLeaderSpeed, out bool obbForceStop);
+            if (obbBlocked && obbGap < gapToLeader)
+            {
+                gapToLeader = math.max(0f, obbGap);
+                leaderSpeed = obbLeaderSpeed;
+            }
 
             bool hasLateralOverride = (ov.OverrideFlags & VehicleControlOverride.FlagLateral) != 0;
             if (hasLateralOverride)
@@ -415,8 +431,14 @@ namespace Project.Traffic.Framework
             float stepDist = 0.5f * (kin.Speed + newSpeed) * DeltaTime;
             float nextDist = kin.DistanceAlongLane + stepDist;
 
-            // Clamp behind physical leader on same lane to guarantee zero rear-end penetration
-            if (gapToLeader < stepDist + 0.35f)
+            // Clamp behind physical leader / 2D OBB hitbox to guarantee zero penetration
+            if (obbForceStop)
+            {
+                stepDist = 0f;
+                nextDist = kin.DistanceAlongLane;
+                newSpeed = 0f;
+            }
+            else if (gapToLeader < stepDist + 0.35f)
             {
                 stepDist = math.max(0f, gapToLeader - 0.35f);
                 nextDist = kin.DistanceAlongLane + stepDist;
@@ -528,7 +550,7 @@ namespace Project.Traffic.Framework
             float speedCap = math.min(turnCap, math.min(spec.MaxSpeedMps, GlobalMaxSpeedMps));
             float desiredSpeed = math.max(2.5f, speedCap * spec.SpeedLimitFactor * beh.SpeedPreference);
 
-            // Check leader at start of target lane so vehicles exiting a junction don't rear-end stopped queues
+            // Check leader at start of target lane AND 2D OBB hitboxes of other vehicles inside/entering the junction
             byte targetSubMask = TrafficGraphQueries.ComputeSubLaneMask(toLane, vType, spec, kin.SubLaneIndex, Profile);
             float distRemainingOnCurve = math.max(0f, tr.CurveLength - kin.DistanceAlongCurve);
             float gapToLeader = 60.0f;
@@ -548,6 +570,17 @@ namespace Project.Traffic.Framework
                 }
             }
 
+            SpatialHitboxGrid.QueryForwardClearance(
+                v, kin.LaneIndex, myIsInsideJunction: 1,
+                kin.Position.xz, kin.Forward.xz, spec.Length * 0.5f, spec.Width * 0.5f, kin.Speed,
+                SpatialCellHead, SpatialVehicleNext, SpatialEntries,
+                out bool obbBlocked, out float obbGap, out float obbLeaderSpeed, out bool obbForceStop);
+            if (obbBlocked && obbGap < gapToLeader)
+            {
+                gapToLeader = math.max(0f, obbGap);
+                leaderSpeed = obbLeaderSpeed;
+            }
+
             bool hasLongOverride = (ov.OverrideFlags & VehicleControlOverride.FlagLongitudinal) != 0;
             float accel = ComputeLongitudinalAcceleration(
                 in ov, hasLongOverride, kin.Speed, desiredSpeed, speedCap, gapToLeader, leaderSpeed, in spec);
@@ -555,7 +588,12 @@ namespace Project.Traffic.Framework
 
             float newSpeed = math.max(0f, kin.Speed + accel * DeltaTime);
             float stepDist = 0.5f * (kin.Speed + newSpeed) * DeltaTime;
-            if (gapToLeader < stepDist + 0.35f)
+            if (obbForceStop)
+            {
+                stepDist = 0f;
+                newSpeed = 0f;
+            }
+            else if (gapToLeader < stepDist + 0.35f)
             {
                 stepDist = math.max(0f, gapToLeader - 0.35f);
                 newSpeed = math.min(newSpeed, leaderSpeed);

@@ -1025,5 +1025,59 @@ namespace Project.Tests.EditMode
                 Assert.Less(liveSigned, -70f, $"Vehicle rotated wrong way on right turn (liveSigned={liveSigned:F1}deg).");
             }
         }
+
+        [Test]
+        public void CrossingVehiclesInsideJunction_ObbHitboxPreventsClipping()
+        {
+            TrafficMapDescriptor cross = TrafficMapBuilder.CreateSignaledCrossroad(
+                armLength: 60f,
+                lanesPerDirection: 1,
+                laneWidth: 3.5f,
+                speedLimitMps: 12f,
+                controlKind: TrafficControlKind.None);
+
+            var cfg = TrafficConfig.Default;
+            cfg.EnableDynamicLaneSelection = false;
+            cfg.EnablePriorityRules = false; // Force simultaneous entry to test pure 2D OBB hitbox layer!
+            cfg.EnableBlockedJunctionCheck = false;
+
+            using (var engine = new TrafficSimulationEngine(cross, 0, 12f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            {
+                // Find West->East straight and South->North straight lanes
+                int westIn = -1, eastOut = -1, southIn = -1, northOut = -1;
+                for (int l = 0; l < engine.Graph.Lanes.Length; l++)
+                {
+                    LaneData ld = engine.Graph.Lanes[l];
+                    float3 f = math.normalizesafe(new float3(ld.ExitForward.x, 0f, ld.ExitForward.z));
+                    if (f.x > 0.9f && ld.EntryPosition.x < -10f) westIn = l;
+                    if (f.x > 0.9f && ld.EntryPosition.x > 0f) eastOut = l;
+                    if (f.z > 0.9f && ld.EntryPosition.z < -10f) southIn = l;
+                    if (f.z > 0.9f && ld.EntryPosition.z > 0f) northOut = l;
+                }
+
+                Assert.GreaterOrEqual(westIn, 0);
+                Assert.GreaterOrEqual(eastOut, 0);
+                Assert.GreaterOrEqual(southIn, 0);
+                Assert.GreaterOrEqual(northOut, 0);
+
+                float distW = engine.Graph.Lanes[westIn].Length - 18f;
+                float distS = engine.Graph.Lanes[southIn].Length - 18f;
+                int v1 = engine.SpawnVehicleManual(VehicleType.Car, westIn, distW, 8f, 0, eastOut, computeAStarRoute: false);
+                int v2 = engine.SpawnVehicleManual(VehicleType.Car, southIn, distS, 8f, 0, northOut, computeAStarRoute: false);
+                engine.AssignRouteManual(v1, westIn, eastOut);
+                engine.AssignRouteManual(v2, southIn, northOut);
+
+                int maxOverlaps = 0;
+                for (int step = 0; step < 240; step++)
+                {
+                    engine.Step(1f / 30f);
+                    int ov = SpatialHitboxGrid.CountOverlappingVehiclePairs(engine.State, cfg.Profile);
+                    if (ov > maxOverlaps) maxOverlaps = ov;
+                }
+
+                Assert.AreEqual(0, maxOverlaps,
+                    $"Crossing vehicles must NEVER overlap/clip with 2D OBB hitboxes enabled (maxOverlaps={maxOverlaps}).");
+            }
+        }
     }
 }

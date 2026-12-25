@@ -119,6 +119,11 @@ namespace Project.Traffic.Framework
         public NativeArray<int> JunctionVehicleCount; // Length = JunctionCount
         public NativeArray<JunctionVehicleEntry> JunctionVehicles; // Length = JunctionCount * MaxJunctionTrackedVehicles
 
+        // 2D Spatial Hash Grid for race-free Burst OBB hitbox checks (Length = TableSize / Capacity)
+        public NativeArray<int> SpatialCellHead;
+        public NativeArray<int> SpatialVehicleNext;
+        public NativeArray<SpatialVehicleEntry> SpatialEntries;
+
         // Signaled junction state
         public NativeArray<JunctionLightState> JunctionLights;
 
@@ -174,6 +179,12 @@ namespace Project.Traffic.Framework
 
             JunctionVehicleCount = new NativeArray<int>(math.max(1, JunctionCount), allocator);
             JunctionVehicles = new NativeArray<JunctionVehicleEntry>(math.max(1, JunctionCount) * MaxJunctionTrackedVehicles, allocator);
+
+            SpatialCellHead = new NativeArray<int>(SpatialHitboxGrid.TableSize, allocator);
+            SpatialVehicleNext = new NativeArray<int>(Capacity, allocator);
+            SpatialEntries = new NativeArray<SpatialVehicleEntry>(Capacity, allocator);
+            for (int c = 0; c < SpatialHitboxGrid.TableSize; c++) SpatialCellHead[c] = -1;
+            for (int i = 0; i < Capacity; i++) SpatialVehicleNext[i] = -1;
 
             JunctionLights = new NativeArray<JunctionLightState>(math.max(1, SignaledJunctionCount), allocator);
             InitializeLights(graph, config);
@@ -232,6 +243,9 @@ namespace Project.Traffic.Framework
             if (LaneStats.IsCreated) LaneStats.Dispose();
             if (JunctionVehicleCount.IsCreated) JunctionVehicleCount.Dispose();
             if (JunctionVehicles.IsCreated) JunctionVehicles.Dispose();
+            if (SpatialCellHead.IsCreated) SpatialCellHead.Dispose();
+            if (SpatialVehicleNext.IsCreated) SpatialVehicleNext.Dispose();
+            if (SpatialEntries.IsCreated) SpatialEntries.Dispose();
             if (JunctionLights.IsCreated) JunctionLights.Dispose();
             if (StopLineEvents.IsCreated) StopLineEvents.Dispose();
             if (InstanceMatrices.IsCreated) InstanceMatrices.Dispose();

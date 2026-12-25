@@ -189,7 +189,10 @@ namespace Project.Traffic.Framework
                 SortedLaneVehicles = State.SortedLaneVehicles,
                 LaneStats = State.LaneStats,
                 JunctionVehicleCount = State.JunctionVehicleCount,
-                JunctionVehicles = State.JunctionVehicles
+                JunctionVehicles = State.JunctionVehicles,
+                SpatialCellHead = State.SpatialCellHead,
+                SpatialVehicleNext = State.SpatialVehicleNext,
+                SpatialEntries = State.SpatialEntries
             };
             JobHandle deps = occupancyJob.Schedule();
 
@@ -298,6 +301,9 @@ namespace Project.Traffic.Framework
                 JunctionVehicleCount = State.JunctionVehicleCount,
                 JunctionVehicles = State.JunctionVehicles,
                 JunctionLights = State.JunctionLights,
+                SpatialCellHead = State.SpatialCellHead,
+                SpatialVehicleNext = State.SpatialVehicleNext,
+                SpatialEntries = State.SpatialEntries,
                 Active = State.Active,
                 Types = State.Types,
                 ControlOverrides = State.ControlOverrides,
