@@ -247,7 +247,8 @@ namespace Project.Editor
                 list.Add(lane);
             }
 
-            // 1. Generate Road Segments + batched QCVN 41:2019 boundary markings
+            // 1. Precompute width taper profiles and generate Road Segments + batched QCVN 41:2019 boundary markings
+            var taperSolver = RoadWidthTaperSolver.Build(data);
             var yellowMarkings = new RibbonMeshBuilder();
             var whiteMarkings = new RibbonMeshBuilder();
             var edgeMarkings = new RibbonMeshBuilder();
@@ -255,7 +256,7 @@ namespace Project.Editor
             foreach (var segment in data.Segments)
             {
                 lanesBySegment.TryGetValue(segment.SegmentId, out var segmentLanes);
-                GenerateRoadSegment(segment, segmentLanes, data, roadsParent.transform, yellowMarkings, whiteMarkings, edgeMarkings);
+                GenerateRoadSegment(segment, segmentLanes, data, taperSolver, roadsParent.transform, yellowMarkings, whiteMarkings, edgeMarkings);
             }
 
             if (GenerateMarkings)
@@ -270,7 +271,7 @@ namespace Project.Editor
             {
                 foreach (var junction in data.Junctions)
                 {
-                    GenerateJunctionSurface(junction, data, junctionsParent.transform);
+                    GenerateJunctionSurface(junction, data, junctionsParent.transform, taperSolver);
                 }
             }
 
@@ -386,10 +387,106 @@ namespace Project.Editor
             return updated;
         }
 
+        /// <summary>
+        /// Rebuilds tapered vehicular road ribbons, junction surfaces at tapered junctions, and batched
+        /// QCVN 41:2019 markings inside an existing generated road root so width-reduction merges
+        /// (e.g. 21m -> 10.5m at J#64) taper cleanly without recreating unrelated scene objects.
+        /// </summary>
+        public int RebuildTaperedRoadsAndMarkings(RoadNetworkData data, GameObject existingRoot = null)
+        {
+            if (data == null || data.Segments == null) return 0;
+            GameObject root = existingRoot != null ? existingRoot : GameObject.Find(DefaultRootName);
+            if (root == null) return 0;
+
+            var taperSolver = RoadWidthTaperSolver.Build(data);
+            var segMap = new Dictionary<long, CanonicalRoadSegment>(data.Segments.Count);
+            foreach (var seg in data.Segments)
+            {
+                if (seg != null) segMap[seg.SegmentId] = seg;
+            }
+
+            int updatedRoads = 0;
+            var metas = root.GetComponentsInChildren<RoadSegmentMetadata>(true);
+            foreach (var meta in metas)
+            {
+                if (meta == null || !taperSolver.HasTaper(meta.SegmentId)) continue;
+                if (!segMap.TryGetValue(meta.SegmentId, out var seg) || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
+                    continue;
+
+                var sampled = SamplePolyline(seg.Polyline, 2.0f);
+                if (sampled.Count < 2) continue;
+
+                RoadWidthTaperSolver.GetBaseOffsets(seg, out float leftOff, out float rightOff);
+                float layerElevation = seg.Layer * LayerElevationStep;
+                Mesh mesh = BuildMultiRunRibbonMesh(
+                    meta.gameObject.name,
+                    new List<List<Vector3>> { sampled },
+                    leftOff, rightOff, layerElevation,
+                    taperSolver, seg.SegmentId);
+
+                var mf = meta.GetComponent<MeshFilter>();
+                var mc = meta.GetComponent<MeshCollider>();
+                if (mf != null) mf.sharedMesh = mesh;
+                if (mc != null) mc.sharedMesh = mesh;
+                updatedRoads++;
+            }
+
+            // Rebuild Intersections touching tapered segments so junction polygons use the tapered width
+            var junctionsRoot = root.transform.Find("Intersections");
+            if (junctionsRoot != null && data.Junctions != null)
+            {
+                foreach (var junc in data.Junctions)
+                {
+                    if (junc == null || junc.ConnectedSegmentIds == null) continue;
+                    bool touchesTaper = false;
+                    foreach (long sid in junc.ConnectedSegmentIds)
+                    {
+                        if (taperSolver.HasTaper(sid)) { touchesTaper = true; break; }
+                    }
+                    if (!touchesTaper) continue;
+
+                    string jName = $"Junction_{junc.JunctionId}_Layer{junc.Layer}";
+                    var existingJ = junctionsRoot.Find(jName);
+                    if (existingJ != null) UnityEngine.Object.DestroyImmediate(existingJ.gameObject);
+                    GenerateJunctionSurface(junc, data, junctionsRoot, taperSolver);
+                }
+            }
+
+            // Rebuild batched markings so edge lines & lane dividers align with tapered widths
+            if (GenerateMarkings)
+            {
+                var oldMarkings = root.transform.Find("Markings");
+                if (oldMarkings != null) UnityEngine.Object.DestroyImmediate(oldMarkings.gameObject);
+                var markingsParent = new GameObject("Markings");
+                markingsParent.transform.SetParent(root.transform, false);
+
+                var yellowMarkings = new RibbonMeshBuilder();
+                var whiteMarkings = new RibbonMeshBuilder();
+                var edgeMarkings = new RibbonMeshBuilder();
+
+                foreach (var seg in data.Segments)
+                {
+                    if (seg == null || seg.Polyline == null || seg.Polyline.Length < 2) continue;
+                    float spacing = taperSolver.HasTaper(seg.SegmentId) ? 2.0f : MeshSpacing;
+                    var sampled = SamplePolyline(seg.Polyline, spacing);
+                    if (sampled.Count < 2) continue;
+                    float elev = seg.Layer * LayerElevationStep;
+                    EmitSegmentBoundaryMarkings(seg, sampled, elev, yellowMarkings, whiteMarkings, edgeMarkings, taperSolver);
+                }
+
+                yellowMarkings.BuildObject("YellowCenterlines", markingsParent.transform, _yellowMarkingMat);
+                whiteMarkings.BuildObject("WhiteLaneDividers", markingsParent.transform, _whiteMarkingMat);
+                edgeMarkings.BuildObject("WhiteEdgeLines", markingsParent.transform, _edgeMarkingMat);
+            }
+
+            return updatedRoads;
+        }
+
         private void GenerateRoadSegment(
             CanonicalRoadSegment segment,
             List<CanonicalLane> lanes,
             RoadNetworkData data,
+            RoadWidthTaperSolver taperSolver,
             Transform roadsParent,
             RibbonMeshBuilder yellowMarkings,
             RibbonMeshBuilder whiteMarkings,
@@ -415,8 +512,9 @@ namespace Project.Editor
             }
             else
             {
-                // Resample centerline points with uniform spacing
-                sampledPoints = SamplePolyline(segment.Polyline, MeshSpacing);
+                // Resample centerline points with finer spacing when a width taper is active
+                float spacing = (taperSolver != null && taperSolver.HasTaper(segment.SegmentId)) ? 2.0f : MeshSpacing;
+                sampledPoints = SamplePolyline(segment.Polyline, spacing);
                 if (sampledPoints.Count < 2) return;
             }
 
@@ -432,7 +530,7 @@ namespace Project.Editor
 
             Mesh mesh = isFootpath
                 ? BuildMultiRunRibbonMesh(objName, clippedRuns, leftOffset, rightOffset, layerElevation)
-                : BuildMultiRunRibbonMesh(objName, new List<List<Vector3>> { sampledPoints }, leftOffset, rightOffset, layerElevation);
+                : BuildMultiRunRibbonMesh(objName, new List<List<Vector3>> { sampledPoints }, leftOffset, rightOffset, layerElevation, taperSolver, segment.SegmentId);
 
             var mf = roadObj.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
@@ -498,7 +596,7 @@ namespace Project.Editor
             // Emit QCVN 41:2019 boundary markings (yellow centerlines, white dashed lane dividers, edge lines)
             if (GenerateMarkings)
             {
-                EmitSegmentBoundaryMarkings(segment, sampledPoints, layerElevation, yellowMarkings, whiteMarkings, edgeMarkings);
+                EmitSegmentBoundaryMarkings(segment, sampledPoints, layerElevation, yellowMarkings, whiteMarkings, edgeMarkings, taperSolver);
             }
         }
 
@@ -507,29 +605,41 @@ namespace Project.Editor
             List<List<Vector3>> runs,
             float leftOffset,
             float rightOffset,
-            float layerElevation)
+            float layerElevation,
+            RoadWidthTaperSolver taperSolver = null,
+            long segmentId = 0L)
         {
             var vertices = new List<Vector3>();
             var uvs = new List<Vector2>();
             var normals = new List<Vector3>();
             var indices = new List<int>();
 
-            float uLeft = -leftOffset * 0.1f;
-            float uRight = rightOffset * 0.1f;
+            bool useTaper = taperSolver != null && segmentId != 0L && taperSolver.HasTaper(segmentId);
 
             foreach (var sampledPoints in runs)
             {
                 if (sampledPoints == null || sampledPoints.Count < 2) continue;
 
+                float totalRunLen = 0f;
+                for (int k = 1; k < sampledPoints.Count; k++)
+                    totalRunLen += Vector3.Distance(sampledPoints[k - 1], sampledPoints[k]);
+
                 Vector3 prevRight = Vector3.zero;
                 Vector3 prevLeft = Vector3.zero;
                 Vector3 prevCenter = Vector3.zero;
+                float prevLeftOff = leftOffset;
+                float prevRightOff = rightOffset;
                 float distAlong = 0f;
 
                 for (int i = 0; i < sampledPoints.Count; i++)
                 {
                     Vector3 current = sampledPoints[i];
                     current.y += layerElevation;
+
+                    if (i > 0)
+                    {
+                        distAlong += Vector3.Distance(prevCenter, current);
+                    }
 
                     Vector3 forward;
                     if (i == 0)
@@ -544,16 +654,22 @@ namespace Project.Editor
                     }
                     if (forward.sqrMagnitude < 1e-4f) forward = Vector3.forward;
 
+                    float curLeftOff = leftOffset;
+                    float curRightOff = rightOffset;
+                    if (useTaper)
+                    {
+                        taperSolver.EvaluateOffsets(segmentId, distAlong, totalRunLen, leftOffset, rightOffset, out curLeftOff, out curRightOff);
+                    }
+
                     Vector3 rightNormal = Vector3.Cross(Vector3.up, forward).normalized;
-                    Vector3 rightPt = current + rightNormal * rightOffset;
-                    Vector3 leftPt = current - rightNormal * leftOffset;
+                    Vector3 rightPt = current + rightNormal * curRightOff;
+                    Vector3 leftPt = current - rightNormal * curLeftOff;
 
                     if (i > 0)
                     {
                         int baseIdx = vertices.Count;
                         float segLen = Vector3.Distance(prevCenter, current);
-                        float vCoord0 = distAlong * 0.1f;
-                        distAlong += segLen;
+                        float vCoord0 = (distAlong - segLen) * 0.1f;
                         float vCoord1 = distAlong * 0.1f;
 
                         vertices.Add(prevLeft);
@@ -561,10 +677,10 @@ namespace Project.Editor
                         vertices.Add(leftPt);
                         vertices.Add(rightPt);
 
-                        uvs.Add(new Vector2(uLeft, vCoord0));
-                        uvs.Add(new Vector2(uRight, vCoord0));
-                        uvs.Add(new Vector2(uLeft, vCoord1));
-                        uvs.Add(new Vector2(uRight, vCoord1));
+                        uvs.Add(new Vector2(-prevLeftOff * 0.1f, vCoord0));
+                        uvs.Add(new Vector2(prevRightOff * 0.1f, vCoord0));
+                        uvs.Add(new Vector2(-curLeftOff * 0.1f, vCoord1));
+                        uvs.Add(new Vector2(curRightOff * 0.1f, vCoord1));
 
                         normals.Add(Vector3.up);
                         normals.Add(Vector3.up);
@@ -583,6 +699,8 @@ namespace Project.Editor
                     prevCenter = current;
                     prevRight = rightPt;
                     prevLeft = leftPt;
+                    prevLeftOff = curLeftOff;
+                    prevRightOff = curRightOff;
                 }
             }
 
@@ -607,7 +725,8 @@ namespace Project.Editor
             float layerElevation,
             RibbonMeshBuilder yellowBuilder,
             RibbonMeshBuilder whiteBuilder,
-            RibbonMeshBuilder edgeBuilder)
+            RibbonMeshBuilder edgeBuilder,
+            RoadWidthTaperSolver taperSolver = null)
         {
             if (sampledPoints == null || sampledPoints.Count < 2) return;
             if (segment.RoadClass == RoadClass.Pedestrian ||
@@ -622,6 +741,8 @@ namespace Project.Editor
             float y = layerElevation + 0.025f;
             float totalWidth = segment.TotalWidth > 0f ? segment.TotalWidth : 7.0f;
             float halfWidth = totalWidth * 0.5f;
+            RoadWidthTaperSolver.GetBaseOffsets(segment, out float baseLeftOff, out float baseRightOff);
+            bool useTaper = taperSolver != null && taperSolver.HasTaper(segment.SegmentId);
 
             // Compute trimmed polyline (inset ends slightly so markings don't intrude into intersection boxes)
             float totalLen = 0f;
@@ -637,7 +758,6 @@ namespace Project.Editor
             {
                 if (segment.ForwardLaneCount > 0 && segment.BackwardLaneCount > 0)
                 {
-                    // Yellow centerline divider between opposing directions (QCVN 41:2019)
                     if (segment.TotalLaneCount >= 4)
                     {
                         EmitRibbonLine(yellowBuilder, sampledPoints, y, -0.11f, 0.10f, minDist, maxDist, dashed: false);
@@ -648,25 +768,27 @@ namespace Project.Editor
                         EmitRibbonLine(yellowBuilder, sampledPoints, y, 0.0f, 0.14f, minDist, maxDist, dashed: false);
                     }
 
-                    // White dashed lane dividers between same-direction lanes
                     float fwdWidth = segment.ForwardWidth > 0f ? segment.ForwardWidth : halfWidth;
                     float fwdLaneW = fwdWidth / segment.ForwardLaneCount;
                     for (int k = 1; k < segment.ForwardLaneCount; k++)
                     {
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, 0.12f, minDist, maxDist, dashed: true);
+                        float frac = k / (float)segment.ForwardLaneCount;
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +frac, edgeInset: 0f);
                     }
 
                     float bwdWidth = segment.BackwardWidth > 0f ? segment.BackwardWidth : halfWidth;
                     float bwdLaneW = bwdWidth / segment.BackwardLaneCount;
                     for (int k = 1; k < segment.BackwardLaneCount; k++)
                     {
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, 0.12f, minDist, maxDist, dashed: true);
+                        float frac = k / (float)segment.BackwardLaneCount;
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -frac, edgeInset: 0f);
                     }
                 }
             }
             else
             {
-                // One-way road: white dashed lane dividers between lanes
                 int laneCount = segment.TotalLaneCount > 0
                     ? segment.TotalLaneCount
                     : Mathf.Max(segment.ForwardLaneCount, segment.BackwardLaneCount);
@@ -676,7 +798,9 @@ namespace Project.Editor
                     for (int k = 1; k < laneCount; k++)
                     {
                         float offset = -halfWidth + k * laneW;
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, 0.12f, minDist, maxDist, dashed: true);
+                        float normFrac = -1f + 2f * (k / (float)laneCount); // [-1..+1] across full width
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, 0.12f, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, normFrac, edgeInset: 0f);
                     }
                 }
             }
@@ -686,8 +810,10 @@ namespace Project.Editor
             {
                 float posEdge = (segment.Oneway == OnewayType.TwoWay && segment.ForwardWidth > 0f) ? segment.ForwardWidth : halfWidth;
                 float negEdge = (segment.Oneway == OnewayType.TwoWay && segment.BackwardWidth > 0f) ? segment.BackwardWidth : halfWidth;
-                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, 0.12f, minDist, maxDist, dashed: false);
-                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, 0.12f, minDist, maxDist, dashed: false);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, 0.12f, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +1f, edgeInset: 0.15f);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, 0.12f, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -1f, edgeInset: 0.15f);
             }
         }
 
@@ -717,7 +843,14 @@ namespace Project.Editor
             float lineWidth,
             float minDist,
             float maxDist,
-            bool dashed)
+            bool dashed,
+            RoadWidthTaperSolver taperSolver = null,
+            long segmentId = 0L,
+            float baseLeftOff = 0f,
+            float baseRightOff = 0f,
+            float totalLen = 0f,
+            float normalizedSideFrac = 0f,
+            float edgeInset = 0f)
         {
             const float dashLen = 3.0f;
             const float gapLen = 4.0f;
@@ -749,9 +882,19 @@ namespace Project.Editor
                 Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
                 rights[i] = right;
 
+                float curLat = lateralOffset;
+                if (taperSolver != null && totalLen > 1e-3f)
+                {
+                    taperSolver.EvaluateOffsets(segmentId, accum, totalLen, baseLeftOff, baseRightOff, out float curL, out float curR);
+                    if (normalizedSideFrac > 0f)
+                        curLat = Mathf.Max(0f, curR * normalizedSideFrac - edgeInset);
+                    else if (normalizedSideFrac < 0f)
+                        curLat = Mathf.Min(0f, curL * normalizedSideFrac + edgeInset);
+                }
+
                 Vector3 pt = sampledPoints[i];
                 pt.y = y;
-                centers[i] = pt + right * lateralOffset;
+                centers[i] = pt + right * curLat;
             }
 
             for (int i = 0; i < count - 1; i++)
@@ -813,7 +956,7 @@ namespace Project.Editor
                 p1 + n1 * halfW);
         }
 
-        private void GenerateJunctionSurface(CanonicalJunction junction, RoadNetworkData data, Transform junctionsParent)
+        private void GenerateJunctionSurface(CanonicalJunction junction, RoadNetworkData data, Transform junctionsParent, RoadWidthTaperSolver taperSolver = null)
         {
             if (junction.ConnectedSegmentIds == null || junction.ConnectedSegmentIds.Count < 2) return;
 
@@ -833,13 +976,19 @@ namespace Project.Editor
                     float distStart = Vector3.Distance(segment.StartPosition, junction.Position);
                     float distEnd = Vector3.Distance(segment.EndPosition, junction.Position);
 
-                    Vector3 endPt = distStart < distEnd ? segment.StartPosition : segment.EndPosition;
-                    Vector3 dir = (distStart < distEnd ? (segment.Polyline[1] - segment.Polyline[0]) : (segment.Polyline[segment.Polyline.Length - 1] - segment.Polyline[segment.Polyline.Length - 2])).normalized;
+                    bool atStart = distStart < distEnd;
+                    Vector3 endPt = atStart ? segment.StartPosition : segment.EndPosition;
+                    Vector3 dir = (atStart ? (segment.Polyline[1] - segment.Polyline[0]) : (segment.Polyline[segment.Polyline.Length - 1] - segment.Polyline[segment.Polyline.Length - 2])).normalized;
                     Vector3 normal = Vector3.Cross(dir, Vector3.up).normalized;
 
-                    float halfW = segment.TotalWidth * 0.5f;
-                    group.Add(endPt + normal * halfW);
-                    group.Add(endPt - normal * halfW);
+                    RoadWidthTaperSolver.GetBaseOffsets(segment, out float leftOff, out float rightOff);
+                    if (taperSolver != null && taperSolver.TryGetTaper(segment.SegmentId, out var tp))
+                    {
+                        if (atStart && tp.HasStartTaper) { leftOff = tp.StartLeftOff; rightOff = tp.StartRightOff; }
+                        else if (!atStart && tp.HasEndTaper) { leftOff = tp.EndLeftOff; rightOff = tp.EndRightOff; }
+                    }
+                    group.Add(endPt + normal * leftOff);
+                    group.Add(endPt - normal * rightOff);
                 }
             }
 

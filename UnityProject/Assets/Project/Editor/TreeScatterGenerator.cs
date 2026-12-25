@@ -88,7 +88,49 @@ namespace Project.Editor
             var instances = CollectTreePlacements(data);
             if (instances.Count == 0) return null;
 
-            var treesRoot = new GameObject("Trees");
+            return BuildChunkedTreeObject("Trees", "TreeChunk", instances, envRoot);
+        }
+
+        /// <summary>
+        /// Places compact urban pocket trees at shallow roadside green spots (e.g. from StreetLotInfillGenerator.PocketGreenSpots),
+        /// deduplicating within 3.5m into a PocketTrees child under envRoot.
+        /// </summary>
+        public GameObject GeneratePocketTrees(List<Vector3> spots, Transform envRoot)
+        {
+            if (spots == null || spots.Count == 0 || envRoot == null) return null;
+
+            const float minSpacing = 3.5f;
+            var grid = new SpatialGrid(minSpacing);
+            var instances = new List<TreeInstance>(spots.Count);
+
+            for (int i = 0; i < spots.Count; i++)
+            {
+                Vector3 spot = spots[i];
+                Vector2 p2 = new Vector2(spot.x, spot.z);
+                if (grid.HasNearby(p2, minSpacing)) continue;
+
+                grid.Add(p2);
+                int seed = unchecked(Mathf.RoundToInt(spot.x * 10f) * 73856093 ^ Mathf.RoundToInt(spot.z * 10f) * 19349663);
+                var rng = new System.Random(seed);
+                float height = 3.6f + (float)rng.NextDouble() * 1.8f;
+                float radius = height * 0.38f;
+                int variant = (Mathf.Abs(seed) % 2 == 0) ? 0 : 3;
+                Vector3 pos = new Vector3(spot.x, spot.y, spot.z);
+                instances.Add(MakeTreeInstance(pos, height, radius, seed, variant));
+            }
+
+            if (instances.Count == 0) return null;
+
+            return BuildChunkedTreeObject("PocketTrees", "PocketTreeChunk", instances, envRoot);
+        }
+
+        private static GameObject BuildChunkedTreeObject(
+            string rootName,
+            string chunkPrefix,
+            List<TreeInstance> instances,
+            Transform envRoot)
+        {
+            var treesRoot = new GameObject(rootName);
             treesRoot.transform.SetParent(envRoot, false);
 
             Material barkMat = HanoiMaterialManager.GetTreeBarkMaterial();
@@ -112,7 +154,7 @@ namespace Project.Editor
                 if (b.Vertices.Count == 0 || (b.BarkTris.Count == 0 && b.FoliageTris.Count == 0))
                     continue;
 
-                var go = new GameObject($"TreeChunk_{kv.Key.Item1}_{kv.Key.Item2}");
+                var go = new GameObject($"{chunkPrefix}_{kv.Key.Item1}_{kv.Key.Item2}");
                 go.transform.SetParent(treesRoot.transform, false);
 
                 var mesh = new Mesh { name = $"{go.name}_Mesh" };

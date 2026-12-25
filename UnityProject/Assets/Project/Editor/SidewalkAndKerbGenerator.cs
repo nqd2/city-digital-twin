@@ -52,11 +52,19 @@ namespace Project.Editor
             var walkUvs = new List<Vector2>();
             var walkTris = new List<int>();
 
+            var apronVerts = new List<Vector3>();
+            var apronNorms = new List<Vector3>();
+            var apronUvs = new List<Vector2>();
+            var apronTris = new List<int>();
+
             // Build building obstacle list (OSM footprints + optional existing scene infill buildings)
             var obstacles = BuildBuildingObstacles(data, extraObstacles);
 
+            // Precompute road width taper solver so sidewalks & road clearance match tapered carriageways exactly
+            var taperSolver = RoadWidthTaperSolver.Build(data);
+
             // Collect ground-level vehicular road segments once for exact intersection & width clamping
-            var vehicularRoads = CollectVehicularRoads(data);
+            var vehicularRoads = CollectVehicularRoads(data, taperSolver);
 
             // Collect sidewalk runs first so matched corners can pull back cleanly for real rounded kerb returns
             var runs = new List<SidewalkRun>();
@@ -70,9 +78,7 @@ namespace Project.Editor
                 float walkWidth = GetSidewalkWidth(seg.RoadClass);
                 if (walkWidth <= 0.1f) continue;
 
-                float halfW = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
-                float rightOff = (seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW;
-                float leftOff = (seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW;
+                RoadWidthTaperSolver.GetBaseOffsets(seg, out float leftOff, out float rightOff);
 
                 var cleaned = SimplifyMicroJogs(seg.Polyline);
                 var pts = ResamplePolyline(cleaned, SampleSpacing);
@@ -80,12 +86,12 @@ namespace Project.Editor
 
                 // Left side (+rightNormal where rightNormal = Cross(fwd, up) = -X)
                 CollectSidewalkRuns(
-                    pts, seg, leftOff, walkWidth, +1f, data, vehicularRoads, obstacles,
+                    pts, seg, leftOff, rightOff, walkWidth, +1f, data, taperSolver, vehicularRoads, obstacles,
                     runs, endpoints);
 
                 // Right side (-rightNormal = +X true right)
                 CollectSidewalkRuns(
-                    pts, seg, rightOff, walkWidth, -1f, data, vehicularRoads, obstacles,
+                    pts, seg, leftOff, rightOff, walkWidth, -1f, data, taperSolver, vehicularRoads, obstacles,
                     runs, endpoints);
             }
 
@@ -105,21 +111,39 @@ namespace Project.Editor
                 }
             }
 
-            // Sweep matched cubic Bezier corner connectors
+            // Sweep matched cubic Bezier corner connectors + vector-sharp asphalt corner aprons underneath
             for (int c = 0; c < cornerPairs.Count; c++)
             {
                 var pair = cornerPairs[c];
                 SweepCornerBezier(
                     pair, endpoints[pair.A], endpoints[pair.B], 10, obstacles, vehicularRoads,
                     kerbVerts, kerbNorms, kerbUvs, kerbTris,
-                    walkVerts, walkNorms, walkUvs, walkTris);
+                    walkVerts, walkNorms, walkUvs, walkTris,
+                    apronVerts, apronNorms, apronUvs, apronTris);
             }
 
-            // Cap any remaining unconnected ends cleanly so no open hollow kerb/skirt faces remain
+            // Cap any remaining unconnected ends cleanly + add asphalt apron pads beneath open median ends
             CapOpenEndpoints(
-                endpoints,
+                endpoints, vehicularRoads,
                 kerbVerts, kerbNorms, kerbUvs, kerbTris,
-                walkVerts, walkNorms, walkUvs, walkTris);
+                walkVerts, walkNorms, walkUvs, walkTris,
+                apronVerts, apronNorms, apronUvs, apronTris);
+
+            if (apronTris.Count > 0)
+            {
+                var apronObj = CreateMeshObject(
+                    "Street_CornerAprons",
+                    swParent.transform,
+                    apronVerts, apronNorms, apronUvs, apronTris,
+                    HanoiMaterialManager.GetAsphaltMaterial(),
+                    addCollider: false);
+                var mr = apronObj.GetComponent<MeshRenderer>();
+                if (mr != null)
+                {
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = true;
+                }
+            }
 
             if (kerbTris.Count > 0)
             {
@@ -172,12 +196,15 @@ namespace Project.Editor
         {
             public long SegmentId;
             public float HalfWidth;
+            public float TotalLength;
+            public float[] CumDist;
+            public RoadWidthTaperSolver TaperSolver;
             public Vector2 Min;
             public Vector2 Max;
             public Vector3[] Polyline;
         }
 
-        private static List<VehicularRoadRef> CollectVehicularRoads(RoadNetworkData data)
+        private static List<VehicularRoadRef> CollectVehicularRoads(RoadNetworkData data, RoadWidthTaperSolver taperSolver)
         {
             var list = new List<VehicularRoadRef>();
             if (data.Segments == null) return list;
@@ -194,6 +221,8 @@ namespace Project.Editor
                     continue;
 
                 float hw = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
+                var cum = new float[seg.Polyline.Length];
+                cum[0] = 0f;
                 Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
                 Vector2 max = new Vector2(float.MinValue, float.MinValue);
                 for (int i = 0; i < seg.Polyline.Length; i++)
@@ -201,12 +230,20 @@ namespace Project.Editor
                     Vector2 p = new Vector2(seg.Polyline[i].x, seg.Polyline[i].z);
                     min = Vector2.Min(min, p);
                     max = Vector2.Max(max, p);
+                    if (i > 0)
+                    {
+                        Vector2 prev = new Vector2(seg.Polyline[i - 1].x, seg.Polyline[i - 1].z);
+                        cum[i] = cum[i - 1] + Vector2.Distance(prev, p);
+                    }
                 }
                 float pad = hw + 3.5f;
                 list.Add(new VehicularRoadRef
                 {
                     SegmentId = seg.SegmentId,
                     HalfWidth = hw,
+                    TotalLength = cum[cum.Length - 1],
+                    CumDist = cum,
+                    TaperSolver = (taperSolver != null && taperSolver.HasTaper(seg.SegmentId)) ? taperSolver : null,
                     Min = min - new Vector2(pad, pad),
                     Max = max + new Vector2(pad, pad),
                     Polyline = seg.Polyline
@@ -310,10 +347,12 @@ namespace Project.Editor
         private static void CollectSidewalkRuns(
             List<Vector3> pts,
             CanonicalRoadSegment selfSeg,
-            float roadEdgeOffset,
+            float baseLeftOff,
+            float baseRightOff,
             float targetWalkWidth,
             float sideSign,
             RoadNetworkData data,
+            RoadWidthTaperSolver taperSolver,
             List<VehicularRoadRef> vehicularRoads,
             List<ObstacleFootprint> obstacles,
             List<SidewalkRun> runs,
@@ -325,6 +364,12 @@ namespace Project.Editor
             var outDirs = new Vector3[n];
             var widths = new float[n];
             var valid = new bool[n];
+            var cumDist = new float[n];
+            cumDist[0] = 0f;
+            for (int i = 1; i < n; i++)
+                cumDist[i] = cumDist[i - 1] + Vector3.Distance(pts[i - 1], pts[i]);
+            float totalLen = cumDist[n - 1];
+            bool hasTaper = taperSolver != null && taperSolver.HasTaper(selfSeg.SegmentId);
 
             for (int i = 0; i < n; i++)
             {
@@ -347,6 +392,14 @@ namespace Project.Editor
                 Vector3 d = FlattenNormalize(sum);
                 smoothOut[i] = d.sqrMagnitude > 0.5f ? d : outDirs[i];
                 outDirs[i] = smoothOut[i];
+
+                float curLeft = baseLeftOff;
+                float curRight = baseRightOff;
+                if (hasTaper)
+                {
+                    taperSolver.EvaluateOffsets(selfSeg.SegmentId, cumDist[i], totalLen, baseLeftOff, baseRightOff, out curLeft, out curRight);
+                }
+                float roadEdgeOffset = sideSign > 0f ? curLeft : curRight;
 
                 Vector3 kerbBase = pts[i] + outDirs[i] * roadEdgeOffset;
                 kerbBase.y = 0f;
@@ -513,7 +566,14 @@ namespace Project.Editor
 
                     float t = Mathf.Clamp01(along / len);
                     Vector2 proj = a + ab * t;
-                    if ((p - proj).sqrMagnitude < clearanceSq)
+                    float localHalfW = road.HalfWidth;
+                    if (road.TaperSolver != null && road.CumDist != null && k < road.CumDist.Length)
+                    {
+                        float distAlong = road.CumDist[k] + t * len;
+                        localHalfW = road.TaperSolver.EvaluateMaxHalfWidth(road.SegmentId, distAlong, road.TotalLength, road.HalfWidth);
+                    }
+                    float localClear = localHalfW + margin;
+                    if (localClear > 0.05f && (p - proj).sqrMagnitude < localClear * localClear)
                         return true;
                 }
             }
@@ -1016,7 +1076,7 @@ namespace Project.Editor
             if (turnDot < 0.86f && Mathf.Abs(denom) > 0.12f)
             {
                 float t0 = (delta.x * f1.z - delta.z * f1.x) / denom;
-                float t1 = -(f0.x * delta.z - f0.z * delta.x) / denom;
+                float t1 = (f0.x * delta.z - f0.z * delta.x) / denom;
                 if (t0 <= 0.05f || t1 <= 0.05f || t0 > pairMaxDist * 1.45f || t1 > pairMaxDist * 1.45f)
                 {
                     h0 = Mathf.Clamp(Mathf.Max(0.25f, fwdProj * 0.45f), 0.25f, Mathf.Min(maxHandle, dist * 0.65f));
@@ -1071,7 +1131,8 @@ namespace Project.Editor
             List<ObstacleFootprint> obstacles,
             List<VehicularRoadRef> vehicularRoads,
             List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
-            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
+            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris,
+            List<Vector3> apronVerts, List<Vector3> apronNorms, List<Vector2> apronUvs, List<int> apronTris)
         {
             int n = segments + 1;
             var innerPts = new Vector3[n];
@@ -1199,12 +1260,58 @@ namespace Project.Editor
                 Vector3 s1Bot = new Vector3(walkOuterPts[i + 1].x, 0f, walkOuterPts[i + 1].z);
                 AddWorldUvQuad(walkOuterPts[i], s0Bot, walkOuterPts[i + 1], s1Bot, flip: false, walkVerts, walkNorms, walkUvs, walkTris);
             }
+
+            // Emit vector-sharp asphalt corner apron at y = -0.002m covering the exposed triangle between
+            // the rounded kerb return and the straight carriageway edges (eliminates ground bleed in Ảnh 1).
+            if (turnDot < 0.80f && apronVerts != null)
+            {
+                const float apronY = -0.002f;
+                Vector3 delta = pair.P3 - pair.P0; delta.y = 0f;
+                float denom = pair.F0.x * pair.F1.z - pair.F0.z * pair.F1.x;
+                Vector3 apex;
+                bool hasApex = false;
+                if (Mathf.Abs(denom) > 0.12f)
+                {
+                    float t0 = (delta.x * pair.F1.z - delta.z * pair.F1.x) / denom;
+                    float t1 = (pair.F0.x * delta.z - pair.F0.z * delta.x) / denom;
+                    if (t0 > 0.05f && t1 > 0.05f && t0 < 12.0f && t1 < 12.0f)
+                    {
+                        apex = pair.P0 + pair.F0 * t0;
+                        // Extend slightly toward the road interior so zero hairline crack exists at the junction seam
+                        Vector3 midOut = FlattenNormalize(outDirs[segments / 2]);
+                        apex -= midOut * 0.45f;
+                        apex.y = apronY;
+                        hasApex = Vector3.Dot(apex - innerPts[segments / 2], midOut) < 0.05f;
+                    }
+                    else
+                    {
+                        apex = Vector3.zero;
+                    }
+                }
+                else
+                {
+                    apex = Vector3.zero;
+                }
+
+                if (hasApex)
+                {
+                    for (int i = 0; i < segments; i++)
+                    {
+                        // Tuck apron edge 0.14m under the bevelled kerb base so no gap shows at oblique angles
+                        Vector3 a = innerPts[i] + outDirs[i] * 0.14f; a.y = apronY;
+                        Vector3 b = innerPts[i + 1] + outDirs[i + 1] * 0.14f; b.y = apronY;
+                        AddUpwardApronTriangle(apex, a, b, apronVerts, apronNorms, apronUvs, apronTris);
+                    }
+                }
+            }
         }
 
         private static void CapOpenEndpoints(
             List<RunEndpoint> endpoints,
+            List<VehicularRoadRef> vehicularRoads,
             List<Vector3> kerbVerts, List<Vector3> kerbNorms, List<Vector2> kerbUvs, List<int> kerbTris,
-            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris)
+            List<Vector3> walkVerts, List<Vector3> walkNorms, List<Vector2> walkUvs, List<int> walkTris,
+            List<Vector3> apronVerts, List<Vector3> apronNorms, List<Vector2> apronUvs, List<int> apronTris)
         {
             for (int i = 0; i < endpoints.Count; i++)
             {
@@ -1226,7 +1333,51 @@ namespace Project.Editor
                 Vector3 wInTop = t1;
                 Vector3 wOutTop = wOutBot + Vector3.up * KerbHeight;
                 AddCapQuad(wInBot, wOutBot, wInTop, wOutTop, n, walkVerts, walkNorms, walkUvs, walkTris);
+
+                // For open ends facing a crossing carriageway or median island gap (Ảnh 1),
+                // emit a flush asphalt apron pad at y = -0.002m extending slightly beyond the end cap
+                // so raw ground texture never peeks out at median tips.
+                if (apronVerts != null)
+                {
+                    Vector3 probe3 = e.EdgePos + e.OutDir * (KerbWidth + e.WalkWidth * 0.5f) + e.TangentOut * 1.4f;
+                    Vector2 probe2 = new Vector2(probe3.x, probe3.z);
+                    Vector3 sideProbe3 = e.EdgePos + e.OutDir * (KerbWidth + e.WalkWidth + 1.2f);
+                    Vector2 sideProbe2 = new Vector2(sideProbe3.x, sideProbe3.z);
+                    bool facesRoadOrMedian = IsPointOnVehicularRef(probe2, e.SegmentId, vehicularRoads, 1.2f)
+                                          || IsPointOnVehicularRef(sideProbe2, e.SegmentId, vehicularRoads, 1.0f);
+                    if (facesRoadOrMedian)
+                    {
+                        const float apronY = -0.002f;
+                        Vector3 pIn0 = e.EdgePos - e.OutDir * 0.15f - e.TangentOut * 0.15f; pIn0.y = apronY;
+                        Vector3 pOut0 = e.EdgePos + e.OutDir * (KerbWidth + e.WalkWidth + 0.15f) - e.TangentOut * 0.15f; pOut0.y = apronY;
+                        Vector3 pIn1 = e.EdgePos - e.OutDir * 0.15f + e.TangentOut * 1.55f; pIn1.y = apronY;
+                        Vector3 pOut1 = e.EdgePos + e.OutDir * (KerbWidth + e.WalkWidth + 0.15f) + e.TangentOut * 1.55f; pOut1.y = apronY;
+                        AddUpwardApronTriangle(pIn0, pOut0, pIn1, apronVerts, apronNorms, apronUvs, apronTris);
+                        AddUpwardApronTriangle(pOut0, pOut1, pIn1, apronVerts, apronNorms, apronUvs, apronTris);
+                    }
+                }
             }
+        }
+
+        private static void AddUpwardApronTriangle(
+            Vector3 v0, Vector3 v1, Vector3 v2,
+            List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris)
+        {
+            Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
+            if (cross.sqrMagnitude < 1e-6f) return;
+            if (cross.y < 0f)
+            {
+                Vector3 tmp = v1;
+                v1 = v2;
+                v2 = tmp;
+            }
+            int idx = verts.Count;
+            verts.Add(v0); verts.Add(v1); verts.Add(v2);
+            norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
+            uvs.Add(new Vector2(v0.x * 0.1f, v0.z * 0.1f));
+            uvs.Add(new Vector2(v1.x * 0.1f, v1.z * 0.1f));
+            uvs.Add(new Vector2(v2.x * 0.1f, v2.z * 0.1f));
+            tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
         }
 
         private static void AddCapQuad(
@@ -1401,7 +1552,7 @@ namespace Project.Editor
             }
         }
 
-        private static void CreateMeshObject(
+        private static GameObject CreateMeshObject(
             string name,
             Transform parent,
             List<Vector3> verts, List<Vector3> norms, List<Vector2> uvs, List<int> tris,
@@ -1435,6 +1586,7 @@ namespace Project.Editor
                 var col = go.AddComponent<MeshCollider>();
                 col.sharedMesh = mesh;
             }
+            return go;
         }
 
         private static List<Vector3> ResamplePolyline(Vector3[] polyline, float spacing)

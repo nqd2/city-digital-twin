@@ -426,6 +426,20 @@ namespace Project.Traffic.Framework
                     effectiveEntryFwd[i] = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveEntryForward(srcLane));
                     effectiveExitFwd[i] = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveExitForward(srcLane));
                 }
+
+                // Smooth lateral taper for wide-to-narrow same-axis lane merges (e.g. 6 lanes -> 3 lanes at J#64):
+                // shift outer lane centerlines smoothly over the last 25-35m toward the continuing downstream lane
+                // so vehicles track inside the tapered kerb line instead of clipping the narrow carriageway edge.
+                if (!laneIsNonVehicular[i] && laneGroupCount[i] >= 2 && laneActualLength[i] >= 12.0f &&
+                    laneToDownstreamJunc.TryGetValue(i, out int djTaper) && djTaper >= 0 && djTaper < juncCount)
+                {
+                    ApplySameAxisWidthTaperToLane(
+                        i, djTaper, mapDescriptor, laneIdToIndex, laneIsNonVehicular,
+                        laneGroupCount, junctionOutgoingList,
+                        laneCenterStart[i], ref laneCenterCount[i], ref laneActualLength[i],
+                        allCenterlinePts, allCenterlineCum,
+                        ref effectiveExitPos[i], ref effectiveExitFwd[i]);
+                }
             }
 
             // Pass 4b: Build legal transitions & Bezier curves using trimmed endpoints
@@ -1071,6 +1085,147 @@ namespace Project.Traffic.Framework
             for (int i = 0; i < coreDrivable.Count; i++) graph.CoreDrivableLanes[i] = coreDrivable[i];
 
             return graph;
+        }
+
+        /// <summary>
+        /// Smoothly tapers outer lane centerlines over the final 18-35m when a wide multi-lane segment
+        /// narrows into a same-axis segment with fewer lanes (e.g. 6-lane 21m Primary -> 3-lane 10.5m Primary),
+        /// matching the tapered road asphalt and kerb so vehicles never clip the narrowing edge.
+        /// </summary>
+        private static void ApplySameAxisWidthTaperToLane(
+            int laneIdx,
+            int downstreamJunc,
+            TrafficMapDescriptor mapDescriptor,
+            Dictionary<string, int> laneIdToIndex,
+            bool[] laneIsNonVehicular,
+            int[] laneGroupCount,
+            List<int>[] junctionOutgoingList,
+            int centerStart,
+            ref int centerCount,
+            ref float actualLength,
+            List<float3> allCenterlinePts,
+            List<float> allCenterlineCum,
+            ref float3 effExitPos,
+            ref float3 effExitFwd)
+        {
+            if (centerCount < 2 || actualLength < 12.0f) return;
+
+            var srcLane = mapDescriptor.Lanes[laneIdx];
+            float3 exitFwd = TrafficGeometryMath.NormalizeXZ(effExitFwd);
+            float3 rightAxis = new float3(exitFwd.z, 0f, -exitFwd.x);
+            var outList = junctionOutgoingList[downstreamJunc];
+            if (outList == null || outList.Count == 0) return;
+
+            // Find same-axis continuing outgoing lanes from a strictly narrower downstream segment
+            int bestTargetLane = -1;
+            float bestTargetLatDist = float.MaxValue;
+            int continuingSegCount = 0;
+            long continuingSegId = 0L;
+
+            for (int k = 0; k < outList.Count; k++)
+            {
+                int oIdx = outList[k];
+                if (oIdx == laneIdx || laneIsNonVehicular[oIdx]) continue;
+                var oLane = mapDescriptor.Lanes[oIdx];
+                if (oLane.ParentSegmentId == srcLane.ParentSegmentId) continue;
+
+                float3 oFwd = TrafficGeometryMath.NormalizeXZ(TrafficGeometryMath.ResolveEntryForward(oLane));
+                if (math.dot(exitFwd, oFwd) < 0.85f) continue;
+
+                // Only trigger taper on true same-axis lane reductions
+                if (laneGroupCount[oIdx] >= laneGroupCount[laneIdx]) continue;
+
+                if (continuingSegId == 0L) continuingSegId = oLane.ParentSegmentId;
+                if (oLane.ParentSegmentId != continuingSegId) continue;
+                continuingSegCount++;
+
+                float3 oEntry = TrafficGeometryMath.ResolveEntryPosition(oLane);
+                float latDist = math.abs(math.dot(oEntry - effExitPos, rightAxis));
+                if (latDist < bestTargetLatDist)
+                {
+                    bestTargetLatDist = latDist;
+                    bestTargetLane = oIdx;
+                }
+            }
+
+            // Prefer explicit successor lane on the narrower continuing segment when declared
+            if (continuingSegId != 0L && srcLane.SuccessorLaneIds != null)
+            {
+                for (int s = 0; s < srcLane.SuccessorLaneIds.Count; s++)
+                {
+                    string succId = srcLane.SuccessorLaneIds[s];
+                    if (!string.IsNullOrEmpty(succId) && laneIdToIndex.TryGetValue(succId, out int sIdx) &&
+                        !laneIsNonVehicular[sIdx] && mapDescriptor.Lanes[sIdx].ParentSegmentId == continuingSegId)
+                    {
+                        bestTargetLane = sIdx;
+                        break;
+                    }
+                }
+            }
+
+            if (bestTargetLane < 0 || continuingSegCount == 0) return;
+
+            float3 targetEntry = TrafficGeometryMath.ResolveEntryPosition(mapDescriptor.Lanes[bestTargetLane]);
+            float latShift = math.dot(targetEntry - effExitPos, rightAxis);
+            if (math.abs(latShift) < 0.75f || math.abs(latShift) > 12.0f) return;
+
+            // Resample the lane polyline inside the final taper zone [taperStartDist, actualLength]
+            float taperLen = math.clamp(actualLength * 0.45f, math.min(18.0f, actualLength * 0.45f), 35.0f);
+            float taperStartDist = math.max(0f, actualLength - taperLen);
+
+            var origPts = new List<float3>(centerCount);
+            var origCum = new List<float>(centerCount);
+            for (int p = 0; p < centerCount; p++)
+            {
+                origPts.Add(allCenterlinePts[centerStart + p]);
+                origCum.Add(allCenterlineCum[centerStart + p]);
+            }
+
+            var rebuiltPts = new List<float3>(centerCount + 8);
+            for (int p = 0; p < origPts.Count; p++)
+            {
+                if (origCum[p] < taperStartDist - 0.1f)
+                {
+                    rebuiltPts.Add(origPts[p]);
+                }
+            }
+
+            const int taperSteps = 8;
+            for (int s = 0; s <= taperSteps; s++)
+            {
+                float u = s / (float)taperSteps;
+                float d = math.lerp(taperStartDist, actualLength, u);
+                float3 basePt = TrafficGeometryMath.SampleTempPolyline(origPts, origCum, d);
+                float smooth = u * u * (3f - 2f * u);
+                float3 shifted = basePt + rightAxis * (latShift * smooth);
+                if (rebuiltPts.Count == 0 || math.distancesq(rebuiltPts[rebuiltPts.Count - 1], shifted) > 1e-4f)
+                {
+                    rebuiltPts.Add(shifted);
+                }
+            }
+
+            if (rebuiltPts.Count < 2) return;
+
+            allCenterlinePts.RemoveRange(centerStart, centerCount);
+            allCenterlineCum.RemoveRange(centerStart, centerCount);
+
+            float cum = 0f;
+            float3 prev = rebuiltPts[0];
+            allCenterlinePts.Add(prev);
+            allCenterlineCum.Add(0f);
+            for (int p = 1; p < rebuiltPts.Count; p++)
+            {
+                float3 cur = rebuiltPts[p];
+                cum += math.distance(prev, cur);
+                allCenterlinePts.Add(cur);
+                allCenterlineCum.Add(cum);
+                prev = cur;
+            }
+
+            centerCount = rebuiltPts.Count;
+            actualLength = math.max(0.1f, cum);
+            effExitPos = rebuiltPts[rebuiltPts.Count - 1];
+            effExitFwd = TrafficGeometryMath.NormalizeXZ(rebuiltPts[rebuiltPts.Count - 1] - rebuiltPts[rebuiltPts.Count - 2]);
         }
     }
 }

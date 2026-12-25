@@ -70,6 +70,28 @@ namespace Project.Editor
                     }
                 }
 
+                // 1b. Junction corner discs so rounded kerb returns stay cleanly masked in R channel
+                if (data.Junctions != null && data.Segments != null)
+                {
+                    var segHalfW = new Dictionary<long, float>(data.Segments.Count);
+                    foreach (var seg in data.Segments)
+                    {
+                        if (seg != null) segHalfW[seg.SegmentId] = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
+                    }
+                    foreach (var junc in data.Junctions)
+                    {
+                        if (junc == null || junc.Layer != 0 || junc.ConnectedSegmentIds == null || junc.ConnectedSegmentIds.Count < 3)
+                            continue;
+                        float maxHw = 3.5f;
+                        foreach (long sid in junc.ConnectedSegmentIds)
+                        {
+                            if (segHalfW.TryGetValue(sid, out float hw) && hw > maxHw) maxHw = hw;
+                        }
+                        var dot = new[] { junc.Position, junc.Position + new Vector3(0.05f, 0f, 0f) };
+                        RasterizePolylineCapsule(roadBuf, res, minX, minZ, spanX, spanZ, dot, maxHw + 3.2f, 2.0f);
+                    }
+                }
+
                 // 2. G Channel: Parks, Grass, Gardens, Forests, Playgrounds, Flowerbeds
                 if (data.LandAreas != null)
                 {
@@ -197,13 +219,20 @@ namespace Project.Editor
             {
                 case RoadClass.Motorway:
                 case RoadClass.Trunk:
+                case RoadClass.TrunkLink:
                 case RoadClass.Primary:
+                case RoadClass.PrimaryLink:
                 case RoadClass.Secondary:
+                case RoadClass.SecondaryLink:
+                    return SidewalkAndKerbGenerator.KerbWidth + 2.5f;
                 case RoadClass.Tertiary:
-                    return 2.4f;
+                case RoadClass.TertiaryLink:
                 case RoadClass.Residential:
                 case RoadClass.Unclassified:
-                    return 1.8f;
+                    return SidewalkAndKerbGenerator.KerbWidth + 1.8f;
+                case RoadClass.LivingStreet:
+                case RoadClass.Service:
+                    return SidewalkAndKerbGenerator.KerbWidth + 1.5f;
                 default:
                     return 0.4f;
             }

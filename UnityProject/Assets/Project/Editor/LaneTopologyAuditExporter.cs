@@ -146,9 +146,157 @@ namespace Project.Editor
                 return;
             }
 
-            // Collect exact rotated XZ footprints of existing procedural infill TubeHouses so sidewalks shrink cleanly
+            // (a) Permanently repair SatelliteChunk_0_0..1_1 materials & re-bake T_OsmGroundMask_Active.png
+            float satMinX = float.MaxValue, satMaxX = float.MinValue;
+            float satMinZ = float.MaxValue, satMaxZ = float.MinValue;
+            var satMaterials = new List<Material>(4);
+            int repairedChunks = 0;
+            Shader satShader = Shader.Find("Hanoi/SatelliteGround");
+
+            for (int r = 0; r < 2; r++)
+            {
+                for (int c = 0; c < 2; c++)
+                {
+                    string chunkName = $"SatelliteChunk_{r}_{c}";
+                    string matPath = $"Assets/Project/Hanoi/Materials/SatelliteChunks/M_SatChunk_{r}_{c}.mat";
+                    var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                    if (mat != null)
+                    {
+                        if (satShader != null && (mat.shader == null || !mat.shader.isSupported || mat.shader.name == "Hidden/InternalErrorShader"))
+                        {
+                            mat.shader = satShader;
+                        }
+                        satMaterials.Add(mat);
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"[LaneTopologyAudit] Missing satellite chunk material at {matPath}");
+                    }
+
+                    Transform chunkTr = root.transform.Find($"Environment/BaseGroundPlane_Satellite/{chunkName}")
+                        ?? GameObject.Find(chunkName)?.transform;
+                    if (chunkTr == null)
+                    {
+                        Debug.LogWarning($"[LaneTopologyAudit] Could not find {chunkName} in {demoScenePath}");
+                        continue;
+                    }
+
+                    var mr = chunkTr.GetComponent<MeshRenderer>();
+                    if (mr != null && mat != null)
+                    {
+                        mr.sharedMaterials = new[] { mat };
+                        EditorUtility.SetDirty(mr);
+                        repairedChunks++;
+                    }
+
+                    var mf = chunkTr.GetComponent<MeshFilter>();
+                    if (mf != null && mf.sharedMesh != null)
+                    {
+                        Bounds lb = mf.sharedMesh.bounds;
+                        Vector3[] corners =
+                        {
+                            new Vector3(lb.min.x, lb.center.y, lb.min.z),
+                            new Vector3(lb.max.x, lb.center.y, lb.min.z),
+                            new Vector3(lb.max.x, lb.center.y, lb.max.z),
+                            new Vector3(lb.min.x, lb.center.y, lb.max.z)
+                        };
+                        for (int k = 0; k < corners.Length; k++)
+                        {
+                            Vector3 w = chunkTr.TransformPoint(corners[k]);
+                            if (w.x < satMinX) satMinX = w.x;
+                            if (w.x > satMaxX) satMaxX = w.x;
+                            if (w.z < satMinZ) satMinZ = w.z;
+                            if (w.z > satMaxZ) satMaxZ = w.z;
+                        }
+                    }
+                    else if (mr != null)
+                    {
+                        Bounds wb = mr.bounds;
+                        satMinX = Mathf.Min(satMinX, wb.min.x);
+                        satMaxX = Mathf.Max(satMaxX, wb.max.x);
+                        satMinZ = Mathf.Min(satMinZ, wb.min.z);
+                        satMaxZ = Mathf.Max(satMaxZ, wb.max.z);
+                    }
+                }
+            }
+
+            if (satMaxX <= satMinX || satMaxZ <= satMinZ)
+            {
+                // Fallback to existing _MaskBounds on first loaded chunk material if chunk meshes were unavailable
+                if (satMaterials.Count > 0 && satMaterials[0].HasProperty("_MaskBounds"))
+                {
+                    Vector4 mb = satMaterials[0].GetVector("_MaskBounds");
+                    if (mb.z > 1e-6f && mb.w > 1e-6f)
+                    {
+                        satMinX = mb.x;
+                        satMinZ = mb.y;
+                        satMaxX = mb.x + 1f / mb.z;
+                        satMaxZ = mb.y + 1f / mb.w;
+                    }
+                }
+            }
+
+            if (satMaxX > satMinX && satMaxZ > satMinZ)
+            {
+                Vector3 sw = new Vector3(satMinX, 0f, satMinZ);
+                Vector3 ne = new Vector3(satMaxX, 0f, satMaxZ);
+                Texture2D osmMaskTex = OsmGroundMaskGenerator.Generate(asset.Data, sw, ne, persistAsset: true);
+                Vector4 maskBounds = OsmGroundMaskGenerator.ComputeMaskBoundsVector(sw, ne);
+
+                for (int i = 0; i < satMaterials.Count; i++)
+                {
+                    var mat = satMaterials[i];
+                    if (osmMaskTex != null && mat.HasProperty("_OsmMaskMap")) mat.SetTexture("_OsmMaskMap", osmMaskTex);
+                    if (mat.HasProperty("_MaskBounds")) mat.SetVector("_MaskBounds", maskBounds);
+                    EditorUtility.SetDirty(mat);
+                }
+                AssetDatabase.SaveAssets();
+                Debug.Log($"[LaneTopologyAudit] Repaired {repairedChunks}/4 SatelliteChunk renderers, rebaked {OsmGroundMaskGenerator.SavedMaskAssetPath} bounds=({satMinX:F1},{satMinZ:F1})..({satMaxX:F1},{satMaxZ:F1}), updated {satMaterials.Count}/4 M_SatChunk materials.");
+            }
+            else
+            {
+                Debug.LogWarning("[LaneTopologyAudit] Could not determine satellite chunk bounds; skipped T_OsmGroundMask_Active.png rebake.");
+            }
+
+            // (b) Regenerate StreetBuildings FIRST and scatter pocket trees under Environment
+            var oldInfill = root.transform.Find("StreetBuildings");
+            if (oldInfill != null) UnityEngine.Object.DestroyImmediate(oldInfill.gameObject);
+
+            var infillGen = new StreetLotInfillGenerator
+            {
+                EnableServiceAlleyInfill = true,
+                EnableInteriorBlockInfill = true
+            };
+            var newInfill = infillGen.Generate(
+                asset.Data,
+                root.transform,
+                baseElevationY: SidewalkAndKerbGenerator.KerbHeight,
+                hasSidewalks: true);
+
+            Transform envRoot = root.transform.Find("Environment");
+            if (envRoot == null)
+            {
+                var envGo = new GameObject("Environment");
+                envGo.transform.SetParent(root.transform, false);
+                envRoot = envGo.transform;
+            }
+            var oldPocketTrees = envRoot.Find("PocketTrees");
+            if (oldPocketTrees != null) UnityEngine.Object.DestroyImmediate(oldPocketTrees.gameObject);
+
+            var treeGen = new TreeScatterGenerator();
+            var pocketTreesObj = treeGen.GeneratePocketTrees(infillGen.PocketGreenSpots, envRoot);
+            int pocketChunkCount = pocketTreesObj != null ? pocketTreesObj.transform.childCount : 0;
+            Debug.Log($"[LaneTopologyAudit] Regenerated StreetBuildings and scattered PocketTrees from {infillGen.PocketGreenSpots.Count} pocket spots into {pocketChunkCount} chunk(s).");
+
+            // (c) Rebuild tapered vehicular roads + markings AND clipped footways/cycleways
+            var roadGen = new RoadGeometryGenerator();
+            int taperedRoads = roadGen.RebuildTaperedRoadsAndMarkings(asset.Data, root);
+            int clippedFw = roadGen.RebuildClippedFootways(asset.Data, root);
+            Debug.Log($"[LaneTopologyAudit] Rebuilt {taperedRoads} tapered road ribbon(s) + markings and clipped {clippedFw} Footway/Cycleway objects.");
+
+            // (d) Collect updated StreetBuildings rotated XZ obstacles and regenerate Sidewalks
             var extraObstacles = new List<SidewalkAndKerbGenerator.ObstacleFootprint>();
-            var infillRoot = root.transform.Find("StreetBuildings");
+            var infillRoot = newInfill != null ? newInfill.transform : root.transform.Find("StreetBuildings");
             if (infillRoot != null)
             {
                 foreach (var mr in infillRoot.GetComponentsInChildren<MeshRenderer>(true))
@@ -183,16 +331,15 @@ namespace Project.Editor
             var oldSw = root.transform.Find("Sidewalks");
             if (oldSw != null) UnityEngine.Object.DestroyImmediate(oldSw.gameObject);
 
-            var roadGen = new RoadGeometryGenerator();
-            int clippedFw = roadGen.RebuildClippedFootways(asset.Data);
-            Debug.Log($"[LaneTopologyAudit] Rebuilt and clipped {clippedFw} Footway/Cycleway objects (clearing raised sidewalk bands).");
-
             var swGen = new SidewalkAndKerbGenerator { GenerateColliders = true };
             var newSw = swGen.Generate(asset.Data, root.transform, extraObstacles);
+            int streetBuildingCount = infillRoot != null ? infillRoot.GetComponentsInChildren<BuildingVariant>(true).Length : 0;
             int walkVerts = newSw?.transform.Find("Street_Sidewalks")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;
             int kerbVerts = newSw?.transform.Find("Street_Kerbs")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;
-            Debug.Log($"[LaneTopologyAudit] Rebuilt ALL sidewalks with {extraObstacles.Count} infill obstacles: Street_Sidewalks={walkVerts} verts, Street_Kerbs={kerbVerts} verts.");
+            int apronVerts = newSw?.transform.Find("Street_CornerAprons")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;
+            Debug.Log($"[LaneTopologyAudit] Rebuilt ALL sidewalks with StreetBuildings={streetBuildingCount} ({extraObstacles.Count} renderer obstacles): Street_Sidewalks={walkVerts} verts, Street_Kerbs={kerbVerts} verts, Street_CornerAprons={apronVerts} verts.");
 
+            // (e) Save TrafficSimulationDemo.unity and render 720-frame textured audit video
             EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
             EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), demoScenePath);
 

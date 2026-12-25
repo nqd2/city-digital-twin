@@ -17,13 +17,15 @@ namespace Project.Editor
     {
         public const float DefaultLotWidth = 4.0f;
         public const float MaxLotDepth = 12.0f;
-        public const float MinLotDepth = 8.5f;
-        public const float AlleyMinLotDepth = 5.5f;
+        public const float MinLotDepth = 5.0f;
+        public const float AlleyMinLotDepth = 4.5f;
         public const float AlleyMaxLotDepth = 8.0f;
+        public const float PocketGreenMinDepth = 2.2f;
         private const float MaxProtectedAreaSqMeters = 250000.0f; // Ignore giant ward-scale polygons
 
         public bool EnableServiceAlleyInfill = true;
         public bool EnableInteriorBlockInfill = true;
+        public List<Vector3> PocketGreenSpots { get; private set; } = new List<Vector3>();
 
         private struct RectZone
         {
@@ -94,7 +96,7 @@ namespace Project.Editor
                 float hw = width * 0.44f;
                 Vector2 back = -facadeDir;
                 Vector2 mid = facadeCenter + back * (depth * 0.5f);
-                Vector2 end = facadeCenter + back * Mathf.Max(0.8f, depth - 0.5f);
+                Vector2 end = facadeCenter + back * depth;
                 Vector2 front = facadeCenter + back * 0.6f;
 
                 if (IsPointOccupied(front) || IsPointOccupied(mid) || IsPointOccupied(end)) return true;
@@ -145,12 +147,13 @@ namespace Project.Editor
             var occ = BuildInitialOccupancy(data, hasSidewalks);
             var envBounds = BuildEnvironmentPolygons(data);
             var majorOneways = CollectMajorOnewaySegments(data);
+            PocketGreenSpots = new List<Vector3>();
 
             // Phase 1: Continuous arc-length resampled street frontage infill (major streets first, then service alleys)
-            PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: false, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY);
+            PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: false, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY, PocketGreenSpots);
             if (EnableServiceAlleyInfill)
             {
-                PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY);
+                PlaceRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, envBounds, majorOneways, tubes, infillRoot.transform, baseElevationY, PocketGreenSpots);
             }
 
             // Phase 2: Interior urban residential block infill (only for multi-street urban grids)
@@ -284,7 +287,8 @@ namespace Project.Editor
             List<CanonicalRoadSegment> majorOneways,
             List<BuildingVariant> tubes,
             Transform parent,
-            float baseElevationY)
+            float baseElevationY,
+            List<Vector3> pocketGreenSpots)
         {
             foreach (var seg in data.Segments)
             {
@@ -306,22 +310,22 @@ namespace Project.Editor
                 float rightOff = (seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW;
                 float leftOff = (seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW;
                 float kerbOffset = (hasSidewalks && walkW > 0.05f) ? SidewalkAndKerbGenerator.KerbWidth : 0f;
-                float edgePad = isAlley ? 0.35f : 0.12f;
+                float edgePad = isAlley ? 0.25f : 0.12f;
 
                 float minDepth = isAlley ? AlleyMinLotDepth : MinLotDepth;
                 float maxDepth = isAlley ? AlleyMaxLotDepth : MaxLotDepth;
-                float cornerMargin = isAlley ? 1.0f : 1.6f;
+                float cornerMargin = isAlley ? 0.7f : 1.1f;
                 bool checkMedian = seg.Oneway != OnewayType.TwoWay &&
                     (seg.RoadClass == RoadClass.Primary || seg.RoadClass == RoadClass.Trunk || seg.RoadClass == RoadClass.Motorway || seg.RoadClass == RoadClass.Secondary);
 
                 // +1f uses Cross(fwd, up) = -X (left side); -1f uses -Cross(fwd, up) = +X (right side)
                 PlaceAlongPolylineContinuous(
                     seg.Polyline, leftOff + kerbOffset + walkW + edgePad, +1f,
-                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId);
+                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId, pocketGreenSpots);
 
                 PlaceAlongPolylineContinuous(
                     seg.Polyline, rightOff + kerbOffset + walkW + edgePad, -1f,
-                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId + 99991L);
+                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, tubes, parent, baseElevationY, seg.SegmentId + 99991L, pocketGreenSpots);
             }
         }
 
@@ -414,7 +418,7 @@ namespace Project.Editor
                             if (segHalfWidthMap.TryGetValue(sid, out float hw) && hw > maxHalfW) maxHalfW = hw;
                         }
                     }
-                    float r = Mathf.Clamp(maxHalfW + 1.8f, 4.0f, 8.5f);
+                    float r = Mathf.Clamp(maxHalfW + 0.85f, 2.8f, 7.0f);
                     occ.AddRect(new Vector2(j.Position.x, j.Position.z), Vector2.right, r, Vector2.up, r);
                 }
             }
@@ -503,9 +507,9 @@ namespace Project.Editor
         {
             if (guards == null || guards.Count == 0) return false;
 
-            float hw = width * 0.45f;
+            float hw = width * 0.5f + 0.25f;
             Vector2 back = -facadeDir;
-            Vector2 front = facadeCenter + back * 0.5f;
+            Vector2 front = facadeCenter;
             Vector2 mid = facadeCenter + back * (depth * 0.5f);
             Vector2 end = facadeCenter + back * depth;
 
@@ -609,7 +613,8 @@ namespace Project.Editor
             List<BuildingVariant> tubes,
             Transform parent,
             float baseElevationY,
-            long seedBase)
+            long seedBase,
+            List<Vector3> pocketGreenSpots)
         {
             int n = polyline.Length;
             if (n < 2) return;
@@ -679,17 +684,20 @@ namespace Project.Editor
                 int lotHash = HashPos(facadePt.x, facadePt.z);
                 float chosenDepth = minDepth + (maxDepth - minDepth) * ((lotHash & 255) / 255f);
 
+                // Adaptive depth fallback so shallow urban roadside strips (5.0-7.5m) fill cleanly with narrow Hanoi shophouses
+                float[] candidateDepths = { chosenDepth, 7.5f, 6.2f, minDepth };
                 bool placed = false;
-                if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth) &&
-                    !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth))
+                for (int dIdx = 0; dIdx < candidateDepths.Length; dIdx++)
                 {
-                    placed = true;
-                }
-                else if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, minDepth) &&
-                         !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, minDepth))
-                {
-                    chosenDepth = minDepth;
-                    placed = true;
+                    float tryDepth = candidateDepths[dIdx];
+                    if (tryDepth < minDepth - 0.01f || tryDepth > maxDepth + 0.01f) continue;
+                    if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, tryDepth) &&
+                        !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, tryDepth))
+                    {
+                        chosenDepth = tryDepth;
+                        placed = true;
+                        break;
+                    }
                 }
 
                 if (placed)
@@ -711,6 +719,16 @@ namespace Project.Editor
                 }
                 else
                 {
+                    // Record ultra-shallow empty roadside pockets (2.2-4.5m) for urban pocket trees/greenery instead of distorting a house
+                    if (pocketGreenSpots != null &&
+                        !occ.IsLotOccupied(f2, tangent2D, facade2D, 2.4f, PocketGreenMinDepth) &&
+                        !IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, 2.4f, PocketGreenMinDepth))
+                    {
+                        Vector2 back2D = -facade2D;
+                        Vector2 spot = f2 + back2D * (PocketGreenMinDepth * 0.65f);
+                        occ.AddRect(spot, tangent2D, 1.5f, back2D, 1.3f);
+                        pocketGreenSpots.Add(new Vector3(spot.x, 0f, spot.y));
+                    }
                     FlushRow(currentRow, tubes, parent, baseElevationY, unchecked((int)seedBase) + rowIndex++);
                 }
             }
@@ -753,9 +771,9 @@ namespace Project.Editor
             float radius = (data.Metadata != null && data.Metadata.RadiusMeters > 50f) ? data.Metadata.RadiusMeters : 350f;
             float bound = radius * 0.98f;
             float maxDistToRoadSq = 55.0f * 55.0f;
-            const float cellStep = 10.5f;
-            const float interiorWidth = 4.6f;
-            const float interiorDepth = 7.5f;
+            const float cellStep = 9.0f;
+            const float interiorWidth = 4.4f;
+            const float interiorDepth = 6.8f;
 
             // Prefer 2-4 floor mid-rise tube houses for interior courtyard infill
             var midTubes = tubes.Where(t => t.floors <= 4).ToList();
@@ -764,7 +782,7 @@ namespace Project.Editor
             GameObject interiorGroup = null;
 
             int placedCount = 0;
-            const int maxInteriorHouses = 350;
+            const int maxInteriorHouses = 700;
 
             for (float z = -bound; z <= bound && placedCount < maxInteriorHouses; z += cellStep)
             {
@@ -773,8 +791,8 @@ namespace Project.Editor
                     if (x * x + z * z > bound * bound) continue;
 
                     int hash = HashPos(x, z);
-                    // Leave ~22% organic small courtyard gaps for breathing room / trees
-                    if ((Mathf.Abs(hash) % 100) < 22) continue;
+                    // Leave ~10% organic small courtyard gaps for breathing room / trees
+                    if ((Mathf.Abs(hash) % 100) < 10) continue;
 
                     float jx = x + (((hash >> 4) & 31) / 31f - 0.5f) * 2.4f;
                     float jz = z + (((hash >> 9) & 31) / 31f - 0.5f) * 2.4f;
@@ -799,7 +817,7 @@ namespace Project.Editor
                         }
                     }
 
-                    if (bestDistSq > maxDistToRoadSq || bestDistSq < 100f) continue;
+                    if (bestDistSq > maxDistToRoadSq || bestDistSq < 49f) continue;
 
                     Vector2 right = new Vector2(bestDir.y, -bestDir.x);
                     Vector2 facadeDir = Vector2.Dot(right, bestToRoad) >= 0f ? right : -right;
@@ -871,10 +889,12 @@ namespace Project.Editor
                 Quaternion rot = Quaternion.LookRotation(lot.FacadeDir, Vector3.up);
                 go.transform.SetPositionAndRotation(pos, rot);
                 float targetW = lot.Width > 0.1f ? lot.Width : DefaultLotWidth;
+                float desiredDepthScale = lot.Depth / Mathf.Max(pick.variant.depth, 0.1f);
+                float depthScale = Mathf.Clamp(Mathf.Min(pick.depthScale, desiredDepthScale), 0.52f, 1.15f);
                 go.transform.localScale = new Vector3(
                     targetW / Mathf.Max(pick.variant.frontage, 0.1f),
                     1.0f,
-                    pick.depthScale);
+                    depthScale);
             }
 
             row.Clear();

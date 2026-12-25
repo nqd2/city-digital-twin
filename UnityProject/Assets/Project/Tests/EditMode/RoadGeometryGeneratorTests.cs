@@ -593,5 +593,240 @@ namespace Project.Tests.EditMode
                     "StreetLotInfillGenerator must NOT place tube houses over lakes or parks.");
             }
         }
+
+        [Test]
+        public void RoadWidthTaperSolver_SmoothlyTapers21mTo10_5mSameAxisPair()
+        {
+            var data = new RoadNetworkData();
+            const long wideId = 60915408764929L;
+            const long narrowId = 53384647016448L;
+
+            var wideSeg = new CanonicalRoadSegment
+            {
+                SegmentId = wideId,
+                OsmWayId = 6001,
+                RoadName = "Nguyen Trai Wide",
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.Forward,
+                TotalWidth = 21.0f,
+                ForwardWidth = 21.0f,
+                BackwardWidth = 0f,
+                ForwardLaneCount = 6,
+                TotalLaneCount = 6,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 100f) }
+            };
+            var narrowSeg = new CanonicalRoadSegment
+            {
+                SegmentId = narrowId,
+                OsmWayId = 6002,
+                RoadName = "Nguyen Trai Narrow",
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.Forward,
+                TotalWidth = 10.5f,
+                ForwardWidth = 10.5f,
+                BackwardWidth = 0f,
+                ForwardLaneCount = 3,
+                TotalLaneCount = 3,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, 100f), new Vector3(0f, 0f, 200f) }
+            };
+            data.Segments.Add(wideSeg);
+            data.Segments.Add(narrowSeg);
+            data.Junctions.Add(new CanonicalJunction
+            {
+                JunctionId = 64,
+                Layer = 0,
+                Position = new Vector3(0f, 0f, 100f),
+                ConnectedSegmentIds = new List<long> { wideId, narrowId }
+            });
+            data.BuildIndexes();
+
+            var solver = RoadWidthTaperSolver.Build(data);
+            Assert.IsTrue(solver.HasTaper(wideId), "21m segment entering a 10.5m same-axis segment must taper.");
+            Assert.IsFalse(solver.HasTaper(narrowId), "10.5m narrower segment must not taper.");
+            Assert.IsTrue(solver.TryGetTaper(wideId, out var taper));
+            Assert.IsTrue(taper.HasEndTaper);
+            Assert.GreaterOrEqual(taper.EndTaperLen, RoadWidthTaperSolver.MinTaperLength);
+            Assert.LessOrEqual(taper.EndTaperLen, RoadWidthTaperSolver.MaxTaperLength);
+
+            // Sample every 1m along the 100m wide segment: verify smooth, monotonic reduction with zero sudden step
+            float prevLeft = 10.5f;
+            float prevRight = 10.5f;
+            for (int d = 0; d <= 100; d++)
+            {
+                solver.EvaluateOffsets(wideId, d, 100f, 10.5f, 10.5f, out float leftOff, out float rightOff);
+                Assert.LessOrEqual(leftOff, prevLeft + 1e-4f, $"Left offset must be monotonically non-increasing at d={d}m.");
+                Assert.LessOrEqual(rightOff, prevRight + 1e-4f, $"Right offset must be monotonically non-increasing at d={d}m.");
+                Assert.LessOrEqual(prevLeft - leftOff, 0.35f, $"Unexpected sudden width step at d={d}m.");
+                Assert.LessOrEqual(prevRight - rightOff, 0.35f, $"Unexpected sudden width step at d={d}m.");
+                prevLeft = leftOff;
+                prevRight = rightOff;
+            }
+
+            // Endpoints match exact wide and narrow half-widths
+            solver.EvaluateOffsets(wideId, 0f, 100f, 10.5f, 10.5f, out float startL, out float startR);
+            Assert.AreEqual(10.5f, startL, 1e-3f);
+            Assert.AreEqual(10.5f, startR, 1e-3f);
+
+            solver.EvaluateOffsets(wideId, 100f - taper.EndTaperLen * 0.5f, 100f, 10.5f, 10.5f, out float midL, out float midR);
+            Assert.AreEqual(7.875f, midL, 0.05f, "Taper midpoint should sit halfway between 10.5m and 5.25m.");
+            Assert.AreEqual(7.875f, midR, 0.05f);
+
+            solver.EvaluateOffsets(wideId, 100f, 100f, 10.5f, 10.5f, out float endL, out float endR);
+            Assert.AreEqual(5.25f, endL, 1e-3f, "End of wide segment must meet narrow segment half-width (5.25m) flush.");
+            Assert.AreEqual(5.25f, endR, 1e-3f);
+        }
+
+        [Test]
+        public void SidewalkAndKerbGenerator_EmitsCornerApronsAtMinus002m_OnTIntersection()
+        {
+            var data = new RoadNetworkData();
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 301,
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 10.0f,
+                ForwardWidth = 5.0f,
+                BackwardWidth = 5.0f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, -40f), new Vector3(0f, 0f, 0f) }
+            });
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 302,
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 10.0f,
+                ForwardWidth = 5.0f,
+                BackwardWidth = 5.0f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 40f) }
+            });
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 303,
+                RoadClass = RoadClass.Secondary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 8.0f,
+                ForwardWidth = 4.0f,
+                BackwardWidth = 4.0f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, 0f), new Vector3(40f, 0f, 0f) }
+            });
+            data.Junctions.Add(new CanonicalJunction
+            {
+                JunctionId = 300,
+                Layer = 0,
+                Position = Vector3.zero,
+                ConnectedSegmentIds = new List<long> { 301, 302, 303 }
+            });
+            data.BuildIndexes();
+
+            var tempRoot = new GameObject("TempCornerApronTestRoot");
+            try
+            {
+                var swGen = new SidewalkAndKerbGenerator { GenerateColliders = false };
+                var swRoot = swGen.Generate(data, tempRoot.transform);
+                Assert.IsNotNull(swRoot, "Sidewalks root must be generated.");
+
+                var apronsObj = swRoot.transform.Find("Street_CornerAprons");
+                Assert.IsNotNull(apronsObj, "Street_CornerAprons must be generated for rounded T-intersection corners.");
+
+                var apronMesh = apronsObj.GetComponent<MeshFilter>()?.sharedMesh;
+                Assert.IsNotNull(apronMesh, "Street_CornerAprons must carry a valid Mesh.");
+                Assert.Greater(apronMesh.vertexCount, 0, "Street_CornerAprons mesh must be non-empty.");
+                Assert.Greater(apronMesh.triangles.Length, 0, "Street_CornerAprons mesh must contain triangles.");
+                Assert.AreEqual(-0.002f, apronMesh.bounds.min.y, 1e-4f, "Corner aprons must sit at y = -0.002m.");
+                Assert.AreEqual(-0.002f, apronMesh.bounds.max.y, 1e-4f, "Corner aprons must be flat at y = -0.002m.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempRoot);
+            }
+        }
+
+        [Test]
+        public void StreetLotInfillGenerator_PlacesAdaptiveShallowLotsOnNarrowStrip_WithoutRoadOrSidewalkPenetration()
+        {
+            // Two parallel Residential roads (width 7m -> halfW 3.5m + kerb 0.27m + sidewalk 1.8m = 5.57m each).
+            // Placed 18.0m apart (x = 0 and x = 18.0), leaving a narrow 6.86m roadside strip in x in [5.57, 12.43].
+            // Standard 8-12m lots cannot fit, so only adaptive shallow lots (5.0-7.5m) may be placed inside the strip.
+            var data = new RoadNetworkData();
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 401,
+                RoadClass = RoadClass.Residential,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 7.0f,
+                ForwardWidth = 3.5f,
+                BackwardWidth = 3.5f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 60f) }
+            });
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 402,
+                RoadClass = RoadClass.Residential,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 7.0f,
+                ForwardWidth = 3.5f,
+                BackwardWidth = 3.5f,
+                Layer = 0,
+                Polyline = new[] { new Vector3(18.0f, 0f, 0f), new Vector3(18.0f, 0f, 60f) }
+            });
+            data.BuildIndexes();
+
+            float sidewalkEdgeOffset = 3.5f + SidewalkAndKerbGenerator.KerbWidth + SidewalkAndKerbGenerator.GetSidewalkWidth(RoadClass.Residential);
+            float stripMinX = sidewalkEdgeOffset;          // 5.57m
+            float stripMaxX = 18.0f - sidewalkEdgeOffset;  // 12.43m
+
+            var tempRoot = new GameObject("TempShallowInfillTestRoot");
+            try
+            {
+                var infillGen = new StreetLotInfillGenerator
+                {
+                    EnableServiceAlleyInfill = false,
+                    EnableInteriorBlockInfill = false
+                };
+                var streetBuildings = infillGen.Generate(data, tempRoot.transform, SidewalkAndKerbGenerator.KerbHeight, hasSidewalks: true);
+                Assert.IsNotNull(streetBuildings, "StreetBuildings root must be created.");
+
+                int housesInStrip = 0;
+                foreach (var variant in streetBuildings.GetComponentsInChildren<BuildingVariant>(true))
+                {
+                    Transform tr = variant.transform;
+                    float effectiveDepth = variant.depth * tr.localScale.z;
+                    float frontX = tr.position.x;
+                    float backX = (tr.position - tr.forward * effectiveDepth).x;
+                    float lotMinX = Mathf.Min(frontX, backX);
+                    float lotMaxX = Mathf.Max(frontX, backX);
+
+                    // No building lot footprint may penetrate Road 1 + sidewalk (x in [-stripMinX, +stripMinX])
+                    // or Road 2 + sidewalk (x in [stripMaxX, 18 + stripMinX])
+                    Assert.IsFalse(lotMinX < stripMinX - 0.02f && lotMaxX > -stripMinX + 0.02f,
+                        $"Infill building '{tr.name}' penetrated Road 1/sidewalk (x=[{lotMinX:F2}, {lotMaxX:F2}], stripMinX={stripMinX:F2}).");
+                    Assert.IsFalse(lotMinX < 18.0f + stripMinX - 0.02f && lotMaxX > stripMaxX + 0.02f,
+                        $"Infill building '{tr.name}' penetrated Road 2/sidewalk (x=[{lotMinX:F2}, {lotMaxX:F2}], stripMaxX={stripMaxX:F2}).");
+
+                    if (lotMinX >= stripMinX - 0.02f && lotMaxX <= stripMaxX + 0.02f)
+                    {
+                        Assert.GreaterOrEqual(effectiveDepth, StreetLotInfillGenerator.MinLotDepth - 0.05f,
+                            $"Shallow lot depth {effectiveDepth:F2}m unexpectedly below MinLotDepth.");
+                        Assert.LessOrEqual(effectiveDepth, 7.5f + 0.05f,
+                            $"Shallow lot depth {effectiveDepth:F2}m exceeded 7.5m adaptive cap.");
+                        housesInStrip++;
+                    }
+                }
+
+                Assert.Greater(housesInStrip, 0,
+                    "StreetLotInfillGenerator must place adaptive shallow (5.0-7.5m) roadside lots inside the narrow 6.86m strip.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempRoot);
+            }
+        }
     }
 }
