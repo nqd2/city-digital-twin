@@ -177,9 +177,9 @@ namespace Project.Traffic.Framework
                     float t1 = -(f0.x * delta.z - f0.z * delta.x) / denom;
                     if (t0 > 0.15f && t1 > 0.15f && t0 < chord * 2.5f && t1 < chord * 2.5f)
                     {
-                        float maxH = math.min(7.0f, chord * 0.65f);
-                        h0 = math.clamp(t0 * 0.65f, 0.20f, maxH);
-                        h1 = math.clamp(t1 * 0.65f, 0.20f, maxH);
+                        float maxH = math.min(8.5f, chord * 0.72f);
+                        h0 = math.clamp(t0 * 0.58f, 0.25f, maxH);
+                        h1 = math.clamp(t1 * 0.58f, 0.25f, maxH);
                     }
                     else if (t0 <= 0.15f || t1 <= 0.15f)
                     {

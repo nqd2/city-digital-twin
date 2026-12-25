@@ -139,8 +139,8 @@ namespace Project.Traffic.Framework
             List<int>[] junctionIncomingList,
             List<int>[] junctionOutgoingList)
         {
-            const float cornerClearance = 1.25f;
-            const float maxSetback = 14.0f;
+            const float cornerClearance = 2.50f;
+            const float maxSetback = 16.0f;
 
             float maxNeeded = 0f;
 

@@ -285,8 +285,8 @@ namespace Project.Traffic.Framework
                                         ov.LongitudinalMode == (byte)LongitudinalControlMode.TargetSpeed;
                 if (applyCornerLimit && tr.TurnType != (byte)TurnKind.Straight)
                 {
-                    float turnMaxSpeed = tr.TurnType == (byte)TurnKind.UTurn ? 5.0f : 7.5f;
-                    if (kin.Speed > turnMaxSpeed && distToStopLine < 14.0f)
+                    float turnMaxSpeed = ComputeCornerSpeedLimit(in tr, spec.Length, lane.SpeedLimitMps);
+                    if (kin.Speed > turnMaxSpeed && distToStopLine < 16.0f)
                     {
                         float cornerDecel = (turnMaxSpeed * turnMaxSpeed - kin.Speed * kin.Speed) / (2.0f * math.max(1.5f, distToStopLine));
                         accel = math.min(accel, math.max(-spec.MaxBraking, cornerDecel));
@@ -469,7 +469,8 @@ namespace Project.Traffic.Framework
                     baseFwd = math.normalizesafe(baseFwd + baseRight * yawRatio, baseFwd);
                 }
 
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, 210f);
+                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
+                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, maxTurnDegPerSec);
                 float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
                 kin.Position = basePos + right * kin.LateralOffset;
                 kin.Forward = smoothFwd;
@@ -523,7 +524,8 @@ namespace Project.Traffic.Framework
                     curveFwd = math.normalizesafe(curveFwd + curveRight * yawRatio, curveFwd);
                 }
 
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, 220f);
+                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
+                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, maxTurnDegPerSec);
                 float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
                 kin.Position = curvePos + right * kin.LateralOffset;
                 kin.Forward = smoothFwd;
@@ -543,9 +545,7 @@ namespace Project.Traffic.Framework
             int toLaneIdx = tr.ToLaneIndex;
             LaneData toLane = Lanes[toLaneIdx];
 
-            float turnCap = tr.TurnType == (byte)TurnKind.Straight
-                ? toLane.SpeedLimitMps
-                : (tr.TurnType == (byte)TurnKind.UTurn ? 5.2f : 8.0f);
+            float turnCap = ComputeCornerSpeedLimit(in tr, spec.Length, toLane.SpeedLimitMps);
 
             float speedCap = math.min(turnCap, math.min(spec.MaxSpeedMps, GlobalMaxSpeedMps));
             float desiredSpeed = math.max(2.5f, speedCap * spec.SpeedLimitFactor * beh.SpeedPreference);
@@ -630,7 +630,8 @@ namespace Project.Traffic.Framework
                     curveFwd = math.normalizesafe(curveFwd + curveRight * yawRatio, curveFwd);
                 }
 
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, 220f);
+                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
+                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, maxTurnDegPerSec);
                 float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
                 kin.Position = curvePos + right * kin.LateralOffset;
                 kin.Forward = smoothFwd;
@@ -672,7 +673,8 @@ namespace Project.Traffic.Framework
                     baseFwd = math.normalizesafe(baseFwd + baseRight * yawRatio, baseFwd);
                 }
 
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, 220f);
+                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
+                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, maxTurnDegPerSec);
                 float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
                 kin.Position = basePos + right * kin.LateralOffset;
                 kin.Forward = smoothFwd;
@@ -862,6 +864,43 @@ namespace Project.Traffic.Framework
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Curvature-aware cornering speed limit so tight turns on narrow alleys slow trucks/cars naturally
+        /// instead of pivoting sharply at 27 km/h across centerlines.
+        /// </summary>
+        private float ComputeCornerSpeedLimit(in LaneTransition tr, float vehicleLength, float laneSpeedLimit)
+        {
+            if (tr.TurnType == (byte)TurnKind.Straight)
+                return laneSpeedLimit;
+            if (tr.TurnType == (byte)TurnKind.UTurn)
+                return 3.8f;
+
+            float estAngleRad = 1.45f; // fallback ~83 deg
+            if (tr.CurvePointCount >= 3)
+            {
+                float3 fStart = TransitionCurvePoints[tr.CurvePointStart + 1] - TransitionCurvePoints[tr.CurvePointStart];
+                float3 fEnd = TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 1] - TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 2];
+                fStart.y = 0f;
+                fEnd.y = 0f;
+                if (math.lengthsq(fStart) > 1e-5f && math.lengthsq(fEnd) > 1e-5f)
+                {
+                    float dot = math.clamp(math.dot(math.normalize(fStart), math.normalize(fEnd)), -1f, 1f);
+                    estAngleRad = math.max(0.25f, math.acos(dot));
+                }
+            }
+
+            float estRadius = math.max(1.5f, tr.CurveLength / estAngleRad);
+            // Realistic urban lateral comfort accel (~2.6 m/s^2 for cars, lower for longer trucks/buses)
+            float lengthFactor = math.clamp(4.2f / math.max(3.5f, vehicleLength), 0.55f, 1.05f);
+            float lateralAccel = 2.6f * lengthFactor;
+            return math.clamp(math.sqrt(lateralAccel * estRadius), 2.5f, math.min(laneSpeedLimit, 7.2f));
+        }
+
+        private static float ComputeMaxTurnDegPerSec(float vehicleLength)
+        {
+            return math.clamp(165f * (4.2f / math.max(3.5f, vehicleLength)), 72f, 165f);
         }
 
         /// <summary>

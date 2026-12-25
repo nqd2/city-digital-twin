@@ -183,6 +183,10 @@ namespace Project.Editor
             var oldSw = root.transform.Find("Sidewalks");
             if (oldSw != null) UnityEngine.Object.DestroyImmediate(oldSw.gameObject);
 
+            var roadGen = new RoadGeometryGenerator();
+            int clippedFw = roadGen.RebuildClippedFootways(asset.Data);
+            Debug.Log($"[LaneTopologyAudit] Rebuilt and clipped {clippedFw} Footway/Cycleway objects (clearing raised sidewalk bands).");
+
             var swGen = new SidewalkAndKerbGenerator { GenerateColliders = true };
             var newSw = swGen.Generate(asset.Data, root.transform, extraObstacles);
             int walkVerts = newSw?.transform.Find("Street_Sidewalks")?.GetComponent<MeshFilter>()?.sharedMesh?.vertexCount ?? 0;

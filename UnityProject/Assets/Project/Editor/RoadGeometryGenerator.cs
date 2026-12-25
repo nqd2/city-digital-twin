@@ -359,7 +359,7 @@ namespace Project.Editor
                 if (meta.RoadClass != RoadClass.Footway && meta.RoadClass != RoadClass.Cycleway) continue;
                 if (!segMap.TryGetValue(meta.SegmentId, out var seg) || seg.Layer != 0) continue;
 
-                var runs = SidewalkAndKerbGenerator.ClipNonVehicularRuns(seg, data, spacing: 1.0f, margin: 0.25f);
+                var runs = SidewalkAndKerbGenerator.ClipNonVehicularRuns(seg, data, spacing: 1.0f, margin: 0.85f);
                 float halfWidth = seg.TotalWidth > 0 ? seg.TotalWidth * 0.5f : 1.0f;
                 float layerElevation = seg.Layer * LayerElevationStep + 0.045f;
 
@@ -409,7 +409,7 @@ namespace Project.Editor
 
             if (isFootpath)
             {
-                clippedRuns = SidewalkAndKerbGenerator.ClipNonVehicularRuns(segment, data, spacing: 1.0f, margin: 0.25f);
+                clippedRuns = SidewalkAndKerbGenerator.ClipNonVehicularRuns(segment, data, spacing: 1.0f, margin: 0.85f);
                 if (clippedRuns.Count == 0) return;
                 sampledPoints = clippedRuns[0];
             }
