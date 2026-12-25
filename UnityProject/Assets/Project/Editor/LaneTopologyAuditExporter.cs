@@ -105,6 +105,109 @@ namespace Project.Editor
             RecordAuditAnglesDemo("Assets/Project/Scenes/DemoRoadNetwork.asset", texturedScene: true);
         }
 
+        public static void PatchDemoSceneFootwaysAndRenderBatchmode()
+        {
+            const string demoScenePath = "Assets/Project/Scenes/TrafficSimulationDemo.unity";
+            const string assetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
+            var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(assetPath);
+            if (asset == null || asset.Data == null)
+            {
+                Debug.LogError("[LaneTopologyAudit] Missing DemoRoadNetwork.asset");
+                return;
+            }
+
+            EditorSceneManager.OpenScene(demoScenePath, OpenSceneMode.Single);
+            var gen = new RoadGeometryGenerator();
+            int updated = gen.RebuildClippedFootways(asset.Data);
+            Debug.Log($"[LaneTopologyAudit] Rebuilt and clipped {updated} Footway/Cycleway objects in {demoScenePath}.");
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), demoScenePath);
+
+            // Re-render textured demo video to visually verify Shot 3 (10s) and Shot 4 (13s)
+            RecordAuditAnglesDemo(assetPath, texturedScene: true);
+        }
+
+        public static void DiagnoseSidewalksAtJunctionsBatchmode()
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>("Assets/Project/Scenes/DemoRoadNetwork.asset");
+            var data = asset.Data;
+            EditorSceneManager.OpenScene("Assets/Project/Scenes/TrafficSimulationDemo.unity", OpenSceneMode.Single);
+
+            Vector2[] targets = { new Vector2(96.3f, 246.7f), new Vector2(-131.6f, -237.4f) };
+            string[] names = { "J#206", "J#64" };
+
+            var sb = new StringBuilder();
+            for (int t = 0; t < targets.Length; t++)
+            {
+                sb.AppendLine($"=== {names[t]} ({targets[t].x:F1}, {targets[t].y:F1}) ===");
+                foreach (var j in data.Junctions)
+                {
+                    Vector2 jp = new Vector2(j.Position.x, j.Position.z);
+                    if (Vector2.Distance(jp, targets[t]) < 16f)
+                    {
+                        sb.AppendLine($"  Junction id={j.JunctionId} layer={j.Layer} pos=({jp.x:F1},{jp.y:F1}) segs={j.ConnectedSegmentIds.Count}");
+                        foreach (var sid in j.ConnectedSegmentIds)
+                        {
+                            if (data.TryGetSegment(sid, out var s))
+                                sb.AppendLine($"    seg={sid} class={s.RoadClass} layer={s.Layer} w={s.TotalWidth:F2} fw={s.ForwardWidth:F2} bw={s.BackwardWidth:F2} oneway={s.Oneway} pts={s.Polyline.Length} p0=({s.Polyline[0].x:F1},{s.Polyline[0].z:F1}) pEnd=({s.Polyline[s.Polyline.Length - 1].x:F1},{s.Polyline[s.Polyline.Length - 1].z:F1})");
+                        }
+                    }
+                }
+            }
+
+            var swObj = GameObject.Find("Street_Sidewalks");
+            var kbObj = GameObject.Find("Street_Kerbs");
+            sb.AppendLine($"\nScene Street_Sidewalks={(swObj != null ? swObj.GetComponent<MeshFilter>().sharedMesh.vertexCount.ToString() : "NULL")} verts");
+            sb.AppendLine($"Scene Street_Kerbs={(kbObj != null ? kbObj.GetComponent<MeshFilter>().sharedMesh.vertexCount.ToString() : "NULL")} verts");
+
+            // Check if ANY vertex of Street_Sidewalks lies right inside J#206 or J#64 side-street mouths
+            if (swObj != null)
+            {
+                var mesh = swObj.GetComponent<MeshFilter>().sharedMesh;
+                var verts = mesh.vertices;
+                for (int t = 0; t < targets.Length; t++)
+                {
+                    int nearCount = 0;
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        Vector2 p = new Vector2(verts[i].x, verts[i].z);
+                        if (Vector2.Distance(p, targets[t]) < 10f) nearCount++;
+                    }
+                    sb.AppendLine($"Existing Street_Sidewalks verts within 10m of {names[t]}: {nearCount}");
+                }
+            }
+
+            // Now regenerate sidewalks in memory with current SidewalkAndKerbGenerator and compare!
+            var tempRoot = new GameObject("TempSidewalkCheck");
+            var swGen = new SidewalkAndKerbGenerator { GenerateColliders = false };
+            var newSw = swGen.Generate(data, tempRoot.transform);
+            if (newSw != null)
+            {
+                var newMesh = newSw.transform.Find("Street_Sidewalks")?.GetComponent<MeshFilter>()?.sharedMesh;
+                sb.AppendLine($"Freshly generated Street_Sidewalks={(newMesh != null ? newMesh.vertexCount.ToString() : "NULL")} verts");
+                if (newMesh != null)
+                {
+                    var verts = newMesh.vertices;
+                    for (int t = 0; t < targets.Length; t++)
+                    {
+                        int nearCount = 0;
+                        for (int i = 0; i < verts.Length; i++)
+                        {
+                            Vector2 p = new Vector2(verts[i].x, verts[i].z);
+                            if (Vector2.Distance(p, targets[t]) < 10f) nearCount++;
+                        }
+                        sb.AppendLine($"Fresh Street_Sidewalks verts within 10m of {names[t]}: {nearCount}");
+                    }
+                }
+            }
+            UnityEngine.Object.DestroyImmediate(tempRoot);
+
+            string outPath = Path.Combine(DefaultOutputDir, "sidewalk_diag.txt");
+            Directory.CreateDirectory(DefaultOutputDir);
+            File.WriteAllText(outPath, sb.ToString());
+            Debug.Log($"[LaneTopologyAudit] Wrote sidewalk diag to {outPath}");
+        }
+
         public static void DiagnoseShotDisappearancesBatchmode()
         {
             var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>("Assets/Project/Scenes/DemoRoadNetwork.asset");

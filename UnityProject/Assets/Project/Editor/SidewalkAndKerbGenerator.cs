@@ -240,6 +240,95 @@ namespace Project.Editor
             return true;
         }
 
+        /// <summary>
+        /// Splits a ground-level non-vehicular path (Footway / Cycleway) into contiguous runs
+        /// that stay strictly clear of every vehicular road carriageway (including narrow Service
+        /// alleys and Residential streets) so pavement ribbons never bridge across T-junction mouths.
+        /// </summary>
+        public static List<List<Vector3>> ClipNonVehicularRuns(
+            CanonicalRoadSegment path,
+            RoadNetworkData data,
+            float spacing = 1.0f,
+            float margin = 0.2f)
+        {
+            var runs = new List<List<Vector3>>();
+            if (path == null || path.Layer != 0 || path.Polyline == null || path.Polyline.Length < 2 || data?.Segments == null)
+                return runs;
+
+            var pts = ResamplePolyline(path.Polyline, Mathf.Max(0.5f, spacing));
+            int n = pts.Count;
+            if (n < 2) return runs;
+
+            float halfW = (path.TotalWidth > 0f ? path.TotalWidth : 2.0f) * 0.5f;
+            var insideVehicular = new bool[n];
+
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 fwd;
+                if (i == 0) fwd = (pts[1] - pts[0]).normalized;
+                else if (i == n - 1) fwd = (pts[i] - pts[i - 1]).normalized;
+                else fwd = ((pts[i] - pts[i - 1]).normalized + (pts[i + 1] - pts[i]).normalized).normalized;
+                if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
+
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                Vector2 pCenter = new Vector2(pts[i].x, pts[i].z);
+                Vector2 pLeft = new Vector2(pts[i].x - right.x * halfW, pts[i].z - right.z * halfW);
+                Vector2 pRight = new Vector2(pts[i].x + right.x * halfW, pts[i].z + right.z * halfW);
+
+                insideVehicular[i] =
+                    IsPointOnVehicularRoad(pCenter, path.SegmentId, data, margin) ||
+                    IsPointOnVehicularRoad(pLeft, path.SegmentId, data, margin) ||
+                    IsPointOnVehicularRoad(pRight, path.SegmentId, data, margin);
+            }
+
+            int idx = 0;
+            while (idx < n)
+            {
+                while (idx < n && insideVehicular[idx]) idx++;
+                if (idx >= n) break;
+                int start = idx;
+                while (idx < n && !insideVehicular[idx]) idx++;
+                int end = idx - 1;
+
+                if (end - start >= 1)
+                {
+                    var run = new List<Vector3>(end - start + 1);
+                    for (int k = start; k <= end; k++) run.Add(pts[k]);
+                    runs.Add(run);
+                }
+            }
+
+            return runs;
+        }
+
+        private static bool IsPointOnVehicularRoad(Vector2 p, long selfSegId, RoadNetworkData data, float margin)
+        {
+            foreach (var seg in data.Segments)
+            {
+                if (seg == null || seg.SegmentId == selfSegId || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
+                    continue;
+
+                if (seg.RoadClass == RoadClass.Footway ||
+                    seg.RoadClass == RoadClass.Cycleway ||
+                    seg.RoadClass == RoadClass.Pedestrian ||
+                    seg.RoadClass == RoadClass.Track ||
+                    seg.RoadClass == RoadClass.Other)
+                    continue;
+
+                float clearance = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f) + margin;
+                float clearanceSq = clearance * clearance;
+
+                for (int k = 0; k < seg.Polyline.Length - 1; k++)
+                {
+                    Vector2 a = new Vector2(seg.Polyline[k].x, seg.Polyline[k].z);
+                    Vector2 b = new Vector2(seg.Polyline[k + 1].x, seg.Polyline[k + 1].z);
+                    if (DistSqPointToSegment(p, a, b) < clearanceSq)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsPointOnOtherRoad(Vector2 p, long selfSegId, RoadNetworkData data, bool wideRoadsOnly = false)
         {
             foreach (var seg in data.Segments)

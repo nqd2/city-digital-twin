@@ -255,7 +255,7 @@ namespace Project.Editor
             foreach (var segment in data.Segments)
             {
                 lanesBySegment.TryGetValue(segment.SegmentId, out var segmentLanes);
-                GenerateRoadSegment(segment, segmentLanes, roadsParent.transform, yellowMarkings, whiteMarkings, edgeMarkings);
+                GenerateRoadSegment(segment, segmentLanes, data, roadsParent.transform, yellowMarkings, whiteMarkings, edgeMarkings);
             }
 
             if (GenerateMarkings)
@@ -335,9 +335,61 @@ namespace Project.Editor
             return rootObj;
         }
 
+        /// <summary>
+        /// Replaces ground-level Footway/Cycleway pavement ribbon meshes inside an existing generated
+        /// road root so crossing mouths over vehicular streets are cleanly cut without touching other assets.
+        /// </summary>
+        public int RebuildClippedFootways(RoadNetworkData data, GameObject existingRoot = null)
+        {
+            if (data == null || data.Segments == null) return 0;
+            GameObject root = existingRoot != null ? existingRoot : GameObject.Find(DefaultRootName);
+            if (root == null) return 0;
+
+            var segMap = new Dictionary<long, CanonicalRoadSegment>(data.Segments.Count);
+            foreach (var seg in data.Segments)
+            {
+                if (seg != null) segMap[seg.SegmentId] = seg;
+            }
+
+            int updated = 0;
+            var metas = root.GetComponentsInChildren<RoadSegmentMetadata>(true);
+            foreach (var meta in metas)
+            {
+                if (meta == null) continue;
+                if (meta.RoadClass != RoadClass.Footway && meta.RoadClass != RoadClass.Cycleway) continue;
+                if (!segMap.TryGetValue(meta.SegmentId, out var seg) || seg.Layer != 0) continue;
+
+                var runs = SidewalkAndKerbGenerator.ClipNonVehicularRuns(seg, data, spacing: 1.0f, margin: 0.25f);
+                float halfWidth = seg.TotalWidth > 0 ? seg.TotalWidth * 0.5f : 1.0f;
+                float layerElevation = seg.Layer * LayerElevationStep + 0.045f;
+
+                var mf = meta.GetComponent<MeshFilter>();
+                var mc = meta.GetComponent<MeshCollider>();
+                var mr = meta.GetComponent<MeshRenderer>();
+
+                if (runs.Count == 0)
+                {
+                    if (mf != null) mf.sharedMesh = null;
+                    if (mc != null) mc.sharedMesh = null;
+                    if (mr != null) mr.enabled = false;
+                }
+                else
+                {
+                    Mesh mesh = BuildMultiRunRibbonMesh(meta.gameObject.name, runs, halfWidth, halfWidth, layerElevation);
+                    if (mf != null) mf.sharedMesh = mesh;
+                    if (mc != null) mc.sharedMesh = mesh;
+                    if (mr != null) mr.enabled = true;
+                }
+                updated++;
+            }
+
+            return updated;
+        }
+
         private void GenerateRoadSegment(
             CanonicalRoadSegment segment,
             List<CanonicalLane> lanes,
+            RoadNetworkData data,
             Transform roadsParent,
             RibbonMeshBuilder yellowMarkings,
             RibbonMeshBuilder whiteMarkings,
@@ -351,12 +403,25 @@ namespace Project.Editor
                 objName = $"{segment.RoadName} ({segment.OsmWayId}_{segment.SubSegmentIndex})";
             }
 
+            bool isFootpath = (segment.RoadClass == RoadClass.Footway || segment.RoadClass == RoadClass.Cycleway) && segment.Layer == 0;
+            List<List<Vector3>> clippedRuns = null;
+            List<Vector3> sampledPoints;
+
+            if (isFootpath)
+            {
+                clippedRuns = SidewalkAndKerbGenerator.ClipNonVehicularRuns(segment, data, spacing: 1.0f, margin: 0.25f);
+                if (clippedRuns.Count == 0) return;
+                sampledPoints = clippedRuns[0];
+            }
+            else
+            {
+                // Resample centerline points with uniform spacing
+                sampledPoints = SamplePolyline(segment.Polyline, MeshSpacing);
+                if (sampledPoints.Count < 2) return;
+            }
+
             var roadObj = new GameObject(objName);
             roadObj.transform.SetParent(roadsParent, false);
-
-            // Resample centerline points with uniform spacing
-            var sampledPoints = SamplePolyline(segment.Polyline, MeshSpacing);
-            if (sampledPoints.Count < 2) return;
 
             // Determine symmetric one-way vs per-direction two-way half-widths
             float halfWidth = segment.TotalWidth > 0 ? segment.TotalWidth * 0.5f : 3.5f;
@@ -365,85 +430,9 @@ namespace Project.Editor
             float footpathLift = (segment.RoadClass == RoadClass.Footway || segment.RoadClass == RoadClass.Cycleway) ? 0.045f : 0f;
             float layerElevation = segment.Layer * LayerElevationStep + footpathLift;
 
-            var vertices = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var normals = new List<Vector3>();
-            var indices = new List<int>();
-
-            Vector3 prevRight = Vector3.zero;
-            Vector3 prevLeft = Vector3.zero;
-            Vector3 prevCenter = Vector3.zero;
-            float distAlong = 0f;
-            float uLeft = -leftOffset * 0.1f;
-            float uRight = rightOffset * 0.1f;
-
-            for (int i = 0; i < sampledPoints.Count; i++)
-            {
-                Vector3 current = sampledPoints[i];
-                current.y += layerElevation;
-
-                Vector3 forward;
-                if (i == 0)
-                    forward = (sampledPoints[1] - sampledPoints[0]).normalized;
-                else if (i == sampledPoints.Count - 1)
-                    forward = (sampledPoints[i] - sampledPoints[i - 1]).normalized;
-                else
-                {
-                    Vector3 d1 = (sampledPoints[i] - sampledPoints[i - 1]).normalized;
-                    Vector3 d2 = (sampledPoints[i + 1] - sampledPoints[i]).normalized;
-                    forward = (d1 + d2).normalized;
-                }
-
-                Vector3 rightNormal = Vector3.Cross(Vector3.up, forward).normalized;
-
-                Vector3 rightPt = current + rightNormal * rightOffset;
-                Vector3 leftPt = current - rightNormal * leftOffset;
-
-                if (i > 0)
-                {
-                    int baseIdx = vertices.Count;
-                    float segLen = Vector3.Distance(prevCenter, current);
-                    float vCoord0 = distAlong * 0.1f;
-                    distAlong += segLen;
-                    float vCoord1 = distAlong * 0.1f;
-
-                    vertices.Add(prevLeft);
-                    vertices.Add(prevRight);
-                    vertices.Add(leftPt);
-                    vertices.Add(rightPt);
-
-                    uvs.Add(new Vector2(uLeft, vCoord0));
-                    uvs.Add(new Vector2(uRight, vCoord0));
-                    uvs.Add(new Vector2(uLeft, vCoord1));
-                    uvs.Add(new Vector2(uRight, vCoord1));
-
-                    normals.Add(Vector3.up);
-                    normals.Add(Vector3.up);
-                    normals.Add(Vector3.up);
-                    normals.Add(Vector3.up);
-
-                    // Triangle 1: 0, 2, 1 (prevLeft, leftPt, prevRight) — upward +Y clockwise
-                    indices.Add(baseIdx);
-                    indices.Add(baseIdx + 2);
-                    indices.Add(baseIdx + 1);
-
-                    // Triangle 2: 1, 2, 3 (prevRight, leftPt, rightPt) — upward +Y clockwise
-                    indices.Add(baseIdx + 1);
-                    indices.Add(baseIdx + 2);
-                    indices.Add(baseIdx + 3);
-                }
-
-                prevCenter = current;
-                prevRight = rightPt;
-                prevLeft = leftPt;
-            }
-
-            var mesh = new Mesh { name = $"{objName}_Mesh" };
-            mesh.SetVertices(vertices);
-            mesh.SetNormals(normals);
-            mesh.SetUVs(0, uvs);
-            mesh.SetTriangles(indices, 0);
-            mesh.RecalculateBounds();
+            Mesh mesh = isFootpath
+                ? BuildMultiRunRibbonMesh(objName, clippedRuns, leftOffset, rightOffset, layerElevation)
+                : BuildMultiRunRibbonMesh(objName, new List<List<Vector3>> { sampledPoints }, leftOffset, rightOffset, layerElevation);
 
             var mf = roadObj.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
@@ -511,6 +500,105 @@ namespace Project.Editor
             {
                 EmitSegmentBoundaryMarkings(segment, sampledPoints, layerElevation, yellowMarkings, whiteMarkings, edgeMarkings);
             }
+        }
+
+        private static Mesh BuildMultiRunRibbonMesh(
+            string objName,
+            List<List<Vector3>> runs,
+            float leftOffset,
+            float rightOffset,
+            float layerElevation)
+        {
+            var vertices = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var normals = new List<Vector3>();
+            var indices = new List<int>();
+
+            float uLeft = -leftOffset * 0.1f;
+            float uRight = rightOffset * 0.1f;
+
+            foreach (var sampledPoints in runs)
+            {
+                if (sampledPoints == null || sampledPoints.Count < 2) continue;
+
+                Vector3 prevRight = Vector3.zero;
+                Vector3 prevLeft = Vector3.zero;
+                Vector3 prevCenter = Vector3.zero;
+                float distAlong = 0f;
+
+                for (int i = 0; i < sampledPoints.Count; i++)
+                {
+                    Vector3 current = sampledPoints[i];
+                    current.y += layerElevation;
+
+                    Vector3 forward;
+                    if (i == 0)
+                        forward = (sampledPoints[1] - sampledPoints[0]).normalized;
+                    else if (i == sampledPoints.Count - 1)
+                        forward = (sampledPoints[i] - sampledPoints[i - 1]).normalized;
+                    else
+                    {
+                        Vector3 d1 = (sampledPoints[i] - sampledPoints[i - 1]).normalized;
+                        Vector3 d2 = (sampledPoints[i + 1] - sampledPoints[i]).normalized;
+                        forward = (d1 + d2).normalized;
+                    }
+                    if (forward.sqrMagnitude < 1e-4f) forward = Vector3.forward;
+
+                    Vector3 rightNormal = Vector3.Cross(Vector3.up, forward).normalized;
+                    Vector3 rightPt = current + rightNormal * rightOffset;
+                    Vector3 leftPt = current - rightNormal * leftOffset;
+
+                    if (i > 0)
+                    {
+                        int baseIdx = vertices.Count;
+                        float segLen = Vector3.Distance(prevCenter, current);
+                        float vCoord0 = distAlong * 0.1f;
+                        distAlong += segLen;
+                        float vCoord1 = distAlong * 0.1f;
+
+                        vertices.Add(prevLeft);
+                        vertices.Add(prevRight);
+                        vertices.Add(leftPt);
+                        vertices.Add(rightPt);
+
+                        uvs.Add(new Vector2(uLeft, vCoord0));
+                        uvs.Add(new Vector2(uRight, vCoord0));
+                        uvs.Add(new Vector2(uLeft, vCoord1));
+                        uvs.Add(new Vector2(uRight, vCoord1));
+
+                        normals.Add(Vector3.up);
+                        normals.Add(Vector3.up);
+                        normals.Add(Vector3.up);
+                        normals.Add(Vector3.up);
+
+                        indices.Add(baseIdx);
+                        indices.Add(baseIdx + 2);
+                        indices.Add(baseIdx + 1);
+
+                        indices.Add(baseIdx + 1);
+                        indices.Add(baseIdx + 2);
+                        indices.Add(baseIdx + 3);
+                    }
+
+                    prevCenter = current;
+                    prevRight = rightPt;
+                    prevLeft = leftPt;
+                }
+            }
+
+            var mesh = new Mesh
+            {
+                name = $"{objName}_Mesh",
+                indexFormat = vertices.Count > 65000
+                    ? UnityEngine.Rendering.IndexFormat.UInt32
+                    : UnityEngine.Rendering.IndexFormat.UInt16
+            };
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private void EmitSegmentBoundaryMarkings(
