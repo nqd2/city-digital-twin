@@ -528,7 +528,7 @@ namespace Project.Traffic.Framework
                         VehicleRouteHeader hdr = State.RouteHeaders[v];
                         int goal = hdr.DestinationLaneIndex >= 0 && hdr.DestinationLaneIndex != kin.LaneIndex
                             ? hdr.DestinationLaneIndex
-                            : _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, kin.LaneIndex);
+                            : _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, kin.LaneIndex, State.Types[v]);
 
                         _pathRequestBatch[batchCount++] = new PathfindRequest
                         {
@@ -583,7 +583,7 @@ namespace Project.Traffic.Framework
                             Graph, State, in Config, ref _rng, out VehicleType vType, out byte subLane);
                         if (originLane < 0) break;
 
-                        int goalLane = _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, originLane);
+                        int goalLane = _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, originLane, vType);
                         _fleetSpawner.InitializeVehicleSlot(
                             Graph, State, in Config, GlobalMaxSpeedMps, ref _rng, ref _tripCounter,
                             _decisionBridge.ComputeInitialCooldown,

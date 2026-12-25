@@ -12,7 +12,14 @@ namespace Project.Traffic.Framework
     /// </summary>
     internal sealed class TrafficFleetSpawner
     {
-        private readonly Dictionary<int, int[]> _reachableBoundaryExitsCache = new Dictionary<int, int[]>();
+        private struct ReachableTargets
+        {
+            public int[] BoundaryExits;
+            public int[] DrivableLanes;
+        }
+
+        private readonly Dictionary<(int originLane, byte typeMask), ReachableTargets> _reachabilityCache =
+            new Dictionary<(int originLane, byte typeMask), ReachableTargets>();
 
         private struct InitialPlace
         {
@@ -223,7 +230,7 @@ namespace Project.Traffic.Framework
 
                     int slot = spawnedCount;
                     byte subLane = SampleSubLane(in lane, in spec, in config, ref rng);
-                    int goalLane = PickDestinationLane(graph, in config, ref rng, laneIdx);
+                    int goalLane = PickDestinationLane(graph, in config, ref rng, laneIdx, vType);
                     InitializeVehicleSlot(
                         graph, state, in config, globalMaxSpeedMps, ref rng, ref tripCounter,
                         computeInitialCooldown, slot, vType, laneIdx, 2.0f, subLane, goalLane, startWithCruiseSpeed: true);
@@ -289,7 +296,7 @@ namespace Project.Traffic.Framework
                     float dist = cursor;
                     laneCursor[laneIdx] = cursor + spec.Length + spec.MinGap + rng.NextFloat(3.0f, 10.0f);
 
-                    int goalLane = PickDestinationLane(graph, in config, ref rng, laneIdx);
+                    int goalLane = PickDestinationLane(graph, in config, ref rng, laneIdx, vType);
                     InitializeVehicleSlot(
                         graph, state, in config, globalMaxSpeedMps, ref rng, ref tripCounter,
                         computeInitialCooldown, slot, vType, laneIdx, dist, subLane, goalLane, startWithCruiseSpeed: true);
@@ -346,7 +353,8 @@ namespace Project.Traffic.Framework
                     if (state.Active[v] != 0 && state.RouteHeaders[v].RouteLength <= 1)
                     {
                         int startLane = state.Kinematics[v].LaneIndex;
-                        int newGoal = PickDestinationLane(graph, in config, ref rng, startLane);
+                        VehicleType vType = state.Types[v];
+                        int newGoal = PickDestinationLane(graph, in config, ref rng, startLane, vType);
                         if (newGoal != startLane)
                         {
                             pathRequestBatch[retryCount++] = new PathfindRequest
@@ -354,7 +362,7 @@ namespace Project.Traffic.Framework
                                 VehicleId = v,
                                 StartLaneIndex = startLane,
                                 GoalLaneIndex = newGoal,
-                                VehicleType = state.Types[v],
+                                VehicleType = vType,
                                 Seed = ++tripCounter
                             };
                         }
@@ -508,14 +516,26 @@ namespace Project.Traffic.Framework
             TrafficGraphData graph,
             in TrafficConfig config,
             ref Unity.Mathematics.Random rng,
-            int originLane)
+            int originLane,
+            VehicleType vehicleType = VehicleType.Motorbike)
         {
+            ReachableTargets targets = GetReachableTargets(graph, originLane, vehicleType);
+
             if (config.StrictBoundaryToBoundaryFlow && graph.BoundaryExitLanes.Length > 0)
             {
-                int[] reachableExits = GetReachableBoundaryExits(graph, originLane);
-                if (reachableExits != null && reachableExits.Length > 0)
+                if (targets.BoundaryExits.Length > 0)
                 {
-                    return reachableExits[rng.NextInt(0, reachableExits.Length)];
+                    return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
+                }
+
+                // Fallback to unfiltered boundary reachability (in case vehicle mask blocks outer lanes)
+                if (vehicleType != VehicleType.Motorbike)
+                {
+                    ReachableTargets anyTargets = GetReachableTargets(graph, originLane, VehicleType.Motorbike);
+                    if (anyTargets.BoundaryExits.Length > 0)
+                    {
+                        return anyTargets.BoundaryExits[rng.NextInt(0, anyTargets.BoundaryExits.Length)];
+                    }
                 }
 
                 int exitCount = graph.BoundaryExitLanes.Length;
@@ -528,20 +548,23 @@ namespace Project.Traffic.Framework
                 return fallback;
             }
 
-            var corePool = graph.CoreDrivableLanes.Length > 0 ? graph.CoreDrivableLanes : graph.DrivableLanes;
             bool preferBoundaryExit = graph.BoundaryExitLanes.Length > 0 && rng.NextFloat() < 0.4f;
-            int poolLen = preferBoundaryExit ? graph.BoundaryExitLanes.Length : corePool.Length;
-            if (poolLen == 0) return originLane;
-
-            for (int attempt = 0; attempt < 8; attempt++)
+            if (preferBoundaryExit && targets.BoundaryExits.Length > 0)
             {
-                int cand = preferBoundaryExit
-                    ? graph.BoundaryExitLanes[rng.NextInt(0, poolLen)]
-                    : corePool[rng.NextInt(0, poolLen)];
-                if (cand != originLane) return cand;
+                return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
             }
 
-            return corePool[rng.NextInt(0, corePool.Length)];
+            if (targets.DrivableLanes.Length > 0)
+            {
+                return targets.DrivableLanes[rng.NextInt(0, targets.DrivableLanes.Length)];
+            }
+
+            if (targets.BoundaryExits.Length > 0)
+            {
+                return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
+            }
+
+            return originLane;
         }
 
         private void SpawnRandomFleet(
@@ -619,7 +642,7 @@ namespace Project.Traffic.Framework
             {
                 InitialPlace p = places[slot];
                 bool atExit = (graph.Lanes[p.Lane].Flags & (byte)LaneFlags.BoundaryExit) != 0;
-                int goal = atExit ? p.Lane : PickDestinationLane(graph, in config, ref rng, p.Lane);
+                int goal = atExit ? p.Lane : PickDestinationLane(graph, in config, ref rng, p.Lane, p.Type);
                 InitializeVehicleSlot(
                     graph, state, in config, globalMaxSpeedMps, ref rng, ref tripCounter,
                     computeInitialCooldown, slot, p.Type, p.Lane, p.Distance, p.SubLane, goal, startWithCruiseSpeed: false);
@@ -663,12 +686,16 @@ namespace Project.Traffic.Framework
             return 0;
         }
 
-        private int[] GetReachableBoundaryExits(TrafficGraphData graph, int originLane)
+        private ReachableTargets GetReachableTargets(TrafficGraphData graph, int originLane, VehicleType vehicleType)
         {
             if (originLane < 0 || originLane >= graph.Lanes.Length)
-                return Array.Empty<int>();
+            {
+                return new ReachableTargets { BoundaryExits = Array.Empty<int>(), DrivableLanes = Array.Empty<int>() };
+            }
 
-            if (_reachableBoundaryExitsCache.TryGetValue(originLane, out int[] cached))
+            byte typeMask = (byte)VehicleSpec.ToMask(vehicleType);
+            var key = (originLane, typeMask);
+            if (_reachabilityCache.TryGetValue(key, out ReachableTargets cached))
                 return cached;
 
             var exitSet = new HashSet<int>();
@@ -687,43 +714,62 @@ namespace Project.Traffic.Framework
             var distantExits = new List<int>();
             var preferredExits = new List<int>();
             var anyExits = new List<int>();
+            var distantDrivable = new List<int>();
+            var preferredDrivable = new List<int>();
+            var anyDrivable = new List<int>();
 
             while (queue.Count > 0)
             {
                 int cur = queue.Dequeue();
                 LaneData curLane = graph.Lanes[cur];
 
-                if (cur != originLane && exitSet.Contains(cur))
+                if (cur != originLane)
                 {
-                    anyExits.Add(cur);
-                    if (curLane.ParentSegmentId != originSeg)
+                    bool isExit = exitSet.Contains(cur);
+                    bool isDrivable = (curLane.Flags & (byte)LaneFlags.DeadEndTrap) == 0 && curLane.Length >= 3.0f;
+                    bool diffSeg = curLane.ParentSegmentId != originSeg;
+                    float dx = curLane.ExitPosition.x - originEntryPos.x;
+                    float dz = curLane.ExitPosition.z - originEntryPos.z;
+                    bool isDistant = diffSeg && (dx * dx + dz * dz >= minCrossMapDistSq);
+
+                    if (isExit)
                     {
-                        preferredExits.Add(cur);
-                        float dx = curLane.ExitPosition.x - originEntryPos.x;
-                        float dz = curLane.ExitPosition.z - originEntryPos.z;
-                        if (dx * dx + dz * dz >= minCrossMapDistSq)
-                        {
-                            distantExits.Add(cur);
-                        }
+                        anyExits.Add(cur);
+                        if (diffSeg) preferredExits.Add(cur);
+                        if (isDistant) distantExits.Add(cur);
+                    }
+                    if (isDrivable)
+                    {
+                        anyDrivable.Add(cur);
+                        if (diffSeg) preferredDrivable.Add(cur);
+                        if (isDistant) distantDrivable.Add(cur);
                     }
                 }
 
-                // Traverse outgoing directed transitions ONLY (matches TrafficPathfinder graph!)
+                // Traverse outgoing directed transitions respecting vehicle mask (matches TrafficPathfinder graph!)
                 int trEnd = curLane.TransitionStart + curLane.TransitionCount;
                 for (int t = curLane.TransitionStart; t < trEnd; t++)
                 {
                     int next = graph.Transitions[t].ToLaneIndex;
-                    if (next >= 0 && next < graph.Lanes.Length && visited.Add(next))
+                    if (next < 0 || next >= graph.Lanes.Length) continue;
+                    if ((graph.Lanes[next].AllowedVehicleMask & typeMask) == 0) continue;
+                    if (visited.Add(next))
                     {
                         queue.Enqueue(next);
                     }
                 }
             }
 
-            int[] result = distantExits.Count > 0
-                ? distantExits.ToArray()
-                : (preferredExits.Count > 0 ? preferredExits.ToArray() : anyExits.ToArray());
-            _reachableBoundaryExitsCache[originLane] = result;
+            var result = new ReachableTargets
+            {
+                BoundaryExits = distantExits.Count > 0
+                    ? distantExits.ToArray()
+                    : (preferredExits.Count > 0 ? preferredExits.ToArray() : anyExits.ToArray()),
+                DrivableLanes = distantDrivable.Count > 0
+                    ? distantDrivable.ToArray()
+                    : (preferredDrivable.Count > 0 ? preferredDrivable.ToArray() : anyDrivable.ToArray())
+            };
+            _reachabilityCache[key] = result;
             return result;
         }
 
