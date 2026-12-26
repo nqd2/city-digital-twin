@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
 using Project.Foundation.Spatial;
@@ -58,20 +57,7 @@ namespace Project.Map.Cache
 
         public static string ComputeCacheKey(GeoAreaRequest request)
         {
-            // Normalize floats to fixed precision strings
-            string payload = FormattableString.Invariant(
-                $"lat:{request.Latitude:F6}_lon:{request.Longitude:F6}_rad:{request.RadiusMeters:F0}_bld:{(request.IncludeBuildings ? 1 : 0)}_veg:{(request.IncludeVegetation ? 1 : 0)}");
-
-            using (SHA256 sha = SHA256.Create())
-            {
-                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(payload));
-                StringBuilder sb = new StringBuilder(hash.Length * 2);
-                foreach (byte b in hash)
-                {
-                    sb.Append(b.ToString("x2"));
-                }
-                return sb.ToString();
-            }
+            return OsmRequestCacheKey.Compute(request);
         }
 
         public bool TryGetCachedOsm(GeoAreaRequest request, out string xmlContent)

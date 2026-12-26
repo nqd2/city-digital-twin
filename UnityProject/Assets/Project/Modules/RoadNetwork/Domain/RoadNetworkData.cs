@@ -11,6 +11,9 @@ namespace Project.RoadNetwork
     public class MapMetadata
     {
         public string SourceHash = "";
+        public string CacheKey = "";
+        public string SourceContentHash = "";
+        public string DatasetVersion = "";
         public string TimestampUtc = "";
         public double OriginLatitude;
         public double OriginLongitude;

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 using Project.Foundation.Spatial;
 using Project.Map.Cache;
 using Project.Map.Extraction;
@@ -33,32 +32,37 @@ namespace Project.Import.Osm
         public RoadNetworkData ImportXml(string osmXml, GeoAreaRequest? request = null)
         {
             OsmRawDocument rawDoc = OsmXmlReader.Read(osmXml, request);
-            string sourceHash = request.HasValue
-                ? LocalOsmCache.ComputeCacheKey(request.Value)
-                : (osmXml ?? string.Empty).GetHashCode().ToString("x8");
-
-            return ImportDocument(rawDoc, sourceHash, request);
+            MapMetadata metadata = MapMetadataFactory.Create(rawDoc, osmXml, request);
+            return ImportDocument(rawDoc, metadata, request);
         }
 
         /// <summary>
-        /// Imports an already-parsed <see cref="OsmRawDocument"/> into canonical <see cref="RoadNetworkData"/>.
+        /// Imports an already-parsed <see cref="OsmRawDocument"/> using a precomputed legacy source hash.
         /// </summary>
         public RoadNetworkData ImportDocument(OsmRawDocument rawDoc, string sourceHash, GeoAreaRequest? request = null)
         {
             if (rawDoc == null) throw new ArgumentNullException(nameof(rawDoc));
 
-            var metadata = new MapMetadata
-            {
-                SourceHash = sourceHash ?? "",
-                TimestampUtc = DateTime.UtcNow.ToString("o"),
-                OriginLatitude = rawDoc.OriginLatitude,
-                OriginLongitude = rawDoc.OriginLongitude,
-                RadiusMeters = request.HasValue
-                    ? request.Value.RadiusMeters
-                    : Mathf.Max(rawDoc.LocalBounds.extents.x, rawDoc.LocalBounds.extents.z),
-                ScaleCorrection = rawDoc.ScaleCorrectionFactor,
-                BoundingBoxLocal = rawDoc.LocalBounds
-            };
+            string cacheKey = request.HasValue
+                ? OsmRequestCacheKey.Compute(request.Value)
+                : string.Empty;
+
+            MapMetadata metadata = MapMetadataFactory.CreateFromDigests(
+                rawDoc,
+                sourceHash,
+                cacheKey,
+                sourceContentHash: string.Empty,
+                request: request);
+
+            return ImportDocument(rawDoc, metadata, request);
+        }
+
+        /// <summary>
+        /// Imports an already-parsed <see cref="OsmRawDocument"/> with explicit <see cref="MapMetadata"/>.
+        /// </summary>
+        public RoadNetworkData ImportDocument(OsmRawDocument rawDoc, MapMetadata metadata, GeoAreaRequest? request = null)
+        {
+            if (rawDoc == null) throw new ArgumentNullException(nameof(rawDoc));
 
             List<TurnRestrictionInput> restrictionInputs = OsmRoadMapper.MapRestrictions(
                 OsmRestrictionExtractor.Extract(rawDoc));
@@ -72,7 +76,7 @@ namespace Project.Import.Osm
                 junctionNodes,
                 restrictionInputs,
                 options,
-                metadata);
+                metadata ?? new MapMetadata());
 
             List<OsmBuildingFeature> buildingFeatures = OsmBuildingExtractor.Extract(rawDoc);
             network.Buildings = OsmBuildingMapper.MapBuildings(buildingFeatures);
