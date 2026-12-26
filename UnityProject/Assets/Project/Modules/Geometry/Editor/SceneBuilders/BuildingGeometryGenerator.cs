@@ -26,6 +26,8 @@ namespace Project.Geometry.Editor
         {
             _builder = new BuildingSceneBuilder(
                 HanoiMaterialManager.EditorProvider,
+                HanoiMaterialManager.EditorProvider,
+                HanoiMaterialManager.EditorProvider,
                 Poly2TriTriangulatorAdapter.Instance,
                 ResolveLegacyEditorMaterial);
         }

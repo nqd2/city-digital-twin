@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Core.Environment;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -18,7 +18,7 @@ namespace Project.Geometry.Unity
             RoadNetworkData data,
             Transform envRoot,
             GroundImageryProvider provider,
-            HanoiLightingPreset lightingPreset,
+            Color horizonBackdropColor,
             bool persistAssets,
             bool generateColliders);
     }
@@ -32,7 +32,7 @@ namespace Project.Geometry.Unity
         public const float SatelliteGroundElevationY = -0.22f;
         public const float GroundElevationY = -0.45f;
 
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IEnvironmentMaterialProvider _materials;
         private readonly IPolygonTriangulator2D _triangulator;
         private readonly IGroundImagerySceneBuilder _satelliteBuilder;
 
@@ -42,12 +42,12 @@ namespace Project.Geometry.Unity
         public bool GenerateColliders = false;
         public GroundImageryProvider GroundImagery = GroundImageryProvider.ProceduralOnly;
         public bool PersistGroundImageryAsset = true;
-        public HanoiLightingPreset LightingPreset = HanoiLightingPreset.HanoiSoftDaylight;
+        public Color HorizonBackdropColor = new Color(0.48f, 0.52f, 0.55f, 1f);
 
         private bool _usingSatelliteGround;
 
         public EnvironmentSceneBuilder(
-            IHanoiMaterialProvider materials,
+            IEnvironmentMaterialProvider materials,
             IPolygonTriangulator2D triangulator = null,
             IGroundImagerySceneBuilder satelliteBuilder = null)
         {
@@ -134,7 +134,7 @@ namespace Project.Geometry.Unity
             if (GroundImagery != GroundImageryProvider.ProceduralOnly && _satelliteBuilder != null && data.Metadata != null)
             {
                 if (_satelliteBuilder.TryBuildSatelliteGround(
-                    data, envRoot, GroundImagery, LightingPreset, PersistGroundImageryAsset, GenerateColliders))
+                    data, envRoot, GroundImagery, HorizonBackdropColor, PersistGroundImageryAsset, GenerateColliders))
                 {
                     _usingSatelliteGround = true;
                     return;
@@ -243,7 +243,7 @@ namespace Project.Geometry.Unity
                 case LandAreaKind.Industrial:
                     return _materials.GetParkingMaterial();
                 case LandAreaKind.RoadArea:
-                    return _materials.GetAsphaltMaterial();
+                    return _materials.GetRoadAreaMaterial();
                 default:
                     return _materials.GetGrassMaterial();
             }

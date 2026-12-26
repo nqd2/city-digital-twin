@@ -1,15 +1,14 @@
 using System.Collections.Generic;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Buildings;
 using UnityEngine;
 
-namespace Project.Geometry.Unity
+namespace Project.Configuration.Hanoi
 {
     /// <summary>
     /// Adapts Hanoi configuration types (<see cref="HanoiTrimRegions"/>, <see cref="BuildingVariant"/>)
     /// to pure Geometry.Core contracts (<see cref="ITrimAtlasProvider"/>, <see cref="BuildingVariantSpec"/>).
     /// </summary>
-    internal sealed class HanoiTrimAtlasAdapter : ITrimAtlasProvider
+    public sealed class HanoiTrimAtlasAdapter : ITrimAtlasProvider
     {
         public static readonly HanoiTrimAtlasAdapter Instance = new HanoiTrimAtlasAdapter();
 

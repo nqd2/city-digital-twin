@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Environment;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -11,9 +11,9 @@ namespace Project.Geometry.Unity
     /// </summary>
     public sealed class TreeSceneBuilder
     {
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IEnvironmentMaterialProvider _materials;
 
-        public TreeSceneBuilder(IHanoiMaterialProvider materials)
+        public TreeSceneBuilder(IEnvironmentMaterialProvider materials)
         {
             _materials = materials;
         }

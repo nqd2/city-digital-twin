@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using Project.Configuration.Hanoi;
+using Project.Geometry.Core.Buildings;
+using Project.Geometry.Unity.Materials;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -27,9 +29,18 @@ namespace Project.Geometry.Editor.Hanoi
 
         public static readonly IHanoiMaterialProvider EditorProvider = new EditorMaterialProviderAdapter();
 
-        private sealed class EditorMaterialProviderAdapter : IHanoiMaterialProvider
+        private sealed class EditorMaterialProviderAdapter :
+            IHanoiMaterialProvider,
+            IRoadMaterialProvider,
+            IEnvironmentMaterialProvider,
+            IBuildingMaterialProvider,
+            IBuildingVariantCatalog,
+            IBuildingPrefabProvider,
+            IBuildingVariantMeshProvider
         {
             public Material GetKitMaterial() => HanoiMaterialManager.GetKitMaterial();
+            public Material GetFacadeKitMaterial() => HanoiMaterialManager.GetKitMaterial();
+            public ITrimAtlasProvider TrimAtlas => HanoiTrimAtlasAdapter.Instance;
             public Material GetGlassMaterial() => HanoiMaterialManager.GetGlassMaterial();
             public Material GetAsphaltMaterial() => HanoiMaterialManager.GetAsphaltMaterial();
             public Material GetSidewalkMaterial() => HanoiMaterialManager.GetSidewalkMaterial();
@@ -41,12 +52,40 @@ namespace Project.Geometry.Editor.Hanoi
             public Material GetFlowerbedMaterial() => HanoiMaterialManager.GetFlowerbedMaterial();
             public Material GetPlazaMaterial() => HanoiMaterialManager.GetPlazaMaterial();
             public Material GetParkingMaterial() => HanoiMaterialManager.GetParkingMaterial();
+            public Material GetRoadAreaMaterial() => HanoiMaterialManager.GetAsphaltMaterial();
             public Material GetGroundPlaneMaterial() => HanoiMaterialManager.GetGroundPlaneMaterial();
             public Material GetShoreKerbMaterial() => HanoiMaterialManager.GetShoreKerbMaterial();
             public Material GetTreeBarkMaterial() => HanoiMaterialManager.GetTreeBarkMaterial();
             public Material GetTreeFoliageMaterial() => HanoiMaterialManager.GetTreeFoliageMaterial();
             public IReadOnlyList<BuildingVariant> LoadBuildingLibrary() => HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
             public Mesh BuildTwoSubmeshVariantMesh(BuildingVariant variant, float scaleX, float scaleZ) => HanoiMaterialManager.BuildTwoSubmeshVariantMesh(variant, scaleX, scaleZ);
+
+            public IReadOnlyList<BuildingVariantSpec> GetBuildingVariants()
+            {
+                var library = HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
+                return HanoiTrimAtlasAdapter.ToVariantSpecs(library);
+            }
+
+            public GameObject GetBuildingVariantPrefab(int libraryIndex)
+            {
+                var library = HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
+                if (library == null || libraryIndex < 0 || libraryIndex >= library.Count)
+                    return null;
+                var variant = library[libraryIndex];
+                return variant != null ? variant.gameObject : null;
+            }
+
+            public Mesh AcquireTwoSubmeshVariantMesh(int libraryIndex, float scaleX, float scaleZ, out bool callerOwnsMesh)
+            {
+                callerOwnsMesh = false;
+                var library = HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
+                if (library == null || libraryIndex < 0 || libraryIndex >= library.Count)
+                    return null;
+                var variant = library[libraryIndex];
+                Mesh mesh = HanoiMaterialManager.BuildTwoSubmeshVariantMesh(variant, scaleX, scaleZ);
+                callerOwnsMesh = mesh != null;
+                return mesh;
+            }
         }
 
         public static void RefreshMaterialsForColorSpace() => HanoiMaterialAssetBuilder.RefreshMaterialsForColorSpace();

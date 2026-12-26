@@ -1,21 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Buildings;
 using Project.Geometry.Core.Common;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using UnityEngine;
 
 namespace Project.Geometry.Unity
 {
     /// <summary>
-    /// Runtime Unity scene builder for hybrid Hanoi tube-house prefabs, procedural tower/trim-sheet buildings,
+    /// Runtime Unity scene builder for hybrid tube-house prefabs, procedural tower/trim-sheet buildings,
     /// and legacy solid-color buildings (zero UnityEditor dependencies).
     /// </summary>
     public sealed class BuildingSceneBuilder
     {
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IBuildingMaterialProvider _materials;
+        private readonly IBuildingVariantCatalog _variantCatalog;
+        private readonly IBuildingVariantMeshProvider _variantMeshProvider;
         private readonly IPolygonTriangulator2D _triangulator;
         private readonly Func<string, Material> _legacyMaterialResolver;
 
@@ -30,14 +32,18 @@ namespace Project.Geometry.Unity
         private int _totalWeight;
         private Material _greyMat;
         private Material _roofMat;
-        private Material _hanoiKitMat;
+        private Material _facadeKitMat;
 
         public BuildingSceneBuilder(
-            IHanoiMaterialProvider materials,
+            IBuildingMaterialProvider materials,
+            IBuildingVariantCatalog variantCatalog = null,
+            IBuildingVariantMeshProvider variantMeshProvider = null,
             IPolygonTriangulator2D triangulator = null,
             Func<string, Material> legacyMaterialResolver = null)
         {
             _materials = materials;
+            _variantCatalog = variantCatalog;
+            _variantMeshProvider = variantMeshProvider;
             _triangulator = triangulator ?? EarClippingTriangulator2D.Instance;
             _legacyMaterialResolver = legacyMaterialResolver;
             InitializeMaterials();
@@ -63,11 +69,11 @@ namespace Project.Geometry.Unity
 
         private Material GetKitMaterial()
         {
-            if (_hanoiKitMat == null && _materials != null)
+            if (_facadeKitMat == null && _materials != null)
             {
-                _hanoiKitMat = _materials.GetKitMaterial();
+                _facadeKitMat = _materials.GetFacadeKitMaterial();
             }
-            return _hanoiKitMat;
+            return _facadeKitMat;
         }
 
         private Material LoadLegacyMaterial(string name, Color fallbackColor)
@@ -144,7 +150,7 @@ namespace Project.Geometry.Unity
 
             var bp = BuildingExtrusionBuilder.BuildHanoiProceduralBlueprint(
                 building, $"{objName}_Mesh", cleanPts, center, polyArea, nearestRoadDir,
-                HanoiTrimAtlasAdapter.Instance, _triangulator);
+                _materials?.TrimAtlas, _triangulator);
             if (bp == null || bp.IsEmpty) return null;
 
             Material kitMat = GetKitMaterial();
@@ -166,7 +172,7 @@ namespace Project.Geometry.Unity
             Vector2 nearestRoadDir,
             Transform parent)
         {
-            if (_materials == null || rectangularity < 0.80f || building.BuildingLevels > 7.5f)
+            if (_variantCatalog == null || _variantMeshProvider == null || rectangularity < 0.80f || building.BuildingLevels > 7.5f)
                 return null;
 
             float dotU = Mathf.Abs(Vector2.Dot(nearestRoadDir, obb.AxisU));
@@ -192,30 +198,35 @@ namespace Project.Geometry.Unity
             if (frontage < 2.8f || frontage > 7.5f || lotDepth < 5.5f || lotDepth > 22.0f)
                 return null;
 
-            var library = _materials.LoadBuildingLibrary();
+            var library = _variantCatalog.GetBuildingVariants();
             if (library == null || library.Count == 0) return null;
 
-            var tubes = library.Where(v => v != null && v.type == "tube").ToList();
+            var tubes = library.Where(v => v.IsValid && v.Type == "tube").ToList();
             if (tubes.Count == 0) return null;
 
             int targetFloors = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(2f, building.BuildingLevels)), 2, 5);
-            var buckets = tubes.Select(v => v.depth).ToArray();
-            var range = tubes[0].depthScale;
+            var buckets = tubes.Select(v => v.Depth).ToArray();
+            var range = tubes[0].DepthScale;
             var fit = TubeHousePicker.FitDepth(buckets, lotDepth, range);
 
             int hash = (int)(building.OsmWayId & 0x7FFFFFFF);
-            var candidates = tubes.Where(v => Mathf.Approximately(v.depth, fit.bucket)).ToList();
+            var candidates = tubes.Where(v => Mathf.Approximately(v.Depth, fit.bucket)).ToList();
             if (candidates.Count == 0) candidates = tubes;
 
-            int bestFloorDiff = candidates.Min(v => Mathf.Abs(v.floors - targetFloors));
-            var floorMatches = candidates.Where(v => Mathf.Abs(v.floors - targetFloors) <= bestFloorDiff).ToList();
+            int bestFloorDiff = candidates.Min(v => Mathf.Abs(v.Floors - targetFloors));
+            var floorMatches = candidates.Where(v => Mathf.Abs(v.Floors - targetFloors) <= bestFloorDiff).ToList();
             var chosen = floorMatches[hash % floorMatches.Count];
 
-            float scaleX = frontage / Mathf.Max(chosen.frontage, 0.1f);
+            float scaleX = frontage / Mathf.Max(chosen.Frontage, 0.1f);
             float scaleZ = fit.scale;
 
-            Mesh mesh = _materials.BuildTwoSubmeshVariantMesh(chosen, scaleX, scaleZ);
+            Mesh mesh = _variantMeshProvider.AcquireTwoSubmeshVariantMesh(chosen.LibraryIndex, scaleX, scaleZ, out bool callerOwnsMesh);
             if (mesh == null) return null;
+
+            if (!callerOwnsMesh)
+            {
+                mesh = UnityEngine.Object.Instantiate(mesh);
+            }
 
             Vector2 facadeOrigin2D = obb.Center + facadeDir2D * (lotDepth * 0.5f);
             Vector3 worldPos = new Vector3(facadeOrigin2D.x, BaseElevationY, facadeOrigin2D.y);

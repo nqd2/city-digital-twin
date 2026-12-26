@@ -7,7 +7,7 @@ namespace Project.Configuration.Hanoi
     /// Provides exact UV rects (with 3px inset to prevent mipmap bleeding) and vertex color encoding
     /// (RGB = sRGB base color, A = 1.0 for shader per-house tintable regions).
     /// </summary>
-    public static class HanoiTrimRegions
+    internal static class HanoiTrimRegions
     {
         public const float AtlasSize = 2048f;
         public const float InsetPx = 3f;

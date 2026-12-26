@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Core.Roads;
 using Project.Geometry.Core.Sidewalks;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using Project.RoadNetwork.Unity;
 using UnityEngine;
@@ -20,7 +20,7 @@ namespace Project.Geometry.Unity
         public const float DefaultMeshSpacing = 5.0f;
         public const float LayerElevationStep = 5.0f;
 
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IRoadMaterialProvider _materials;
         private readonly IPolygonTriangulator2D _triangulator;
 
         private Material _asphaltMat;
@@ -36,7 +36,7 @@ namespace Project.Geometry.Unity
         public bool GenerateJunctions = true;
         public float MeshSpacing = DefaultMeshSpacing;
 
-        public RoadSceneBuilder(IHanoiMaterialProvider materials = null, IPolygonTriangulator2D triangulator = null)
+        public RoadSceneBuilder(IRoadMaterialProvider materials = null, IPolygonTriangulator2D triangulator = null)
         {
             _materials = materials;
             _triangulator = triangulator ?? EarClippingTriangulator2D.Instance;

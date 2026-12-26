@@ -5,7 +5,6 @@
         "Project.Foundation",
         "Project.RoadNetwork",
         "Project.Geometry.Core",
-        "Project.Configuration",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.Mathematics"

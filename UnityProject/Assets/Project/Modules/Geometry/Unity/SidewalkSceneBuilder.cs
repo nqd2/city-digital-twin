@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Sidewalks;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -11,10 +11,10 @@ namespace Project.Geometry.Unity
     /// </summary>
     public sealed class SidewalkSceneBuilder
     {
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IRoadMaterialProvider _materials;
         public bool GenerateColliders = true;
 
-        public SidewalkSceneBuilder(IHanoiMaterialProvider materials)
+        public SidewalkSceneBuilder(IRoadMaterialProvider materials)
         {
             _materials = materials;
         }

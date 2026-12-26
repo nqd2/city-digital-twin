@@ -38,7 +38,7 @@ namespace Project.Geometry.Editor
                 GenerateColliders = GenerateColliders,
                 GroundImagery = GroundImagery,
                 PersistGroundImageryAsset = PersistGroundImageryAsset,
-                LightingPreset = LightingPreset
+                HorizonBackdropColor = HanoiLightingConfig.GetHorizonBackdropColor(LightingPreset)
             };
             return builder.Build(data, parent, existingEnvRoot);
         }

@@ -498,7 +498,7 @@ namespace Project.Geometry.Editor
             RoadNetworkData data,
             Transform envRoot,
             GroundImageryProvider provider,
-            HanoiLightingPreset lightingPreset,
+            Color horizonBackdropColor,
             bool persistAssets,
             bool generateColliders)
         {
@@ -526,7 +526,7 @@ namespace Project.Geometry.Editor
             Vector4 centerRadius = new Vector4(0f, 0f, innerR, outerR);
 
             Texture2D backdropTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Project/Hanoi/Textures/Environment/ground_albedo.jpg");
-            Color backdropColor = HanoiLighting.GetHorizonBackdropColor(lightingPreset);
+            Color backdropColor = horizonBackdropColor;
             const float backdropTiling = 0.008f;
 
             var satRoot = new GameObject("BaseGroundPlane_Satellite");

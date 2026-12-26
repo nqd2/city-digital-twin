@@ -82,6 +82,8 @@ namespace Project.Tests.EditMode
                 {
                     "Project.Foundation",
                     "Project.RoadNetwork",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
                     "Unity.RenderPipelines.Universal.Runtime",
                     "Unity.RenderPipelines.Core.Runtime"
                 },
@@ -96,7 +98,6 @@ namespace Project.Tests.EditMode
                     "Project.Foundation",
                     "Project.RoadNetwork",
                     "Project.Geometry.Core",
-                    "Project.Configuration", // Removed & inverted in C05
                     "Unity.RenderPipelines.Universal.Runtime",
                     "Unity.RenderPipelines.Core.Runtime",
                     "Unity.Mathematics"
@@ -428,6 +429,33 @@ namespace Project.Tests.EditMode
             }
 
             Assert.IsEmpty(violations, "Project.Geometry.Core files must not import Poly2Tri or OSM2Unity:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void GeometryUnity_IsIsolatedFromConfigurationAndHanoiTypes()
+        {
+            AssertModuleIsolation(
+                moduleName: "Project.Geometry.Unity",
+                forbiddenAsmdefRefs: new[]
+                {
+                    "Project.Configuration",
+                    "OSM2Unity",
+                    "OSM2Unity.Editor",
+                    "BrainFramework"
+                },
+                forbiddenSourcePatterns: new[]
+                {
+                    @"\busing\s+Project\.Configuration\b",
+                    @"\bProject\.Configuration\b",
+                    @"\bIHanoiMaterialProvider\b",
+                    @"\bHanoiMaterialCatalog\b",
+                    @"\bHanoiLightingPreset\b",
+                    @"\bHanoiLightingConfig\b",
+                    @"\bHanoiTrimRegions\b",
+                    @"\bHanoiTrimAtlasAdapter\b",
+                    @"\bHanoiAssetPaths\b",
+                    @"\bBuildingVariant\b"
+                });
         }
 
         [Test]

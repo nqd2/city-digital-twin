@@ -31,6 +31,7 @@ namespace Project.Geometry.Editor
         {
             var builder = new StreetLotSceneBuilder(
                 HanoiMaterialManager.EditorProvider,
+                HanoiMaterialManager.EditorProvider,
                 (prefab, p) => (GameObject)PrefabUtility.InstantiatePrefab(prefab, p))
             {
                 EnableServiceAlleyInfill = EnableServiceAlleyInfill,

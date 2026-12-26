@@ -4,6 +4,8 @@
     "references": [
         "Project.Foundation",
         "Project.RoadNetwork",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime"
     ],

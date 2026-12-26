@@ -1,21 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Project.Configuration.Hanoi;
 using Project.Geometry.Core.Buildings;
+using Project.Geometry.Unity.Materials;
 using Project.RoadNetwork;
 using UnityEngine;
 
 namespace Project.Geometry.Unity
 {
     /// <summary>
-    /// Runtime Unity scene builder for roadside and interior-block Hanoi tube-house infill.
+    /// Runtime Unity scene builder for roadside and interior-block tube-house infill.
     /// Uses an injectable prefab instantiator callback (UnityEngine.Object.Instantiate at runtime;
     /// PrefabUtility.InstantiatePrefab in Editor to preserve prefab asset links).
     /// </summary>
     public sealed class StreetLotSceneBuilder
     {
-        private readonly IHanoiMaterialProvider _materials;
+        private readonly IBuildingVariantCatalog _variantCatalog;
+        private readonly IBuildingPrefabProvider _prefabProvider;
         private readonly Func<GameObject, Transform, GameObject> _prefabInstantiator;
 
         public bool EnableServiceAlleyInfill = true;
@@ -23,10 +24,12 @@ namespace Project.Geometry.Unity
         public List<Vector3> PocketGreenSpots { get; private set; } = new List<Vector3>();
 
         public StreetLotSceneBuilder(
-            IHanoiMaterialProvider materials,
+            IBuildingVariantCatalog variantCatalog,
+            IBuildingPrefabProvider prefabProvider,
             Func<GameObject, Transform, GameObject> prefabInstantiator = null)
         {
-            _materials = materials;
+            _variantCatalog = variantCatalog;
+            _prefabProvider = prefabProvider;
             _prefabInstantiator = prefabInstantiator ?? DefaultRuntimeInstantiate;
         }
 
@@ -37,14 +40,13 @@ namespace Project.Geometry.Unity
 
         public GameObject Build(RoadNetworkData data, Transform parent, float baseElevationY, bool hasSidewalks)
         {
-            if (data?.Segments == null || data.Segments.Count == 0 || parent == null || _materials == null)
+            if (data?.Segments == null || data.Segments.Count == 0 || parent == null || _variantCatalog == null || _prefabProvider == null)
                 return null;
 
-            var library = _materials.LoadBuildingLibrary();
-            if (library == null || library.Count == 0) return null;
+            var allSpecs = _variantCatalog.GetBuildingVariants();
+            if (allSpecs == null || allSpecs.Count == 0) return null;
 
-            var allSpecs = HanoiTrimAtlasAdapter.ToVariantSpecs(library);
-            var tubeSpecs = allSpecs.Where(s => s.Type == "tube").ToList();
+            var tubeSpecs = allSpecs.Where(s => s.IsValid && s.Type == "tube").ToList();
             if (tubeSpecs.Count == 0) return null;
 
             var midTubeSpecs = tubeSpecs.Where(s => s.Floors <= 4).ToList();
@@ -58,7 +60,7 @@ namespace Project.Geometry.Unity
 
             for (int r = 0; r < plan.RoadsideRows.Count; r++)
             {
-                InstantiateRow(plan.RoadsideRows[r], tubeSpecs, library, infillRoot.transform, baseElevationY);
+                InstantiateRow(plan.RoadsideRows[r], tubeSpecs, infillRoot.transform, baseElevationY);
             }
 
             if (plan.InteriorRows.Count > 0)
@@ -67,7 +69,7 @@ namespace Project.Geometry.Unity
                 interiorGroup.transform.SetParent(infillRoot.transform, false);
                 for (int r = 0; r < plan.InteriorRows.Count; r++)
                 {
-                    InstantiateRow(plan.InteriorRows[r], midTubeSpecs, library, interiorGroup.transform, baseElevationY);
+                    InstantiateRow(plan.InteriorRows[r], midTubeSpecs, interiorGroup.transform, baseElevationY);
                 }
             }
 
@@ -77,7 +79,6 @@ namespace Project.Geometry.Unity
         private void InstantiateRow(
             PlannedLotRow row,
             List<BuildingVariantSpec> specs,
-            IReadOnlyList<BuildingVariant> library,
             Transform parent,
             float baseElevationY)
         {
@@ -102,24 +103,23 @@ namespace Project.Geometry.Unity
                 if (!pick.hasVariant) continue;
 
                 int libIdx = pick.variant.LibraryIndex;
-                if (libIdx < 0 || libIdx >= library.Count) continue;
-                var variant = library[libIdx];
-                if (variant == null) continue;
+                GameObject prefab = _prefabProvider.GetBuildingVariantPrefab(libIdx);
+                if (prefab == null) continue;
 
                 var lot = row.Lots[i];
-                var go = _prefabInstantiator(variant.gameObject, parent);
+                var go = _prefabInstantiator(prefab, parent);
                 if (go == null) continue;
 
-                go.name = $"TubeHouse_{variant.variantId}_{i:D2}";
+                go.name = $"TubeHouse_{pick.variant.VariantId}_{i:D2}";
                 Vector3 pos = new Vector3(lot.FacadePos.x, baseElevationY, lot.FacadePos.z);
                 Quaternion rot = Quaternion.LookRotation(lot.FacadeDir, Vector3.up);
                 go.transform.SetPositionAndRotation(pos, rot);
 
                 float targetW = lot.Width > 0.1f ? lot.Width : StreetLotPlanner.DefaultLotWidth;
-                float desiredDepthScale = lot.Depth / Mathf.Max(variant.depth, 0.1f);
+                float desiredDepthScale = lot.Depth / Mathf.Max(pick.variant.Depth, 0.1f);
                 float depthScale = Mathf.Clamp(Mathf.Min(pick.depthScale, desiredDepthScale), 0.52f, 1.15f);
                 go.transform.localScale = new Vector3(
-                    targetW / Mathf.Max(variant.frontage, 0.1f),
+                    targetW / Mathf.Max(pick.variant.Frontage, 0.1f),
                     1.0f,
                     depthScale);
             }
