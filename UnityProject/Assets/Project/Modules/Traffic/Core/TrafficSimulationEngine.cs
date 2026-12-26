@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using Project.Traffic.Meso;
 using Unity.Collections;
@@ -7,6 +8,24 @@ using Unity.Mathematics;
 
 namespace Project.Traffic
 {
+    /// <summary>
+    /// Summary of an atomic step-boundary graph epoch swap and vehicle state migration.
+    /// </summary>
+    public readonly struct TrafficGraphMigrationResult
+    {
+        public readonly int MigratedVehicles;
+        public readonly int RetiredVehicles;
+        public readonly int NewLaneCount;
+        public readonly int NewJunctionCount;
+
+        public TrafficGraphMigrationResult(int migratedVehicles, int retiredVehicles, int newLaneCount, int newJunctionCount)
+        {
+            MigratedVehicles = migratedVehicles;
+            RetiredVehicles = retiredVehicles;
+            NewLaneCount = newLaneCount;
+            NewJunctionCount = newJunctionCount;
+        }
+    }
     /// <summary>
     /// Pure C# clean-room traffic simulation engine (no MonoBehaviour, OSM, or BrainFramework dependency).
     /// Orchestrates the 5-stage Burst-compiled simulation pipeline (plus optional Stage 2.5 external decision hook):
@@ -411,6 +430,208 @@ namespace Project.Traffic
             }
 
             return slot;
+        }
+
+        private readonly struct CanonicalLaneKey : IEquatable<CanonicalLaneKey>
+        {
+            public readonly long ParentSegmentId;
+            public readonly int TravelDirection;
+            public readonly int RelativeLaneIndex;
+
+            public CanonicalLaneKey(in LaneData lane)
+            {
+                ParentSegmentId = lane.ParentSegmentId;
+                TravelDirection = lane.TravelDirection;
+                RelativeLaneIndex = lane.RelativeLaneIndex;
+            }
+
+            public bool Equals(CanonicalLaneKey other) =>
+                ParentSegmentId == other.ParentSegmentId &&
+                TravelDirection == other.TravelDirection &&
+                RelativeLaneIndex == other.RelativeLaneIndex;
+
+            public override bool Equals(object obj) => obj is CanonicalLaneKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = ParentSegmentId.GetHashCode();
+                    h = (h * 397) ^ TravelDirection;
+                    h = (h * 397) ^ RelativeLaneIndex;
+                    return h;
+                }
+            }
+        }
+
+        private struct MigratingVehicleSnapshot
+        {
+            public VehicleType Type;
+            public VehicleKinematics Kinematics;
+            public VehicleBehaviorState Behavior;
+            public CanonicalLaneKey LaneKey;
+            public bool HasDestKey;
+            public CanonicalLaneKey DestKey;
+        }
+
+        /// <summary>
+        /// Atomically swaps this engine to a newly compiled <paramref name="newGraph"/> at a clean step boundary
+        /// (zero active Burst jobs), migrates surviving vehicles by canonical (SegmentId, Direction, RelativeLaneIndex)
+        /// preserving TripId, speed, and traits, retires vehicles whose lanes left the simulation window,
+        /// disposes the previous epoch's unmanaged buffers, and optionally re-binds a fresh Meso coordinator.
+        /// Takes ownership of <paramref name="newGraph"/>.
+        /// </summary>
+        public TrafficGraphMigrationResult SwapGraphAndMigrate(
+            TrafficGraphData newGraph,
+            Func<TrafficGraphData, IMesoCoordinator> mesoRebuildFactory = null)
+        {
+            if (newGraph == null || !newGraph.IsCreated)
+                throw new ArgumentNullException(nameof(newGraph));
+            if (!IsInitialized)
+                throw new InvalidOperationException("Cannot swap graph on an uninitialized or disposed TrafficSimulationEngine.");
+
+            int newLaneCount = newGraph.Lanes.Length;
+            var newLaneMap = new Dictionary<CanonicalLaneKey, int>(newLaneCount);
+            for (int i = 0; i < newLaneCount; i++)
+            {
+                var key = new CanonicalLaneKey(newGraph.Lanes[i]);
+                if (!newLaneMap.ContainsKey(key))
+                {
+                    newLaneMap[key] = i;
+                }
+            }
+
+            // 1. Capture active vehicles from current epoch
+            var snapshots = new List<MigratingVehicleSnapshot>();
+            int oldCap = State.Capacity;
+            int oldLaneCount = Graph.Lanes.Length;
+            for (int v = 0; v < oldCap; v++)
+            {
+                if (State.Active[v] == 0) continue;
+                VehicleKinematics kin = State.Kinematics[v];
+                if (kin.LaneIndex < 0 || kin.LaneIndex >= oldLaneCount) continue;
+
+                VehicleRouteHeader hdr = State.RouteHeaders[v];
+                bool hasDest = hdr.DestinationLaneIndex >= 0 && hdr.DestinationLaneIndex < oldLaneCount;
+                snapshots.Add(new MigratingVehicleSnapshot
+                {
+                    Type = State.Types[v],
+                    Kinematics = kin,
+                    Behavior = State.Behavior[v],
+                    LaneKey = new CanonicalLaneKey(Graph.Lanes[kin.LaneIndex]),
+                    HasDestKey = hasDest,
+                    DestKey = hasDest ? new CanonicalLaneKey(Graph.Lanes[hdr.DestinationLaneIndex]) : default
+                });
+            }
+
+            // 2. Allocate new unmanaged state & pathfinder for epoch N+1 before releasing epoch N
+            TrafficGraphData oldGraph = Graph;
+            TrafficSimulationState oldState = State;
+            TrafficPathfinder oldPathfinder = Pathfinder;
+            bool hadMeso = _mesoCoordinator != null;
+
+            TrafficSimulationState newState = null;
+            TrafficPathfinder newPathfinder = null;
+            try
+            {
+                newState = new TrafficSimulationState(newGraph, Config, oldCap, Allocator.Persistent);
+                newPathfinder = new TrafficPathfinder(newLaneCount, Allocator.Persistent);
+            }
+            catch
+            {
+                newState?.Dispose();
+                newPathfinder?.Dispose();
+                throw;
+            }
+
+            Graph = newGraph;
+            State = newState;
+            Pathfinder = newPathfinder;
+            _observationProvider = new TrafficWorldObservationProvider(Graph, State, Config, GlobalMaxSpeedMps);
+            _decisionBridge.ResetCache();
+
+            // 3. Dispose epoch N native buffers cleanly
+            oldPathfinder?.Dispose();
+            oldState?.Dispose();
+            oldGraph?.Dispose();
+
+            // 4. Migrate surviving vehicles & retire those outside the new simulation window
+            int migrated = 0;
+            int retired = 0;
+            int nextSlot = 0;
+            uint savedTripCounter = _tripCounter;
+
+            for (int i = 0; i < snapshots.Count; i++)
+            {
+                MigratingVehicleSnapshot snap = snapshots[i];
+                if (nextSlot >= State.Capacity || !newLaneMap.TryGetValue(snap.LaneKey, out int newLaneIdx))
+                {
+                    retired++;
+                    continue;
+                }
+
+                LaneData targetLane = Graph.Lanes[newLaneIdx];
+                float clampedDist = math.clamp(
+                    snap.Kinematics.DistanceAlongLane,
+                    0.1f,
+                    math.max(0.1f, targetLane.Length - 0.1f));
+
+                int goalLane = -1;
+                if (snap.HasDestKey && newLaneMap.TryGetValue(snap.DestKey, out int mappedDest) && mappedDest != newLaneIdx)
+                {
+                    goalLane = mappedDest;
+                }
+                else if (Graph.DrivableLanes.Length > 0)
+                {
+                    goalLane = _fleetSpawner.PickDestinationLane(Graph, in Config, ref _rng, newLaneIdx, snap.Type);
+                }
+
+                _fleetSpawner.InitializeVehicleSlot(
+                    Graph, State, in Config, GlobalMaxSpeedMps, ref _rng, ref _tripCounter,
+                    _decisionBridge.ComputeInitialCooldown,
+                    nextSlot, snap.Type, newLaneIdx, clampedDist, snap.Kinematics.SubLaneIndex,
+                    goalLane, startWithCruiseSpeed: false);
+
+                // Restore exact continuous kinematic & behavioral identity
+                VehicleKinematics restoredKin = State.Kinematics[nextSlot];
+                restoredKin.Speed = snap.Kinematics.Speed;
+                restoredKin.Acceleration = snap.Kinematics.Acceleration;
+                restoredKin.LateralOffset = snap.Kinematics.LateralOffset;
+                restoredKin.TargetLateralOffset = snap.Kinematics.TargetLateralOffset;
+                restoredKin.TransitionIndex = -1;
+                restoredKin.DistanceAlongCurve = 0f;
+                State.Kinematics[nextSlot] = restoredKin;
+
+                VehicleBehaviorState restoredBeh = State.Behavior[nextSlot];
+                restoredBeh.TripId = snap.Behavior.TripId;
+                restoredBeh.SpeedPreference = snap.Behavior.SpeedPreference;
+                restoredBeh.CooperationWillingness = snap.Behavior.CooperationWillingness;
+                restoredBeh.RecklessFlag = snap.Behavior.RecklessFlag;
+                restoredBeh.ColorTint = snap.Behavior.ColorTint;
+                restoredBeh.NeedsReroute = 1;
+                restoredBeh.ReachedDestination = 0;
+                State.Behavior[nextSlot] = restoredBeh;
+
+                migrated++;
+                nextSlot++;
+            }
+
+            if (_tripCounter < savedTripCounter) _tripCounter = savedTripCounter;
+
+            // 5. Re-bind or clear Meso coordinator so Voronoi regions match epoch N+1
+            if (mesoRebuildFactory != null)
+            {
+                SetMesoCoordinator(mesoRebuildFactory(Graph));
+            }
+            else if (hadMeso)
+            {
+                ClearMesoCoordinator();
+            }
+
+            _observationProvider.BeginStep(_stepIndex, _simTimeSec, 0f, Config, GlobalMaxSpeedMps);
+            RefreshMetrics(0f);
+
+            return new TrafficGraphMigrationResult(migrated, retired, Graph.Lanes.Length, Graph.Junctions.Length);
         }
 
         public void RespawnAll()
