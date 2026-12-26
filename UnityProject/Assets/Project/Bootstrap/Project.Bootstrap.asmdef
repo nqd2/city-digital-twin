@@ -11,6 +11,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "BrainFramework",
         "Unity.Collections",
         "Unity.Mathematics"

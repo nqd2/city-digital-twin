@@ -12,6 +12,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "BrainFramework",
         "Unity.Collections",
         "Unity.Mathematics"
@@ -44,6 +45,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "Project.Bootstrap",
         "BrainFramework",
         "Unity.Collections",
@@ -85,6 +87,7 @@
         "Project.Geometry.Unity",
         "Project.Traffic",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "Project.Bootstrap",
         "OSM2Unity",
         "OSM2Unity.Editor",
@@ -177,6 +180,24 @@
       "friends": []
     },
     {
+      "name": "Project.WorldStreaming",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Unity.Collections",
+        "Unity.Mathematics"
+      ],
+      "friends": [
+        "Project.Tests.EditMode",
+        "Project.Tests.PlayMode"
+      ]
+    },
+    {
       "name": "Project.Tests.EditMode",
       "references": [
         "Project.Foundation",
@@ -190,6 +211,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "Project.Bootstrap",
         "Project.Diagnostics.Editor",
         "BrainFramework",
@@ -215,6 +237,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "Project.Bootstrap",
         "BrainFramework",
         "Unity.Burst",

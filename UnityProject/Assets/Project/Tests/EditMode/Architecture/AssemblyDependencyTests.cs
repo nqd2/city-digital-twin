@@ -15,7 +15,7 @@ namespace Project.Tests.EditMode.Architecture
         {
             var policy = ArchitectureProject.Policy.modules.ToDictionary(m => m.name);
             var actual = ArchitectureProject.Assemblies().Values;
-            Assert.AreEqual(13, policy.Keys.Count(name => !name.StartsWith("Project.Tests.", StringComparison.Ordinal)));
+            Assert.AreEqual(14, policy.Keys.Count(name => !name.StartsWith("Project.Tests.", StringComparison.Ordinal)));
             CollectionAssert.AreEquivalent(policy.Keys, actual.Select(m => m.name), "Missing, duplicate or obsolete asmdef");
             foreach (var module in actual)
             {

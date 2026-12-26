@@ -12,6 +12,7 @@
         "Project.Traffic",
         "Project.TrafficAI",
         "Project.Visualization",
+        "Project.WorldStreaming",
         "Project.Bootstrap",
         "BrainFramework",
         "Unity.Burst",

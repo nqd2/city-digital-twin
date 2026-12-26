@@ -1,0 +1,24 @@
+{
+    "name": "Project.WorldStreaming",
+    "rootNamespace": "Project.WorldStreaming",
+    "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -25,6 +25,7 @@ FORBIDDEN = {
     'Project.Traffic': r'\b(BrainFramework|Project\.(TrafficAI|Visualization|Bootstrap)|UnityEngine\.UI)\b',
     'Project.TrafficAI': r'\b(InstanceColors|Project\.(Visualization|Bootstrap|Geometry)|UnityEngine\.UI)\b',
     'Project.Visualization': r'\b(BrainFramework|Project\.(TrafficAI|Bootstrap|Geometry))\b',
+    'Project.WorldStreaming': r'\b(OSM2Unity|Poly2Tri|BrainFramework|Project\.(Configuration|TrafficAI|Visualization|Bootstrap)|UnityEngine\.UI)\b',
 }
 
 
@@ -169,8 +170,8 @@ def main():
     policy = {m['name']: m for m in contract['modules']}
     errors = []
     tests = {name for name in policy if name.startswith('Project.Tests.')}
-    if len(policy) != 15 or tests != {'Project.Tests.EditMode', 'Project.Tests.PlayMode'}:
-        errors.append('Expected 13 production modules plus EditMode and PlayMode')
+    if len(policy) != 16 or tests != {'Project.Tests.EditMode', 'Project.Tests.PlayMode'}:
+        errors.append('Expected 14 production modules plus EditMode and PlayMode')
     files = {p for p in PROJECT.rglob('*') if p.is_file()}
     owners = check_assemblies(files, policy, errors)
     sources = [p for p in files if p.suffix == '.cs']
@@ -184,7 +185,7 @@ def main():
             print(f'ERROR: {error}', file=sys.stderr)
         print(f'Architecture guard failed: {len(errors)} violation(s)', file=sys.stderr)
         return 1
-    print('PASS: 13 production + 2 test assemblies, acyclic references, runtime isolation and friend grants')
+    print('PASS: 14 production + 2 test assemblies, acyclic references, runtime isolation and friend grants')
     print(f"PASS: {len(sources)} script/meta pairs, {guid_count} unique GUIDs, "
           f"{len(contract['scripts'])} pinned scripts, {model_count} Hanoi models, {prefab_count} prefabs; "
           "anchored .gitignore; no personal paths in Assets/Project or scripts")
