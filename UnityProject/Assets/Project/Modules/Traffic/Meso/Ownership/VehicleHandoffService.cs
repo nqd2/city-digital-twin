@@ -22,8 +22,7 @@ namespace Project.Traffic.Meso
             TrafficGraphData graph,
             TrafficSimulationState state,
             double simTime,
-            MesoGoal[] vehicleGoals,
-            ref MesoTelemetrySnapshot telemetry,
+            MesoStepTelemetryCollector telemetry,
             IMesoGoalDispatchSink sink)
         {
             int cap = state.Capacity;
@@ -39,15 +38,12 @@ namespace Project.Traffic.Meso
                 {
                     if (prevTripId != 0u)
                     {
-                        _commitmentStore.FinalizeCommitmentsForDepartedVehicle(v, prevTripId, simTime, ref telemetry, sink);
+                        _commitmentStore.FinalizeCommitmentsForDepartedVehicle(v, prevTripId, simTime, telemetry, sink);
                         _commitmentStore.RemoveRefusalsAndGoalCountsForTrip(v, prevTripId);
                     }
 
                     _ownershipTracker.ClearVehicle(v, active != 0 ? tripId : 0u);
-                    if (v < vehicleGoals.Length)
-                    {
-                        vehicleGoals[v] = MesoGoal.None;
-                    }
+                    sink.ClearGoal(v);
                     prevOwner = -1;
                 }
 
@@ -60,8 +56,8 @@ namespace Project.Traffic.Meso
 
                 if (prevOwner >= 0 && newOwner >= 0 && prevOwner != newOwner)
                 {
-                    telemetry.OwnershipTransferCount++;
-                    _commitmentStore.HandoffCommitmentsForVehicle(v, tripId, newOwner, ref telemetry);
+                    telemetry.RecordOwnershipTransfer();
+                    _commitmentStore.HandoffCommitmentsForVehicle(v, tripId, newOwner, telemetry);
                 }
             }
         }

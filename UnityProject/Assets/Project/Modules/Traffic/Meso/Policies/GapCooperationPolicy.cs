@@ -74,7 +74,7 @@ namespace Project.Traffic.Meso
             float requesterSpeed,
             double simTime,
             in MesoCoordinatorOptions options,
-            ref MesoTelemetrySnapshot telemetry,
+            MesoStepTelemetryCollector telemetry,
             IMesoGoalDispatchSink sink)
         {
             MesoCommitment c = _commitmentStore[commitIdx];
@@ -104,7 +104,7 @@ namespace Project.Traffic.Meso
                 if (_commitmentStore.ContainsRefusal(in refusalKey))
                 {
                     // Never re-ask a driver who already refused this coordination!
-                    telemetry.RefusalSuppressedCount++;
+                    telemetry.RecordRefusalSuppressed();
                     continue;
                 }
 
@@ -113,10 +113,7 @@ namespace Project.Traffic.Meso
                 bool accepts = MesoDriverTraits.AcceptsYieldRequest(candBeh.CooperationWillingness, candBeh.RecklessFlag != 0);
                 if (!accepts)
                 {
-                    _commitmentStore.AddRefusal(in refusalKey);
-                    telemetry.RejectedUnwillingCount++;
-                    c.LastHelperResponse = MesoGoalResponse.RejectedUnwilling;
-                    _commitmentStore[commitIdx] = c;
+                    _commitmentStore.RecordHelperRefusal(commitIdx, in refusalKey, telemetry);
                     sink.RecordFeedback(new MesoGoalFeedback(
                         candV, candTripId, c.CoordinationId, _ownershipTracker.GetVehicleOwnerRegion(candV),
                         MesoGoalKind.YieldForMergeGap, MesoGoalResponse.RejectedUnwilling,
@@ -136,11 +133,7 @@ namespace Project.Traffic.Meso
             {
                 uint helperTripId = state.Behavior[bestHelper].TripId;
                 int helperOwner = _ownershipTracker.GetVehicleOwnerRegion(bestHelper);
-                c.HelperVehicleId = bestHelper;
-                c.HelperTripId = helperTripId;
-                c.HelperOwnerRegionId = helperOwner;
-                c.LastHelperResponse = MesoGoalResponse.Accepted;
-                _commitmentStore[commitIdx] = c;
+                _commitmentStore.AssignHelper(commitIdx, bestHelper, helperTripId, helperOwner);
 
                 float yieldSpeed = math.max(1.5f, requesterSpeed - options.YieldSpeedOffsetMps);
                 sink.AssignGoal(new MesoGoal(
@@ -148,7 +141,7 @@ namespace Project.Traffic.Meso
                     MesoGoalKind.YieldForMergeGap, yieldSpeed, targetLaneIdx,
                     simTime, simTime + options.GoalHorizonSec,
                     c.AccumulatedWaitSec, c.PriorityScore));
-                telemetry.AcceptedCount++;
+                telemetry.RecordAccepted();
                 sink.RecordFeedback(new MesoGoalFeedback(
                     bestHelper, helperTripId, c.CoordinationId, helperOwner,
                     MesoGoalKind.YieldForMergeGap, MesoGoalResponse.Accepted,

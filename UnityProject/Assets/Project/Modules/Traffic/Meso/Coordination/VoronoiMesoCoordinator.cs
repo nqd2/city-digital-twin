@@ -28,6 +28,7 @@ namespace Project.Traffic.Meso
         private readonly CommitmentStore _commitmentStore;
         private readonly VehicleHandoffService _handoffService;
         private readonly InterRegionRequestProcessor _requestProcessor;
+        private readonly RegionPolicyEvaluator _regionPolicyEvaluator;
         private readonly FlowPacingPolicy _flowPacingPolicy;
         private readonly GapCooperationPolicy _gapCooperationPolicy;
         private readonly LanePreparationPolicy _lanePreparationPolicy;
@@ -35,7 +36,7 @@ namespace Project.Traffic.Meso
         private MesoGoal[] _vehicleGoals = Array.Empty<MesoGoal>();
         private readonly List<MesoGoalFeedback> _feedbackHistory = new List<MesoGoalFeedback>(256);
         private int _feedbackWriteCursor;
-        private MesoTelemetrySnapshot _telemetry;
+        private readonly MesoStepTelemetryCollector _telemetry = new MesoStepTelemetryCollector();
 
         public bool IsEnabled
         {
@@ -51,7 +52,7 @@ namespace Project.Traffic.Meso
 
         public VoronoiRegionMap RegionMap => _regionMap;
         public MesoFlowTracker FlowTracker => _flowTracker;
-        public MesoTelemetrySnapshot Telemetry => _telemetry;
+        public MesoTelemetrySnapshot Telemetry => _telemetry.Snapshot;
         public int RefusalCount => _commitmentStore.RefusalCount;
 
         public VoronoiMesoCoordinator(
@@ -70,12 +71,14 @@ namespace Project.Traffic.Meso
             _handoffService = new VehicleHandoffService(_ownershipTracker, _commitmentStore);
             _requestProcessor = new InterRegionRequestProcessor(_regionMap);
             _flowPacingPolicy = new FlowPacingPolicy(
-                graph, _regionMap, _flowTracker, _commitmentStore, _requestProcessor, _ownershipTracker);
+                graph, _flowTracker, _requestProcessor, _ownershipTracker);
+            _regionPolicyEvaluator = new RegionPolicyEvaluator(
+                _regionMap, _flowTracker, _commitmentStore, _requestProcessor);
             _gapCooperationPolicy = new GapCooperationPolicy(_commitmentStore, _ownershipTracker);
             _lanePreparationPolicy = new LanePreparationPolicy(
-                _commitmentStore, _ownershipTracker, _flowPacingPolicy, _gapCooperationPolicy);
+                _commitmentStore, _ownershipTracker, _gapCooperationPolicy);
 
-            _telemetry.RegionCount = _regionMap.RegionCount;
+            _telemetry.Reset(_regionMap.RegionCount);
         }
 
         public void SetDefaultRegionPolicy(IMesoRegionPolicy policy)
@@ -106,7 +109,7 @@ namespace Project.Traffic.Meso
             _flowPacingPolicy.Reset();
             _feedbackHistory.Clear();
             _feedbackWriteCursor = 0;
-            _telemetry = new MesoTelemetrySnapshot { RegionCount = _regionMap.RegionCount };
+            _telemetry.Reset(_regionMap.RegionCount);
         }
 
         public void StepRegions(in MesoStepContext context)
@@ -129,7 +132,7 @@ namespace Project.Traffic.Meso
 
             // 3. Reconcile ownership (instant midpoint transfer) and clean up recycled/completed slots
             _handoffService.ReconcileOwnershipAndHandoffs(
-                graph, state, simTime, _vehicleGoals, ref _telemetry, this);
+                graph, state, simTime, _telemetry, this);
 
             // 4. Reset per-step goals (commitments persist across steps!)
             for (int v = 0; v < state.Capacity; v++)
@@ -139,14 +142,16 @@ namespace Project.Traffic.Meso
             _flowPacingPolicy.ClearStepPacingFactors();
 
             // 5. Evaluate each region once: trend analysis, optional policy hook, and B -> A requests
-            _flowPacingPolicy.EvaluateRegionsAndBuildRequests(
-                graph, state, context.StepIndex, simTime, dt, in _options, _regionPolicies, _defaultRegionPolicy);
+            _regionPolicyEvaluator.EvaluateRegionsAndBuildRequests(
+                graph, state, context.StepIndex, simTime, dt, in _options,
+                _regionPolicies, _defaultRegionPolicy, _flowPacingPolicy);
 
             // 6. Advance existing shared commitments (wait accumulation, expiry, completion, physical gap check)
             if (_options.EnableLanePreparation || _options.EnableGapCooperation)
             {
                 _lanePreparationPolicy.UpdateLanePreparationsAndCommitments(
-                    graph, state, context.Config.Profile, simTime, dt, in _options, ref _telemetry, this);
+                    graph, state, context.Config.Profile, simTime, dt, in _options,
+                    _regionPolicyEvaluator.Outputs, _telemetry, this);
             }
 
             // 7. Apply bounded pacing on DEDICATED lanes (never hold shared lanes!) and green clearance
@@ -154,7 +159,7 @@ namespace Project.Traffic.Meso
             {
                 _flowPacingPolicy.ApplyBoundedDedicatedLanePacing(
                     graph, state, context.Config.Profile, context.GlobalMaxSpeedMps, simTime,
-                    in _options, _vehicleGoals, ref _telemetry, this);
+                    in _options, _telemetry, this);
             }
 
             // 8. Prune finished commitments to keep coordination history bounded, then refresh telemetry counts
@@ -238,6 +243,16 @@ namespace Project.Traffic.Meso
             _commitmentStore.IncrementGoalIssueCount(goal.VehicleId, goal.TripId, goal.Kind);
         }
 
+        void IMesoGoalDispatchSink.ClearGoal(int vehicleIndex)
+        {
+            if ((uint)vehicleIndex < (uint)_vehicleGoals.Length)
+                _vehicleGoals[vehicleIndex] = MesoGoal.None;
+        }
+
+        // Dispatch precedence is based on this step's assignments, not the public expiry check.
+        bool IMesoGoalDispatchSink.HasActiveGoal(int vehicleIndex) =>
+            (uint)vehicleIndex < (uint)_vehicleGoals.Length && _vehicleGoals[vehicleIndex].IsValid;
+
         void IMesoGoalDispatchSink.RecordFeedback(in MesoGoalFeedback feedback)
         {
             int cap = math.max(16, _options.FeedbackHistoryCapacity);
@@ -275,10 +290,8 @@ namespace Project.Traffic.Meso
                     activeGoals++;
             }
 
-            _telemetry.RegionCount = _regionMap.RegionCount;
-            _telemetry.ActiveGoalCount = activeGoals;
-            _telemetry.ActiveCommitmentCount = _commitmentStore.CountAllActive();
-            _telemetry.ActiveInterRegionRequestCount = _requestProcessor.CountAllActive(simTime);
+            _telemetry.RefreshCounts(_regionMap.RegionCount, activeGoals,
+                _commitmentStore.CountAllActive(), _requestProcessor.CountAllActive(simTime));
         }
     }
 }

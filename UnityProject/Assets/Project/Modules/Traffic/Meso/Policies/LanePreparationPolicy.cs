@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Mathematics;
 
 namespace Project.Traffic.Meso
@@ -12,18 +13,15 @@ namespace Project.Traffic.Meso
     {
         private readonly CommitmentStore _commitmentStore;
         private readonly RegionOwnershipTracker _ownershipTracker;
-        private readonly FlowPacingPolicy _flowPacingPolicy;
         private readonly GapCooperationPolicy _gapCooperationPolicy;
 
         public LanePreparationPolicy(
             CommitmentStore commitmentStore,
             RegionOwnershipTracker ownershipTracker,
-            FlowPacingPolicy flowPacingPolicy,
             GapCooperationPolicy gapCooperationPolicy)
         {
             _commitmentStore = commitmentStore ?? throw new ArgumentNullException(nameof(commitmentStore));
             _ownershipTracker = ownershipTracker ?? throw new ArgumentNullException(nameof(ownershipTracker));
-            _flowPacingPolicy = flowPacingPolicy ?? throw new ArgumentNullException(nameof(flowPacingPolicy));
             _gapCooperationPolicy = gapCooperationPolicy ?? throw new ArgumentNullException(nameof(gapCooperationPolicy));
         }
 
@@ -34,7 +32,8 @@ namespace Project.Traffic.Meso
             double simTime,
             float dt,
             in MesoCoordinatorOptions options,
-            ref MesoTelemetrySnapshot telemetry,
+            IReadOnlyList<MesoRegionPolicyOutput> regionOutputs,
+            MesoStepTelemetryCollector telemetry,
             IMesoGoalDispatchSink sink)
         {
             // First advance existing active commitments
@@ -49,23 +48,16 @@ namespace Project.Traffic.Meso
                     state.Active[reqV] == 0 ||
                     state.Behavior[reqV].TripId != c.RequesterTripId)
                 {
-                    c.Status = MesoCommitmentStatus.Expired;
-                    c.LastRequesterResponse = MesoGoalResponse.Expired;
-                    _commitmentStore[i] = c;
-                    telemetry.ExpiredCommitmentCount++;
+                    _commitmentStore.Expire(i, telemetry, resolveHelper: false);
                     continue;
                 }
 
                 // Accumulate wait time and never reset across region handoff!
-                c.AccumulatedWaitSec += dt;
+                float wait = _commitmentStore.AccumulateWait(i, dt);
                 VehicleKinematics reqKin = state.Kinematics[reqV];
                 if (reqKin.TransitionIndex < 0 && reqKin.LaneIndex == c.TargetLaneIndex)
                 {
-                    c.Status = MesoCommitmentStatus.Completed;
-                    c.LastRequesterResponse = MesoGoalResponse.Completed;
-                    if (c.HasHelper) c.LastHelperResponse = MesoGoalResponse.Completed;
-                    _commitmentStore[i] = c;
-                    telemetry.CompletedCommitmentCount++;
+                    _commitmentStore.TryComplete(i, telemetry, resolveHelper: true);
                     sink.RecordFeedback(new MesoGoalFeedback(
                         reqV, c.RequesterTripId, c.CoordinationId, c.RequesterOwnerRegionId,
                         MesoGoalKind.None, MesoGoalResponse.Completed, simTime, reqKin.Speed, true));
@@ -74,11 +66,7 @@ namespace Project.Traffic.Meso
 
                 if (simTime > c.ExpirySimTimeSec)
                 {
-                    c.Status = MesoCommitmentStatus.Expired;
-                    c.LastRequesterResponse = MesoGoalResponse.Expired;
-                    if (c.HasHelper) c.LastHelperResponse = MesoGoalResponse.Expired;
-                    _commitmentStore[i] = c;
-                    telemetry.ExpiredCommitmentCount++;
+                    _commitmentStore.Expire(i, telemetry, resolveHelper: true);
                     sink.RecordFeedback(new MesoGoalFeedback(
                         reqV, c.RequesterTripId, c.CoordinationId, c.RequesterOwnerRegionId,
                         MesoGoalKind.None, MesoGoalResponse.Expired, simTime, reqKin.Speed, false));
@@ -88,18 +76,13 @@ namespace Project.Traffic.Meso
                 // Check if requester no longer needs a lane change (already compatible with route)
                 if (!TryFindNeededLaneChange(graph, state, reqV, out _, out int targetLaneIdx))
                 {
-                    c.Status = MesoCommitmentStatus.Completed;
-                    c.LastRequesterResponse = MesoGoalResponse.Completed;
-                    _commitmentStore[i] = c;
-                    telemetry.CompletedCommitmentCount++;
+                    _commitmentStore.TryComplete(i, telemetry, resolveHelper: false);
                     continue;
                 }
 
-                c.TargetLaneIndex = targetLaneIdx;
                 float distToEnd = graph.Lanes[reqKin.LaneIndex].Length - reqKin.DistanceAlongLane;
-                float priorityBoost = _flowPacingPolicy.GetPriorityBoost(c.RequesterOwnerRegionId);
-                c.PriorityScore = ComputePriorityScore(c.AccumulatedWaitSec, distToEnd, priorityBoost);
-                _commitmentStore[i] = c;
+                float priorityBoost = GetPriorityBoost(regionOutputs, c.RequesterOwnerRegionId);
+                _commitmentStore.UpdateProgress(i, targetLaneIdx, ComputePriorityScore(wait, distToEnd, priorityBoost));
             }
 
             // Scan active vehicles for needed lane preparations
@@ -120,7 +103,7 @@ namespace Project.Traffic.Meso
 
                 uint tripId = state.Behavior[v].TripId;
                 int ownerRegion = _ownershipTracker.GetVehicleOwnerRegion(v);
-                float initialPriority = ComputePriorityScore(0f, distToEnd, _flowPacingPolicy.GetPriorityBoost(ownerRegion));
+                float initialPriority = ComputePriorityScore(0f, distToEnd, GetPriorityBoost(regionOutputs, ownerRegion));
                 int commitIdx = _commitmentStore.FindOrCreateActiveCommitment(
                     v, tripId, ownerRegion, targetLaneIdx, initialPriority, simTime, options.CommitmentExpirySec);
                 MesoCommitment c = _commitmentStore[commitIdx];
@@ -145,14 +128,7 @@ namespace Project.Traffic.Meso
                     state, targetLaneIdx, projDist, kin.Speed, spec, tgtSubMask, in options, out _);
                 if (gapIsOpen)
                 {
-                    c.PhysicalGapObserved = true;
-                    c.LastRequesterResponse = MesoGoalResponse.Accepted;
-                    _commitmentStore[commitIdx] = c;
-
-                    if (_commitmentStore.TryMarkGapConfirmed(c.CoordinationId))
-                    {
-                        telemetry.PhysicalGapConfirmCount++;
-                    }
+                    _commitmentStore.RecordPhysicalGapObserved(commitIdx, telemetry);
 
                     // Issue lane-change goal (executed with RespectSafetyGap = 1 by DynamicLaneSelectionJob!)
                     sink.AssignGoal(new MesoGoal(
@@ -167,10 +143,7 @@ namespace Project.Traffic.Meso
                 }
 
                 // Gap NOT physically open -> record DeferredUnsafe (never force unsafe merge!)
-                c.PhysicalGapObserved = false;
-                c.LastRequesterResponse = MesoGoalResponse.DeferredUnsafe;
-                _commitmentStore[commitIdx] = c;
-                telemetry.DeferredUnsafeCount++;
+                _commitmentStore.RecordDeferredUnsafe(commitIdx, telemetry);
                 sink.RecordFeedback(new MesoGoalFeedback(
                     v, tripId, c.CoordinationId, ownerRegion,
                     changeKind, MesoGoalResponse.DeferredUnsafe, simTime, kin.Speed, false));
@@ -199,16 +172,16 @@ namespace Project.Traffic.Meso
                     }
 
                     // Helper left target lane; clear so another helper can be selected
-                    c.HelperVehicleId = -1;
-                    c.HelperTripId = 0u;
-                    c.HelperOwnerRegionId = -1;
-                    _commitmentStore[commitIdx] = c;
+                    _commitmentStore.ClearHelper(commitIdx, departed: false);
                 }
 
                 _gapCooperationPolicy.TrySelectCooperativeHelper(
-                    state, commitIdx, v, targetLaneIdx, projDist, kin.Speed, simTime, in options, ref telemetry, sink);
+                    state, commitIdx, v, targetLaneIdx, projDist, kin.Speed, simTime, in options, telemetry, sink);
             }
         }
+
+        private static float GetPriorityBoost(IReadOnlyList<MesoRegionPolicyOutput> outputs, int regionId) =>
+            (uint)regionId < (uint)outputs.Count ? outputs[regionId].PriorityBoost : 0f;
 
         private static bool TryFindNeededLaneChange(
             TrafficGraphData graph,

@@ -15,7 +15,6 @@ namespace Project.Traffic.Meso
     public sealed class MesoFlowTracker
     {
         private readonly TrafficGraphData _graph;
-        private readonly VoronoiRegionMap _regionMap;
         private readonly int _laneCount;
         private readonly int _junctionCount;
         private readonly int _movementCount;
@@ -25,11 +24,7 @@ namespace Project.Traffic.Meso
         private readonly float _stoppedSpeedThresholdMps;
 
         private readonly MovementFlowStats[] _movements;
-        private readonly Dictionary<MovementKey, int> _keyToTransition;
-        private readonly bool[] _laneIsDedicated;
-        private readonly bool[] _laneIsSingleExit;
-        private readonly int[][] _regionMovements;
-        private readonly int[][] _junctionMovements;
+        private readonly MesoFlowTopologyCache _topology;
 
         private readonly LaneQueueEstimator _queueEstimator;
         private readonly QueueTrendWindow _trendWindow;
@@ -50,7 +45,6 @@ namespace Project.Traffic.Meso
         public MesoFlowTracker(TrafficGraphData graph, VoronoiRegionMap regionMap = null, MesoFlowTrackerOptions options = default)
         {
             _graph = graph ?? throw new ArgumentNullException(nameof(graph));
-            _regionMap = regionMap;
 
             MesoFlowTrackerOptions cfg = options.DischargeWindowSec > 0f ? options : MesoFlowTrackerOptions.Default;
             _dischargeWindowSec = math.max(1.0f, cfg.DischargeWindowSec);
@@ -62,125 +56,11 @@ namespace Project.Traffic.Meso
             int crossingRingCap = math.max(16, cfg.CrossingRingCapacity);
             int trendRingCap = math.max(8, cfg.TrendRingCapacity);
 
-            if (!graph.IsCreated)
-            {
-                _laneCount = 0;
-                _junctionCount = 0;
-                _movementCount = 0;
-                _movements = Array.Empty<MovementFlowStats>();
-                _keyToTransition = new Dictionary<MovementKey, int>();
-                _laneIsDedicated = Array.Empty<bool>();
-                _laneIsSingleExit = Array.Empty<bool>();
-                _regionMovements = Array.Empty<int[]>();
-                _junctionMovements = Array.Empty<int[]>();
-                _queueEstimator = new LaneQueueEstimator(
-                    0, Array.Empty<int[]>(), _stoppedSpeedThresholdMps, maxQueueTraceDistanceMeters, maxQueueGapMeters);
-                _trendWindow = new QueueTrendWindow(
-                    0, 0, _trendWindowSec, trendSampleIntervalSec, crossingRingCap, trendRingCap);
-                return;
-            }
-
-            _laneCount = graph.Lanes.Length;
-            _junctionCount = graph.Junctions.Length;
-            _movementCount = graph.Transitions.Length;
-
-            _movements = new MovementFlowStats[_movementCount];
-            _keyToTransition = new Dictionary<MovementKey, int>(_movementCount);
-            _laneIsDedicated = new bool[_laneCount];
-            _laneIsSingleExit = new bool[_laneCount];
-
-            // Precompute lane dedicated vs shared classification
-            for (int l = 0; l < _laneCount; l++)
-            {
-                LaneData lane = graph.Lanes[l];
-                int tCount = lane.TransitionCount;
-                if (tCount <= 0)
-                {
-                    _laneIsDedicated[l] = false;
-                    _laneIsSingleExit[l] = false;
-                    continue;
-                }
-
-                _laneIsSingleExit[l] = tCount == 1;
-                byte firstTurn = graph.Transitions[lane.TransitionStart].TurnType;
-                bool sameTurnType = true;
-                int end = lane.TransitionStart + tCount;
-                for (int t = lane.TransitionStart + 1; t < end; t++)
-                {
-                    if (graph.Transitions[t].TurnType != firstTurn)
-                    {
-                        sameTurnType = false;
-                        break;
-                    }
-                }
-                _laneIsDedicated[l] = sameTurnType;
-            }
-
-            // Build reverse predecessor adjacency lists (same-layer) and movement groupings
-            var predLists = new List<int>[_laneCount];
-            for (int l = 0; l < _laneCount; l++)
-                predLists[l] = new List<int>(2);
-
-            int regionCount = _regionMap != null ? _regionMap.RegionCount : 0;
-            var regionMovLists = new List<int>[regionCount];
-            for (int r = 0; r < regionCount; r++)
-                regionMovLists[r] = new List<int>(8);
-
-            var juncMovLists = new List<int>[_junctionCount];
-            for (int j = 0; j < _junctionCount; j++)
-                juncMovLists[j] = new List<int>(8);
-
-            for (int t = 0; t < _movementCount; t++)
-            {
-                LaneTransition tr = graph.Transitions[t];
-                int from = tr.FromLaneIndex;
-                int to = tr.ToLaneIndex;
-                int jIdx = tr.JunctionIndex;
-
-                if (from >= 0 && from < _laneCount && to >= 0 && to < _laneCount)
-                {
-                    if (graph.Lanes[from].Layer == graph.Lanes[to].Layer && !predLists[to].Contains(from))
-                    {
-                        predLists[to].Add(from);
-                    }
-                }
-
-                int regionId = _regionMap != null ? _regionMap.GetOwnerRegionForJunction(jIdx) : -1;
-                var key = new MovementKey(jIdx, from, to, tr.TurnType);
-                _keyToTransition[key] = t;
-
-                bool dedicated = from >= 0 && from < _laneCount && _laneIsDedicated[from];
-                bool singleExit = from >= 0 && from < _laneCount && _laneIsSingleExit[from];
-
-                _movements[t] = new MovementFlowStats
-                {
-                    Key = key,
-                    TransitionIndex = t,
-                    RegionId = regionId,
-                    ApproachGroup = tr.ApproachGroup,
-                    IsDedicatedLane = dedicated,
-                    IsSingleExitLane = singleExit,
-                    IsSharedLaneQueue = !dedicated,
-                    SignalState = SignalColor.Green
-                };
-
-                if (regionId >= 0 && regionId < regionCount)
-                    regionMovLists[regionId].Add(t);
-                if (jIdx >= 0 && jIdx < _junctionCount)
-                    juncMovLists[jIdx].Add(t);
-            }
-
-            var predecessorLanes = new int[_laneCount][];
-            for (int l = 0; l < _laneCount; l++)
-                predecessorLanes[l] = predLists[l].ToArray();
-
-            _regionMovements = new int[regionCount][];
-            for (int r = 0; r < regionCount; r++)
-                _regionMovements[r] = regionMovLists[r].ToArray();
-
-            _junctionMovements = new int[_junctionCount][];
-            for (int j = 0; j < _junctionCount; j++)
-                _junctionMovements[j] = juncMovLists[j].ToArray();
+            _laneCount = graph.IsCreated ? graph.Lanes.Length : 0;
+            _junctionCount = graph.IsCreated ? graph.Junctions.Length : 0;
+            _movementCount = graph.IsCreated ? graph.Transitions.Length : 0;
+            _movements = graph.IsCreated ? new MovementFlowStats[_movementCount] : Array.Empty<MovementFlowStats>();
+            _topology = new MesoFlowTopologyCache(graph, regionMap, _movements, out int[][] predecessorLanes);
 
             _queueEstimator = new LaneQueueEstimator(
                 _laneCount, predecessorLanes, _stoppedSpeedThresholdMps, maxQueueTraceDistanceMeters, maxQueueGapMeters);
@@ -408,7 +288,7 @@ namespace Project.Traffic.Meso
 
         public bool TryGetMovementStats(MovementKey key, out MovementFlowStats stats)
         {
-            if (_keyToTransition.TryGetValue(key, out int idx))
+            if (_topology.TryGetTransition(key, out int idx))
             {
                 stats = _movements[idx];
                 return true;
@@ -435,19 +315,9 @@ namespace Project.Traffic.Meso
             return false;
         }
 
-        public bool IsLaneDedicated(int laneIndex)
-        {
-            if ((uint)laneIndex >= (uint)_laneIsDedicated.Length)
-                return false;
-            return _laneIsDedicated[laneIndex];
-        }
+        public bool IsLaneDedicated(int laneIndex) => _topology.IsLaneDedicated(laneIndex);
 
-        public bool IsLaneSingleExit(int laneIndex)
-        {
-            if ((uint)laneIndex >= (uint)_laneIsSingleExit.Length)
-                return false;
-            return _laneIsSingleExit[laneIndex];
-        }
+        public bool IsLaneSingleExit(int laneIndex) => _topology.IsLaneSingleExit(laneIndex);
 
         public float GetLaneQueueLengthMeters(int laneIndex) => _queueEstimator.GetLaneQueueLengthMeters(laneIndex);
         public int GetLaneQueueVehicleCount(int laneIndex) => _queueEstimator.GetLaneQueueVehicleCount(laneIndex);
@@ -460,10 +330,7 @@ namespace Project.Traffic.Meso
                 throw new ArgumentNullException(nameof(results));
 
             results.Clear();
-            if ((uint)regionId >= (uint)_regionMovements.Length)
-                return 0;
-
-            int[] indices = _regionMovements[regionId];
+            int[] indices = _topology.ForRegion(regionId);
             for (int i = 0; i < indices.Length; i++)
                 results.Add(_movements[indices[i]]);
             return indices.Length;
@@ -491,10 +358,7 @@ namespace Project.Traffic.Meso
                 throw new ArgumentNullException(nameof(results));
 
             results.Clear();
-            if ((uint)junctionIndex >= (uint)_junctionMovements.Length)
-                return 0;
-
-            int[] indices = _junctionMovements[junctionIndex];
+            int[] indices = _topology.ForJunction(junctionIndex);
             for (int i = 0; i < indices.Length; i++)
                 results.Add(_movements[indices[i]]);
             return indices.Length;
@@ -511,10 +375,9 @@ namespace Project.Traffic.Meso
         /// </summary>
         public int GetUniqueQueuedVehicleCountForRegion(int regionId)
         {
-            if ((uint)regionId >= (uint)_regionMovements.Length)
-                return 0;
-
-            return _queueEstimator.GetUniqueQueuedVehicleCount(_regionMovements[regionId], _movements);
+            int[] indices = _topology.ForRegion(regionId);
+            if (indices.Length == 0) return 0;
+            return _queueEstimator.GetUniqueQueuedVehicleCount(indices, _movements);
         }
 
         private void EnsureVehicleBuffers(int capacity)

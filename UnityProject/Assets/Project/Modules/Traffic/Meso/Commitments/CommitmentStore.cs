@@ -23,10 +23,95 @@ namespace Project.Traffic.Meso
         public int Count => _commitments.Count;
         public int RefusalCount => _refusals.Count;
 
-        public MesoCommitment this[int index]
+        public MesoCommitment this[int index] => _commitments[index];
+
+        public float AccumulateWait(int index, float dt)
         {
-            get => _commitments[index];
-            set => _commitments[index] = value;
+            MesoCommitment c = _commitments[index];
+            c.AccumulatedWaitSec += dt;
+            _commitments[index] = c;
+            return c.AccumulatedWaitSec;
+        }
+
+        public void UpdateProgress(int index, int targetLaneIndex, float priorityScore)
+        {
+            MesoCommitment c = _commitments[index];
+            c.TargetLaneIndex = targetLaneIndex;
+            c.PriorityScore = priorityScore;
+            _commitments[index] = c;
+        }
+
+        // Route compatibility and slot retirement close only the requester. Reaching the target
+        // lane and timeout also resolve the helper's response.
+        public bool TryComplete(int index, MesoStepTelemetryCollector telemetry, bool resolveHelper)
+        {
+            MesoCommitment c = _commitments[index];
+            if (!c.IsActive) return false;
+            c.Status = MesoCommitmentStatus.Completed;
+            c.LastRequesterResponse = MesoGoalResponse.Completed;
+            if (resolveHelper && c.HasHelper) c.LastHelperResponse = MesoGoalResponse.Completed;
+            _commitments[index] = c;
+            telemetry.RecordCompletedCommitment();
+            return true;
+        }
+
+        public void Expire(int index, MesoStepTelemetryCollector telemetry, bool resolveHelper)
+        {
+            MesoCommitment c = _commitments[index];
+            if (!c.IsActive) return;
+            c.Status = MesoCommitmentStatus.Expired;
+            c.LastRequesterResponse = MesoGoalResponse.Expired;
+            if (resolveHelper && c.HasHelper) c.LastHelperResponse = MesoGoalResponse.Expired;
+            _commitments[index] = c;
+            telemetry.RecordExpiredCommitment();
+        }
+
+        public void AssignHelper(int index, int vehicleId, uint tripId, int ownerRegionId)
+        {
+            MesoCommitment c = _commitments[index];
+            c.HelperVehicleId = vehicleId;
+            c.HelperTripId = tripId;
+            c.HelperOwnerRegionId = ownerRegionId;
+            c.LastHelperResponse = MesoGoalResponse.Accepted;
+            _commitments[index] = c;
+        }
+
+        public void ClearHelper(int index, bool departed)
+        {
+            MesoCommitment c = _commitments[index];
+            c.HelperVehicleId = -1;
+            c.HelperTripId = 0u;
+            c.HelperOwnerRegionId = -1;
+            if (departed) c.LastHelperResponse = MesoGoalResponse.Expired;
+            _commitments[index] = c;
+        }
+
+        public void RecordHelperRefusal(int index, in MesoRefusalKey key, MesoStepTelemetryCollector telemetry)
+        {
+            _refusals.Add(key);
+            telemetry.RecordRejectedUnwilling();
+            MesoCommitment c = _commitments[index];
+            c.LastHelperResponse = MesoGoalResponse.RejectedUnwilling;
+            _commitments[index] = c;
+        }
+
+        public void RecordDeferredUnsafe(int index, MesoStepTelemetryCollector telemetry)
+        {
+            MesoCommitment c = _commitments[index];
+            c.PhysicalGapObserved = false;
+            c.LastRequesterResponse = MesoGoalResponse.DeferredUnsafe;
+            _commitments[index] = c;
+            telemetry.RecordDeferredUnsafe();
+        }
+
+        public void RecordPhysicalGapObserved(int index, MesoStepTelemetryCollector telemetry)
+        {
+            MesoCommitment c = _commitments[index];
+            c.PhysicalGapObserved = true;
+            c.LastRequesterResponse = MesoGoalResponse.Accepted;
+            _commitments[index] = c;
+            if (_gapConfirmedCommitments.Add(c.CoordinationId))
+                telemetry.RecordPhysicalGapConfirm();
         }
 
         public void Reset()
@@ -111,16 +196,6 @@ namespace Project.Traffic.Meso
             return _refusals.Contains(key);
         }
 
-        public void AddRefusal(in MesoRefusalKey key)
-        {
-            _refusals.Add(key);
-        }
-
-        public bool TryMarkGapConfirmed(ulong coordinationId)
-        {
-            return _gapConfirmedCommitments.Add(coordinationId);
-        }
-
         public void IncrementGoalIssueCount(int vehicleId, uint tripId, MesoGoalKind kind)
         {
             var key = (vehicleId, tripId, kind);
@@ -183,7 +258,7 @@ namespace Project.Traffic.Meso
             int vehicleId,
             uint tripId,
             int newOwnerRegionId,
-            ref MesoTelemetrySnapshot telemetry)
+            MesoStepTelemetryCollector telemetry)
         {
             for (int i = 0; i < _commitments.Count; i++)
             {
@@ -212,7 +287,7 @@ namespace Project.Traffic.Meso
                 if (changed)
                 {
                     _commitments[i] = c;
-                    telemetry.CommitmentHandoffCount++;
+                    telemetry.RecordCommitmentHandoff();
                 }
             }
         }
@@ -221,7 +296,7 @@ namespace Project.Traffic.Meso
             int vehicleId,
             uint oldTripId,
             double simTime,
-            ref MesoTelemetrySnapshot telemetry,
+            MesoStepTelemetryCollector telemetry,
             IMesoGoalDispatchSink sink)
         {
             for (int i = 0; i < _commitments.Count; i++)
@@ -231,10 +306,7 @@ namespace Project.Traffic.Meso
 
                 if (c.RequesterVehicleId == vehicleId && c.RequesterTripId == oldTripId)
                 {
-                    c.Status = MesoCommitmentStatus.Expired;
-                    c.LastRequesterResponse = MesoGoalResponse.Expired;
-                    _commitments[i] = c;
-                    telemetry.ExpiredCommitmentCount++;
+                    Expire(i, telemetry, resolveHelper: false);
                     sink.RecordFeedback(new MesoGoalFeedback(
                         vehicleId, oldTripId, c.CoordinationId, c.RequesterOwnerRegionId,
                         MesoGoalKind.None, MesoGoalResponse.Expired, simTime, 0f, false));
@@ -242,11 +314,7 @@ namespace Project.Traffic.Meso
                 else if (c.HelperVehicleId == vehicleId && c.HelperTripId == oldTripId)
                 {
                     // Helper left/completed; release helper safely without canceling requester's commitment
-                    c.HelperVehicleId = -1;
-                    c.HelperTripId = 0u;
-                    c.HelperOwnerRegionId = -1;
-                    c.LastHelperResponse = MesoGoalResponse.Expired;
-                    _commitments[i] = c;
+                    ClearHelper(i, departed: true);
                 }
             }
         }

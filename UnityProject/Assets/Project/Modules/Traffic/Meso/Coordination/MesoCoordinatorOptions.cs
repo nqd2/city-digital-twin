@@ -67,6 +67,8 @@ namespace Project.Traffic.Meso
     internal interface IMesoGoalDispatchSink
     {
         void AssignGoal(in MesoGoal goal);
+        void ClearGoal(int vehicleIndex);
+        bool HasActiveGoal(int vehicleIndex);
         void RecordFeedback(in MesoGoalFeedback feedback);
     }
 }
