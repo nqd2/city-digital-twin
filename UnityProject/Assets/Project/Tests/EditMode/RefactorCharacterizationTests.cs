@@ -965,8 +965,9 @@ namespace Project.Tests.EditMode
                     BuildingCount = 0, WaterBodyCount = 0, LandAreaCount = 0, TreeCount = 0,
                     SourceHash = "<no-request>",
                     GraphLaneCount = 6, GraphTransitionCount = 3, LaneAdjacencyCount = 2,
-                    TopologyOrderHash = 0xDB7676DE4CAB20BAUL,
-                    ConflictMaskHash = 0x8151B7F8C96E36CCUL
+                    // S06 bug fix: dedicated left-turn bay (turn:lanes:forward="left|through;right") no longer tapers into straight exit lane.
+                    TopologyOrderHash = 0x64C83A19D60A21DFUL,
+                    ConflictMaskHash = 0x70F1C13E80BA1FA7UL
                 },
                 ["oneway_reverse"] = new TopologySnapshot
                 {
@@ -1033,11 +1034,12 @@ namespace Project.Tests.EditMode
                     InitialSpawnHash = 0x79225B6867D25024UL,
                     Checkpoints = new[]
                     {
-                        new TickCheckpointSnapshot { Tick = 1, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x2A03323464F56F71UL },
-                        new TickCheckpointSnapshot { Tick = 10, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x17604C8E6E4B2EC5UL },
-                        new TickCheckpointSnapshot { Tick = 30, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x2FC1B3F88C2F72B3UL },
-                        new TickCheckpointSnapshot { Tick = 60, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0xFCF2CA49F3B8EC7FUL },
-                        new TickCheckpointSnapshot { Tick = 120, ActiveCount = 48, CompletedTrips = 1, ReachableDestinations = 48, RngState = 0x0773A592u, TripCounter = 91u, StateChecksum = 0x2D8B944D2B908008UL }
+                        // S06 bug fix: SpatialHitboxGrid prevents non-overlapping parallel side-by-side stop-line deadlocks (RNG/trip/spawn order unchanged).
+                        new TickCheckpointSnapshot { Tick = 1, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x4C63DE209AB652FEUL },
+                        new TickCheckpointSnapshot { Tick = 10, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x575591A25B9090FFUL },
+                        new TickCheckpointSnapshot { Tick = 30, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0x848E1A6AA208A3A4UL },
+                        new TickCheckpointSnapshot { Tick = 60, ActiveCount = 48, CompletedTrips = 0, ReachableDestinations = 48, RngState = 0x99864527u, TripCounter = 89u, StateChecksum = 0xC0EC3A926435EC3BUL },
+                        new TickCheckpointSnapshot { Tick = 120, ActiveCount = 48, CompletedTrips = 1, ReachableDestinations = 48, RngState = 0x0773A592u, TripCounter = 91u, StateChecksum = 0xADBC349BBFF2494BUL }
                     }
                 },
                 ["simple_crossroad"] = new SimulationSnapshot

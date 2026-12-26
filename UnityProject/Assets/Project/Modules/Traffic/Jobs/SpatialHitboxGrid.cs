@@ -184,9 +184,10 @@ namespace Project.Traffic
 
                         // Project other vehicle OBB onto my forward/right axes to check my forward swept corridor
                         float fwdProj = math.dot(delta, f);
-                        if (fwdProj <= -0.15f) continue; // Strictly behind me
+                        if (fwdProj <= 0.20f) continue; // Strictly behind or level with my center (prevents side-by-side mutual deadlock)
 
-                        float c = math.abs(math.dot(f, other.FwdXZ));
+                        float alignDot = math.dot(f, other.FwdXZ);
+                        float c = math.abs(alignDot);
                         float s = math.abs(math.dot(r, other.FwdXZ));
                         float otherHalfAlongMyFwd = oHL * c + oHW * s;
                         float otherHalfAlongMyRight = oHW * c + oHL * s;
@@ -199,6 +200,11 @@ namespace Project.Traffic
                         // Compute exact bumper-to-box clearance along my forward axis
                         float bumperGap = fwdProj - myHL - otherHalfAlongMyFwd;
                         if (bumperGap > lookAhead)
+                            continue;
+
+                        // Non-overlapping parallel side-by-side neighbor (e.g. car + motorbike filtering into a junction):
+                        // its longitudinal footprint overlaps mine without physical OBB overlap, so it is beside me, not ahead of my bumper.
+                        if (bumperGap < -0.35f && alignDot > 0.65f)
                             continue;
 
                         // If nearly touching in front, apply tie-break so opposing noses don't freeze forever

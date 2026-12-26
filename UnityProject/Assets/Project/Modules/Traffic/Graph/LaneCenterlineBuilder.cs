@@ -216,6 +216,12 @@ namespace Project.Traffic
             if (centerCount < 2 || actualLength < 12.0f) return;
 
             var srcLane = mapDescriptor.Lanes[laneIdx];
+            // Never taper a dedicated turn-only lane (e.g., left-turn bay) into a straight-continuing segment.
+            if (srcLane.AllowedTurnMask != 0u &&
+                (srcLane.AllowedTurnMask & (1u << (int)TrafficTurnDirection.Straight)) == 0u)
+            {
+                return;
+            }
             float3 exitFwd = TrafficGeometryMath.NormalizeXZ(effExitFwd);
             float3 rightAxis = new float3(exitFwd.z, 0f, -exitFwd.x);
             var outList = junctionOutgoingList[downstreamJunc];
@@ -269,6 +275,40 @@ namespace Project.Traffic
             }
 
             if (bestTargetLane < 0 || continuingSegCount == 0) return;
+
+            int continuingIncomingCount = 0;
+            bool hasStationaryTurnBaySibling = false;
+            for (int l = 0; l < mapDescriptor.Lanes.Count; l++)
+            {
+                if (laneIsNonVehicular[l]) continue;
+                var sib = mapDescriptor.Lanes[l];
+                if (sib.ParentSegmentId != srcLane.ParentSegmentId || sib.TravelDirection != srcLane.TravelDirection)
+                    continue;
+
+                bool sibAllowsStraight = sib.AllowedTurnMask == 0u ||
+                                         (sib.AllowedTurnMask & (1u << (int)TrafficTurnDirection.Straight)) != 0u;
+                bool sibContinues = sibAllowsStraight;
+                if (sibContinues && sib.SuccessorLaneIds != null && sib.SuccessorLaneIds.Count > 0)
+                {
+                    sibContinues = false;
+                    for (int s = 0; s < sib.SuccessorLaneIds.Count; s++)
+                    {
+                        string succId = sib.SuccessorLaneIds[s];
+                        if (!string.IsNullOrEmpty(succId) && laneIdToIndex.TryGetValue(succId, out int sIdx) &&
+                            !laneIsNonVehicular[sIdx] && mapDescriptor.Lanes[sIdx].ParentSegmentId == continuingSegId)
+                        {
+                            sibContinues = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (sibContinues) continuingIncomingCount++;
+                else hasStationaryTurnBaySibling = true;
+            }
+
+            if (continuingIncomingCount <= continuingSegCount || hasStationaryTurnBaySibling)
+                return;
 
             float3 targetEntry = TrafficGeometryMath.ResolveEntryPosition(mapDescriptor.Lanes[bestTargetLane]);
             float latShift = math.dot(targetEntry - effExitPos, rightAxis);
