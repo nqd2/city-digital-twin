@@ -1,0 +1,237 @@
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace Project.Traffic
+{
+    /// <summary>
+    /// Cached reachable destination pools from an (originLane, vehicleTypeMask) pair.
+    /// Partitioned by cross-map distance (>= 80m) > different parent segment > any reachable.
+    /// </summary>
+    internal struct ReachableTargets
+    {
+        public int[] BoundaryExits;
+        public int[] DrivableLanes;
+    }
+
+    /// <summary>
+    /// Origin-destination reachability sampler and sub-lane chooser used by TrafficFleetSpawner.
+    /// Preserves exact RNG draw order across boundary-to-boundary and drivable sampling modes.
+    /// </summary>
+    internal sealed class TrafficOriginDestinationSampler
+    {
+        private readonly Dictionary<(int originLane, byte typeMask), ReachableTargets> _reachabilityCache =
+            new Dictionary<(int originLane, byte typeMask), ReachableTargets>();
+
+        public int PickOriginLaneWithClearance(
+            TrafficGraphData graph,
+            TrafficSimulationState state,
+            in TrafficConfig config,
+            ref Unity.Mathematics.Random rng,
+            out VehicleType vType,
+            out byte subLane)
+        {
+            vType = config.SampleVehicleType(ref rng);
+            VehicleSpec spec = VehicleSpec.Get(vType, config.Profile);
+            subLane = 0;
+
+            var corePool = graph.CoreDrivableLanes.Length > 0 ? graph.CoreDrivableLanes : graph.DrivableLanes;
+            bool strictBoundary = config.StrictBoundaryToBoundaryFlow && graph.BoundaryEntryLanes.Length > 0;
+            bool useBoundary = strictBoundary || (graph.BoundaryEntryLanes.Length > 0 && rng.NextFloat() < 0.45f);
+            int poolLen = useBoundary ? graph.BoundaryEntryLanes.Length : corePool.Length;
+            if (poolLen == 0) return -1;
+
+            int maxAttempts = strictBoundary ? math.max(12, poolLen) : 12;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                int laneIdx = useBoundary
+                    ? graph.BoundaryEntryLanes[rng.NextInt(0, poolLen)]
+                    : corePool[rng.NextInt(0, poolLen)];
+
+                LaneData lane = graph.Lanes[laneIdx];
+                if (lane.Length < spec.Length + 3.0f) continue;
+
+                if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(vType)) == 0)
+                {
+                    vType = VehicleType.Motorbike;
+                    spec = VehicleSpec.Get(vType, config.Profile);
+                }
+
+                // Require enough entry clearance so newly spawned vehicle never overlaps an existing queue
+                if (state.LaneStats[laneIdx].TailClearance >= spec.Length + 3.0f)
+                {
+                    subLane = SampleSubLane(in lane, in spec, in config, ref rng);
+                    return laneIdx;
+                }
+            }
+
+            return -1;
+        }
+
+        public int PickDestinationLane(
+            TrafficGraphData graph,
+            in TrafficConfig config,
+            ref Unity.Mathematics.Random rng,
+            int originLane,
+            VehicleType vehicleType = VehicleType.Motorbike)
+        {
+            ReachableTargets targets = GetReachableTargets(graph, originLane, vehicleType);
+
+            if (config.StrictBoundaryToBoundaryFlow && graph.BoundaryExitLanes.Length > 0)
+            {
+                if (targets.BoundaryExits.Length > 0)
+                {
+                    return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
+                }
+
+                // Fallback to unfiltered boundary reachability (in case vehicle mask blocks outer lanes)
+                if (vehicleType != VehicleType.Motorbike)
+                {
+                    ReachableTargets anyTargets = GetReachableTargets(graph, originLane, VehicleType.Motorbike);
+                    if (anyTargets.BoundaryExits.Length > 0)
+                    {
+                        return anyTargets.BoundaryExits[rng.NextInt(0, anyTargets.BoundaryExits.Length)];
+                    }
+                }
+
+                int exitCount = graph.BoundaryExitLanes.Length;
+                int fallback = graph.BoundaryExitLanes[rng.NextInt(0, exitCount)];
+                for (int attempt = 0; attempt < math.max(12, exitCount); attempt++)
+                {
+                    int cand = graph.BoundaryExitLanes[rng.NextInt(0, exitCount)];
+                    if (cand != originLane) return cand;
+                }
+                return fallback;
+            }
+
+            bool preferBoundaryExit = graph.BoundaryExitLanes.Length > 0 && rng.NextFloat() < 0.4f;
+            if (preferBoundaryExit && targets.BoundaryExits.Length > 0)
+            {
+                return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
+            }
+
+            if (targets.DrivableLanes.Length > 0)
+            {
+                return targets.DrivableLanes[rng.NextInt(0, targets.DrivableLanes.Length)];
+            }
+
+            if (targets.BoundaryExits.Length > 0)
+            {
+                return targets.BoundaryExits[rng.NextInt(0, targets.BoundaryExits.Length)];
+            }
+
+            return originLane;
+        }
+
+        public static byte SampleSubLane(in LaneData lane, in VehicleSpec spec, in TrafficConfig config, ref Unity.Mathematics.Random rng)
+        {
+            if (spec.CanUseSubLane == 0 || !lane.AllowsSubLane)
+                return 0;
+
+            int count = config.Profile == TrafficProfile.VietnamUrban
+                ? lane.SubLaneCount
+                : math.min(2, lane.SubLaneCount);
+
+            if (count >= 3)
+            {
+                // In Vietnam Urban, weight motorbikes naturally toward the curb/right sub-lane (20% left / 35% mid / 45% right)
+                float r = rng.NextFloat();
+                if (r < 0.20f) return 0;
+                if (r < 0.55f) return 1;
+                return 2;
+            }
+            if (count == 2)
+            {
+                return (byte)rng.NextInt(0, 2);
+            }
+            return 0;
+        }
+
+        public ReachableTargets GetReachableTargets(TrafficGraphData graph, int originLane, VehicleType vehicleType)
+        {
+            if (originLane < 0 || originLane >= graph.Lanes.Length)
+            {
+                return new ReachableTargets { BoundaryExits = Array.Empty<int>(), DrivableLanes = Array.Empty<int>() };
+            }
+
+            byte typeMask = (byte)VehicleSpec.ToMask(vehicleType);
+            var key = (originLane, typeMask);
+            if (_reachabilityCache.TryGetValue(key, out ReachableTargets cached))
+                return cached;
+
+            var exitSet = new HashSet<int>();
+            for (int i = 0; i < graph.BoundaryExitLanes.Length; i++)
+            {
+                exitSet.Add(graph.BoundaryExitLanes[i]);
+            }
+
+            long originSeg = graph.Lanes[originLane].ParentSegmentId;
+            float3 originEntryPos = graph.Lanes[originLane].EntryPosition;
+            const float minCrossMapDistSq = 80f * 80f;
+            var visited = new HashSet<int> { originLane };
+            var queue = new Queue<int>();
+            queue.Enqueue(originLane);
+
+            var distantExits = new List<int>();
+            var preferredExits = new List<int>();
+            var anyExits = new List<int>();
+            var distantDrivable = new List<int>();
+            var preferredDrivable = new List<int>();
+            var anyDrivable = new List<int>();
+
+            while (queue.Count > 0)
+            {
+                int cur = queue.Dequeue();
+                LaneData curLane = graph.Lanes[cur];
+
+                if (cur != originLane)
+                {
+                    bool isExit = exitSet.Contains(cur);
+                    bool isDrivable = (curLane.Flags & (byte)LaneFlags.DeadEndTrap) == 0 && curLane.Length >= 3.0f;
+                    bool diffSeg = curLane.ParentSegmentId != originSeg;
+                    float dx = curLane.ExitPosition.x - originEntryPos.x;
+                    float dz = curLane.ExitPosition.z - originEntryPos.z;
+                    bool isDistant = diffSeg && (dx * dx + dz * dz >= minCrossMapDistSq);
+
+                    if (isExit)
+                    {
+                        anyExits.Add(cur);
+                        if (diffSeg) preferredExits.Add(cur);
+                        if (isDistant) distantExits.Add(cur);
+                    }
+                    if (isDrivable)
+                    {
+                        anyDrivable.Add(cur);
+                        if (diffSeg) preferredDrivable.Add(cur);
+                        if (isDistant) distantDrivable.Add(cur);
+                    }
+                }
+
+                // Traverse outgoing directed transitions respecting vehicle mask (matches TrafficPathfinder graph!)
+                int trEnd = curLane.TransitionStart + curLane.TransitionCount;
+                for (int t = curLane.TransitionStart; t < trEnd; t++)
+                {
+                    int next = graph.Transitions[t].ToLaneIndex;
+                    if (next < 0 || next >= graph.Lanes.Length) continue;
+                    if ((graph.Lanes[next].AllowedVehicleMask & typeMask) == 0) continue;
+                    if (visited.Add(next))
+                    {
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+
+            var result = new ReachableTargets
+            {
+                BoundaryExits = distantExits.Count > 0
+                    ? distantExits.ToArray()
+                    : (preferredExits.Count > 0 ? preferredExits.ToArray() : anyExits.ToArray()),
+                DrivableLanes = distantDrivable.Count > 0
+                    ? distantDrivable.ToArray()
+                    : (preferredDrivable.Count > 0 ? preferredDrivable.ToArray() : anyDrivable.ToArray())
+            };
+            _reachabilityCache[key] = result;
+            return result;
+        }
+    }
+}
