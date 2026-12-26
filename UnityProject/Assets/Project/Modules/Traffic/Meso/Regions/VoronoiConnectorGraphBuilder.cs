@@ -67,7 +67,8 @@ namespace Project.Traffic.Meso
                     // Enforce grade separation: never link junctions across different layers.
                     if (ju.Layer == jd.Layer && lane.Layer == ju.Layer)
                     {
-                        float weight = math.max(0.01f, lane.Length);
+                        ComputeEndpointSetbacks(graph, in lane, u, d, out float headOffset, out float tailOffset);
+                        float weight = math.max(0.01f, headOffset + lane.Length + tailOffset);
                         adj[u].Add(new UndirectedEdge(d, weight));
                         adj[d].Add(new UndirectedEdge(u, weight));
 
@@ -151,6 +152,37 @@ namespace Project.Traffic.Meso
             }
 
             return (adj, juncIncidentSegments, clusters);
+        }
+
+        /// <summary>
+        /// Projects longitudinal setback distances along the lane entry/exit axes between junction centers
+        /// and trimmed lane endpoints, excluding lateral lane rank offsets.
+        /// </summary>
+        internal static void ComputeEndpointSetbacks(
+            TrafficGraphData graph,
+            in LaneData lane,
+            int u,
+            int d,
+            out float headOffset,
+            out float tailOffset)
+        {
+            headOffset = 0f;
+            tailOffset = 0f;
+            int juncCount = graph.Junctions.Length;
+
+            if (u >= 0 && u < juncCount)
+            {
+                float2 delta = lane.EntryPosition.xz - graph.Junctions[u].Position.xz;
+                float2 fwd = math.normalizesafe(lane.EntryForward.xz, float2.zero);
+                headOffset = math.clamp(math.dot(delta, fwd), 0f, 20f);
+            }
+
+            if (d >= 0 && d < juncCount)
+            {
+                float2 delta = graph.Junctions[d].Position.xz - lane.ExitPosition.xz;
+                float2 fwd = math.normalizesafe(lane.ExitForward.xz, float2.zero);
+                tailOffset = math.clamp(math.dot(delta, fwd), 0f, 20f);
+            }
         }
 
         private static void TryMergeCandidate(

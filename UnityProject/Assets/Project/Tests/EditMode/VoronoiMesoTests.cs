@@ -142,21 +142,141 @@ namespace Project.Tests.EditMode
             for (int i = 0; i < corridor.CorridorABLaneIds.Count; i++)
             {
                 int laneIdx = FindLaneIndex(corridor.Map, corridor.CorridorABLaneIds[i]);
+                LaneData lane = graph.Lanes[laneIdx];
                 LaneVoronoiPartition part = regionMap.GetLanePartition(laneIdx);
 
                 Assert.IsTrue(part.IsSplit, $"200m one-way lane {corridor.CorridorABLaneIds[i]} must be split.");
                 Assert.AreEqual(regA, part.UpstreamRegionId);
                 Assert.AreEqual(regB, part.DownstreamRegionId);
-                Assert.AreEqual(200f, part.LaneLength, 0.25f);
-                Assert.AreEqual(100f, part.SplitDistance, 0.5f,
-                    "Direct 200m one-way A->B road must split at 100m midpoint (not 0m or 200m).");
+                Assert.AreEqual(lane.Length, part.LaneLength, 0.01f);
+                Assert.Greater(part.LaneLength, 180f, "Cross-arm setback trimming should keep >180m drivable on a 200m corridor.");
+                Assert.LessOrEqual(part.LaneLength, 200.25f);
+                Assert.AreEqual(part.LaneLength * 0.5f, part.SplitDistance, 0.25f,
+                    "Symmetric cross-arm setback must keep SplitDistance at the exact lane midpoint.");
+
+                // Verify the split maps to the exact 100m geometric midpoint between Junction A (x=0) and Junction B (x=200)
+                TrafficGraphQueries.EvaluatePolyline(
+                    graph.LaneCenterlinePoints,
+                    graph.LaneCenterlineCumDist,
+                    lane.CenterlineStart,
+                    lane.CenterlineCount,
+                    part.SplitDistance,
+                    lane.EntryPosition,
+                    lane.EntryForward,
+                    out float3 splitWorldPos,
+                    out _);
+                Assert.AreEqual(100f, splitWorldPos.x, 0.25f,
+                    "Direct 200m one-way A->B road must split at world x=100m midpoint (accounting for junction setback).");
+                Assert.AreEqual(100f, regionMap.GetDistanceToOwnerRegion(laneIdx, part.SplitDistance), 0.5f,
+                    "Distance to owning region center at bisector must equal half the 200m junction-to-junction road distance.");
 
                 Assert.AreEqual(regA, regionMap.GetOwnerRegion(laneIdx, 0f));
-                Assert.AreEqual(regA, regionMap.GetOwnerRegion(laneIdx, 50f));
-                Assert.AreEqual(regA, regionMap.GetOwnerRegion(laneIdx, 99.4f));
-                Assert.AreEqual(regB, regionMap.GetOwnerRegion(laneIdx, 100.6f));
-                Assert.AreEqual(regB, regionMap.GetOwnerRegion(laneIdx, 200f));
+                Assert.AreEqual(regA, regionMap.GetOwnerRegion(laneIdx, part.SplitDistance * 0.5f));
+                Assert.AreEqual(regA, regionMap.GetOwnerRegion(laneIdx, part.SplitDistance - 0.6f));
+                Assert.AreEqual(regB, regionMap.GetOwnerRegion(laneIdx, part.SplitDistance + 0.6f));
+                Assert.AreEqual(regB, regionMap.GetOwnerRegion(laneIdx, part.LaneLength));
             }
+        }
+
+        [Test]
+        public void VoronoiMidpointSplit_Direct200mOneWayRoad_NoCrossArms_PreservesExact200mAnd100mSplit()
+        {
+            var opts = TwoJunctionCorridorOptions.DedicatedBay(corridorLengthMeters: 200f);
+            opts.IncludeCrossArms = false;
+            opts.JunctionMarginMeters = 0f;
+            TwoJunctionCorridorResult corridor = TwoJunctionCorridorBuilder.BuildWithMetadata(opts);
+
+            using var graph = TrafficGraphBuilder.Build(corridor.Map, Allocator.Temp);
+            VoronoiRegionMap regionMap = VoronoiRegionBuilder.Build(graph, VoronoiBuilderOptions.Default);
+
+            int jA = FindJunctionIndex(corridor.Map, corridor.JunctionAId);
+            int jB = FindJunctionIndex(corridor.Map, corridor.JunctionBId);
+            int regA = regionMap.GetClusterRegionForJunction(jA);
+            int regB = regionMap.GetClusterRegionForJunction(jB);
+
+            Assert.AreEqual(2, regionMap.RegionCount);
+            Assert.AreNotEqual(regA, regB);
+
+            // Without cross arms, Junction A has no perpendicular setback while Junction B only has the b_north left-turn exit.
+            // Both lanes must still split at exact world x=100m midpoint!
+            for (int i = 0; i < corridor.CorridorABLaneIds.Count; i++)
+            {
+                int laneIdx = FindLaneIndex(corridor.Map, corridor.CorridorABLaneIds[i]);
+                LaneData lane = graph.Lanes[laneIdx];
+                LaneVoronoiPartition part = regionMap.GetLanePartition(laneIdx);
+
+                Assert.IsTrue(part.IsSplit);
+                Assert.AreEqual(regA, part.UpstreamRegionId);
+                Assert.AreEqual(regB, part.DownstreamRegionId);
+
+                TrafficGraphQueries.EvaluatePolyline(
+                    graph.LaneCenterlinePoints,
+                    graph.LaneCenterlineCumDist,
+                    lane.CenterlineStart,
+                    lane.CenterlineCount,
+                    part.SplitDistance,
+                    lane.EntryPosition,
+                    lane.EntryForward,
+                    out float3 splitWorldPos,
+                    out _);
+                Assert.AreEqual(100f, splitWorldPos.x, 0.25f,
+                    "Asymmetric setback (A untrimmed, B trimmed by b_north) must still bisect at world x=100m midpoint.");
+            }
+        }
+
+        [Test]
+        public void VoronoiMidpointSplit_AsymmetricCrossStreetSetbacks_BisectsAtTrueGeometricMidpoint()
+        {
+            var builder = new TrafficMapBuilder();
+            var jA = builder.AddJunction(1UL, new Vector3(0f, 0f, 0f), TrafficControlKind.TrafficSignal, 40f);
+            var jB = builder.AddJunction(2UL, new Vector3(200f, 0f, 0f), TrafficControlKind.TrafficSignal, 40f);
+
+            // Wide 3+3 cross boulevard at A (large setback) vs narrow 1+1 cross street at B (small setback)
+            builder.AddRoadSegment(new Vector3(0f, 0f, -80f), new Vector3(0f, 0f, 0f), 3, 3, out var aSIn, out var aSOut, 3.5f, 14f, idPrefix: "aS");
+            builder.AddRoadSegment(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 80f), 3, 3, out var aNOut, out var aNIn, 3.5f, 14f, idPrefix: "aN");
+            for (int l = 0; l < 3; l++)
+            {
+                builder.ConnectLanes(jA, aSIn[l], aNOut[l], TrafficTurnDirection.Straight);
+                builder.ConnectLanes(jA, aNIn[l], aSOut[l], TrafficTurnDirection.Straight);
+            }
+
+            builder.AddRoadSegment(new Vector3(200f, 0f, -80f), new Vector3(200f, 0f, 0f), 1, 1, out var bSIn, out var bSOut, 3.5f, 14f, idPrefix: "bS");
+            builder.AddRoadSegment(new Vector3(200f, 0f, 0f), new Vector3(200f, 0f, 80f), 1, 1, out var bNOut, out var bNIn, 3.5f, 14f, idPrefix: "bN");
+            builder.ConnectLanes(jB, bSIn[0], bNOut[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(jB, bNIn[0], bSOut[0], TrafficTurnDirection.Straight);
+
+            builder.AddRoadSegment(new Vector3(-80f, 0f, 0f), new Vector3(0f, 0f, 0f), 1, 0, out var wIn, out _, 3.5f, 14f, idPrefix: "w");
+            builder.AddRoadSegment(new Vector3(0f, 0f, 0f), new Vector3(200f, 0f, 0f), 1, 0, out var ab, out _, 3.5f, 14f, idPrefix: "ab");
+            builder.AddRoadSegment(new Vector3(200f, 0f, 0f), new Vector3(280f, 0f, 0f), 1, 0, out var eOut, out _, 3.5f, 14f, idPrefix: "e");
+            builder.ConnectLanes(jA, wIn[0], ab[0], TrafficTurnDirection.Straight);
+            builder.ConnectLanes(jB, ab[0], eOut[0], TrafficTurnDirection.Straight);
+
+            TrafficMapDescriptor map = builder.Build();
+            using var graph = TrafficGraphBuilder.Build(map, Allocator.Temp);
+            VoronoiRegionMap regionMap = VoronoiRegionBuilder.Build(graph, VoronoiBuilderOptions.Default);
+
+            int laneIdx = FindLaneIndex(map, ab[0]);
+            LaneData lane = graph.Lanes[laneIdx];
+            LaneVoronoiPartition part = regionMap.GetLanePartition(laneIdx);
+
+            Assert.IsTrue(part.IsSplit);
+            Assert.Greater(lane.EntryPosition.x, 200f - lane.ExitPosition.x + 2f,
+                "Expected noticeably larger head setback at wide Junction A than tail setback at narrow Junction B.");
+            Assert.Less(part.SplitDistance, part.LaneLength * 0.5f - 1f,
+                "Asymmetric setbacks must shift SplitDistance along the trimmed lane toward the larger-setback end.");
+
+            TrafficGraphQueries.EvaluatePolyline(
+                graph.LaneCenterlinePoints,
+                graph.LaneCenterlineCumDist,
+                lane.CenterlineStart,
+                lane.CenterlineCount,
+                part.SplitDistance,
+                lane.EntryPosition,
+                lane.EntryForward,
+                out float3 splitWorldPos,
+                out _);
+            Assert.AreEqual(100f, splitWorldPos.x, 0.35f,
+                "World-space Voronoi bisector must stay at x=100m midpoint despite asymmetric cross-street setbacks.");
         }
 
         #endregion

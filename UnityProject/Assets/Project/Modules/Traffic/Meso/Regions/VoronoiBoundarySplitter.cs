@@ -55,10 +55,13 @@ namespace Project.Traffic.Meso
                     continue;
                 }
 
+                VoronoiConnectorGraphBuilder.ComputeEndpointSetbacks(
+                    graph, in lane, hasU ? u : -1, hasD ? d : -1, out float headOffset, out float tailOffset);
+
                 if (hasU && !hasD)
                 {
                     int rU = junctionOwner[u];
-                    float dU = junctionDist[u];
+                    float dU = junctionDist[u] + headOffset;
                     lanePartitions[l] = new LaneVoronoiPartition(
                         l, rU, rU, len, len, dU, dU + len, false);
                     continue;
@@ -67,7 +70,7 @@ namespace Project.Traffic.Meso
                 if (!hasU && hasD)
                 {
                     int rD = junctionOwner[d];
-                    float dD = junctionDist[d];
+                    float dD = junctionDist[d] + tailOffset;
                     lanePartitions[l] = new LaneVoronoiPartition(
                         l, rD, rD, 0f, len, dD + len, dD, false);
                     continue;
@@ -76,8 +79,8 @@ namespace Project.Traffic.Meso
                 // Both upstream and downstream ends are connected to Voronoi regions.
                 int upRegion = junctionOwner[u];
                 int downRegion = junctionOwner[d];
-                float upDist = junctionDist[u];
-                float downDist = junctionDist[d];
+                float upDist = junctionDist[u] + headOffset;
+                float downDist = junctionDist[d] + tailOffset;
 
                 if (upRegion == downRegion)
                 {
@@ -86,8 +89,8 @@ namespace Project.Traffic.Meso
                     continue;
                 }
 
-                // Exact Voronoi bisector along undirected road length:
-                //   upDist + s = downDist + (len - s)  =>  s = 0.5 * (len + downDist - upDist)
+                // Exact Voronoi bisector along undirected road length including junction setback offsets:
+                //   (upDist + s) = (downDist + len - s)  =>  s = 0.5 * (len + downDist - upDist)
                 float split = 0.5f * (len + downDist - upDist);
 
                 // Register adjacency between distinct connected regions.
