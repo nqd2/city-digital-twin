@@ -1,4 +1,5 @@
 using Project.Geometry.Core.Common;
+using Project.Geometry.Unity.Resources;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -52,26 +53,38 @@ namespace Project.Geometry.Unity
             Material material,
             bool addCollider = false,
             bool castShadows = true,
-            bool receiveShadows = true)
+            bool receiveShadows = true,
+            GeometryResourceOwner owner = null)
         {
             Mesh mesh = BuildMesh(blueprint);
             if (mesh == null) return null;
+
+            owner?.RegisterOwnedMesh(mesh);
 
             var go = new GameObject(objectName);
             if (parent != null) go.transform.SetParent(parent, false);
 
             var mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
-
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = material;
             mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
             mr.receiveShadows = receiveShadows;
 
-            if (addCollider)
+            if (owner != null && material != null)
             {
-                var col = go.AddComponent<MeshCollider>();
-                col.sharedMesh = mesh;
+                owner.RegisterSharedMaterialIfUntracked(material);
+            }
+
+            MeshCollider col = addCollider ? go.AddComponent<MeshCollider>() : null;
+
+            if (owner != null)
+            {
+                owner.AttachMesh(mf, col, mesh, ownsMesh: true);
+            }
+            else
+            {
+                mf.sharedMesh = mesh;
+                if (col != null) col.sharedMesh = mesh;
             }
 
             return go;
@@ -84,26 +97,44 @@ namespace Project.Geometry.Unity
             Material[] materials,
             bool addCollider = false,
             bool castShadows = true,
-            bool receiveShadows = true)
+            bool receiveShadows = true,
+            GeometryResourceOwner owner = null)
         {
             Mesh mesh = BuildMesh(blueprint);
             if (mesh == null) return null;
+
+            owner?.RegisterOwnedMesh(mesh);
 
             var go = new GameObject(objectName);
             if (parent != null) go.transform.SetParent(parent, false);
 
             var mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
-
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterials = materials;
             mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
             mr.receiveShadows = receiveShadows;
 
-            if (addCollider)
+            if (owner != null && materials != null)
             {
-                var col = go.AddComponent<MeshCollider>();
-                col.sharedMesh = mesh;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    if (materials[i] != null)
+                    {
+                        owner.RegisterSharedMaterialIfUntracked(materials[i]);
+                    }
+                }
+            }
+
+            MeshCollider col = addCollider ? go.AddComponent<MeshCollider>() : null;
+
+            if (owner != null)
+            {
+                owner.AttachMesh(mf, col, mesh, ownsMesh: true);
+            }
+            else
+            {
+                mf.sharedMesh = mesh;
+                if (col != null) col.sharedMesh = mesh;
             }
 
             return go;

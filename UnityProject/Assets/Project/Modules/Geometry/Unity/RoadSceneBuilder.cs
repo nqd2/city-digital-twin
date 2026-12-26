@@ -4,6 +4,7 @@ using Project.Geometry.Core.Common;
 using Project.Geometry.Core.Roads;
 using Project.Geometry.Core.Sidewalks;
 using Project.Geometry.Unity.Materials;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
 using Project.RoadNetwork.Unity;
 using UnityEngine;
@@ -72,7 +73,7 @@ namespace Project.Geometry.Unity
 
         private static Material LoadCompatibleResourceMat(string resourceName, bool isUrp, Color fallbackColor)
         {
-            var mat = Resources.Load<Material>(resourceName);
+            var mat = UnityEngine.Resources.Load<Material>(resourceName);
             if (mat != null)
             {
                 if (!isUrp || (mat.shader != null && !mat.shader.name.Equals("Standard", StringComparison.OrdinalIgnoreCase)))
@@ -90,25 +91,7 @@ namespace Project.Geometry.Unity
             if (root == null) root = GameObject.Find(DefaultRootName);
             if (root == null) return;
 
-            var meshFilters = root.GetComponentsInChildren<MeshFilter>(true);
-            foreach (var mf in meshFilters)
-            {
-                if (mf != null && mf.sharedMesh != null && (isPersistentAsset == null || !isPersistentAsset(mf.sharedMesh)))
-                {
-                    DestroySafe(mf.sharedMesh);
-                }
-            }
-
-            var colliders = root.GetComponentsInChildren<MeshCollider>(true);
-            foreach (var col in colliders)
-            {
-                if (col != null && col.sharedMesh != null && (isPersistentAsset == null || !isPersistentAsset(col.sharedMesh)))
-                {
-                    DestroySafe(col.sharedMesh);
-                }
-            }
-
-            DestroySafe(root);
+            GeometryResourceOwner.ClearHierarchy(root, isPersistentAsset);
         }
 
         private static void DestroySafe(UnityEngine.Object obj)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Project.Geometry.Core.Buildings;
 using Project.Geometry.Unity.Materials;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -38,11 +39,58 @@ namespace Project.Geometry.Unity
             return UnityEngine.Object.Instantiate(prefab, parent);
         }
 
-        public GameObject Build(RoadNetworkData data, Transform parent, float baseElevationY, bool hasSidewalks)
+        public GameObject Build(
+            RoadNetworkData data,
+            Transform parent,
+            float baseElevationY,
+            bool hasSidewalks,
+            GeometryResourceOwner owner = null)
         {
             if (data?.Segments == null || data.Segments.Count == 0 || parent == null || _variantCatalog == null || _prefabProvider == null)
                 return null;
 
+            var refs = new BuildingSceneReferences();
+            return BuildCore(data, parent, baseElevationY, hasSidewalks, owner, refs);
+        }
+
+        public IBuildingGeometryInstance BuildInstance(
+            RoadNetworkData data,
+            float baseElevationY,
+            bool hasSidewalks,
+            Transform parent = null,
+            Func<UnityEngine.Object, bool> isPersistentAsset = null)
+        {
+            if (data?.Segments == null || data.Segments.Count == 0 || _variantCatalog == null || _prefabProvider == null)
+                return null;
+
+            var owner = new GeometryResourceOwner(isPersistentAsset);
+            try
+            {
+                var refs = new BuildingSceneReferences();
+                GameObject infillRoot = BuildCore(data, parent, baseElevationY, hasSidewalks, owner, refs);
+                if (infillRoot == null)
+                {
+                    owner.Dispose();
+                    return null;
+                }
+                owner.SetRoot(infillRoot);
+                return new BuildingGeometryInstance(infillRoot, refs, owner);
+            }
+            catch
+            {
+                owner.Dispose();
+                throw;
+            }
+        }
+
+        private GameObject BuildCore(
+            RoadNetworkData data,
+            Transform parent,
+            float baseElevationY,
+            bool hasSidewalks,
+            GeometryResourceOwner owner,
+            BuildingSceneReferences refs)
+        {
             var allSpecs = _variantCatalog.GetBuildingVariants();
             if (allSpecs == null || allSpecs.Count == 0) return null;
 
@@ -53,23 +101,27 @@ namespace Project.Geometry.Unity
             if (midTubeSpecs.Count == 0) midTubeSpecs = tubeSpecs;
 
             var infillRoot = new GameObject("StreetBuildings");
-            infillRoot.transform.SetParent(parent, false);
+            if (parent != null) infillRoot.transform.SetParent(parent, false);
+            owner?.TrackOwnedGameObject(infillRoot);
+            refs.Root = infillRoot;
 
             var plan = StreetLotPlanner.Plan(data, hasSidewalks, EnableServiceAlleyInfill, EnableInteriorBlockInfill);
             PocketGreenSpots = new List<Vector3>(plan.PocketGreenSpots);
+            refs.SetPocketGreenSpots(PocketGreenSpots);
 
             for (int r = 0; r < plan.RoadsideRows.Count; r++)
             {
-                InstantiateRow(plan.RoadsideRows[r], tubeSpecs, infillRoot.transform, baseElevationY);
+                InstantiateRow(plan.RoadsideRows[r], tubeSpecs, infillRoot.transform, baseElevationY, owner, refs);
             }
 
             if (plan.InteriorRows.Count > 0)
             {
                 var interiorGroup = new GameObject("InteriorBlockBuildings");
                 interiorGroup.transform.SetParent(infillRoot.transform, false);
+                refs.InteriorBlockGroup = interiorGroup.transform;
                 for (int r = 0; r < plan.InteriorRows.Count; r++)
                 {
-                    InstantiateRow(plan.InteriorRows[r], midTubeSpecs, interiorGroup.transform, baseElevationY);
+                    InstantiateRow(plan.InteriorRows[r], midTubeSpecs, interiorGroup.transform, baseElevationY, owner, refs);
                 }
             }
 
@@ -80,7 +132,9 @@ namespace Project.Geometry.Unity
             PlannedLotRow row,
             List<BuildingVariantSpec> specs,
             Transform parent,
-            float baseElevationY)
+            float baseElevationY,
+            GeometryResourceOwner owner,
+            BuildingSceneReferences refs)
         {
             if (row?.Lots == null || row.Lots.Count == 0) return;
 
@@ -122,6 +176,10 @@ namespace Project.Geometry.Unity
                     targetW / Mathf.Max(pick.variant.Frontage, 0.1f),
                     1.0f,
                     depthScale);
+
+                // Prefab meshes and materials are Shared/Persistent assets, never Owned by the scene instance.
+                owner?.RegisterSharedHierarchyAssets(go);
+                refs.AddBuildingObject(go);
             }
         }
     }

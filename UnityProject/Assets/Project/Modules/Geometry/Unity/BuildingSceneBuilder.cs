@@ -4,6 +4,7 @@ using System.Linq;
 using Project.Geometry.Core.Buildings;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Unity.Materials;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -13,8 +14,18 @@ namespace Project.Geometry.Unity
     /// Runtime Unity scene builder for hybrid tube-house prefabs, procedural tower/trim-sheet buildings,
     /// and legacy solid-color buildings (zero UnityEditor dependencies).
     /// </summary>
-    public sealed class BuildingSceneBuilder
+    public sealed class BuildingSceneBuilder : IDisposable
     {
+        private sealed class LegacyMaterialSet
+        {
+            public Material[] WallMaterials;
+            public Material GreyMat;
+            public Material RoofMat;
+        }
+
+        private static readonly int[] ColorWeights = { 7, 5, 1, 7, 1, 1, 3, 10 };
+        private const int TotalWeight = 35;
+
         private readonly IBuildingMaterialProvider _materials;
         private readonly IBuildingVariantCatalog _variantCatalog;
         private readonly IBuildingVariantMeshProvider _variantMeshProvider;
@@ -27,11 +38,8 @@ namespace Project.Geometry.Unity
         public float BaseElevationY = 0.0f;
         public IReadOnlyList<CanonicalRoadSegment> RoadSegments { get; set; }
 
-        private Material[] _wallMaterials;
-        private int[] _colorWeights;
-        private int _totalWeight;
-        private Material _greyMat;
-        private Material _roofMat;
+        private GeometryResourceOwner _builderFallbackOwner;
+        private LegacyMaterialSet _defaultLegacyMaterials;
         private Material _facadeKitMat;
 
         public BuildingSceneBuilder(
@@ -46,39 +54,70 @@ namespace Project.Geometry.Unity
             _variantMeshProvider = variantMeshProvider;
             _triangulator = triangulator ?? EarClippingTriangulator2D.Instance;
             _legacyMaterialResolver = legacyMaterialResolver;
-            InitializeMaterials();
         }
 
-        private void InitializeMaterials()
+        public void Dispose()
         {
-            _colorWeights = new[] { 7, 5, 1, 7, 1, 1, 3, 10 };
-            _totalWeight = 35;
-
-            var beigeMat = LoadLegacyMaterial("Beige", new Color(0.85f, 0.82f, 0.75f));
-            var brownMat = LoadLegacyMaterial("Brown", new Color(0.55f, 0.42f, 0.32f));
-            var creamMat = LoadLegacyMaterial("Cream", new Color(0.95f, 0.92f, 0.85f));
-            _greyMat = LoadLegacyMaterial("Grey", new Color(0.60f, 0.60f, 0.65f));
-            var peachMat = LoadLegacyMaterial("Peach", new Color(0.93f, 0.78f, 0.70f));
-            var pinkMat = LoadLegacyMaterial("Pink", new Color(0.90f, 0.75f, 0.75f));
-            var redMat = LoadLegacyMaterial("Red", new Color(0.75f, 0.35f, 0.30f));
-            var whiteMat = LoadLegacyMaterial("White Wall", new Color(0.92f, 0.92f, 0.92f));
-
-            _wallMaterials = new[] { beigeMat, brownMat, creamMat, _greyMat, peachMat, pinkMat, redMat, whiteMat };
-            _roofMat = LoadLegacyMaterial("Roof", new Color(0.40f, 0.25f, 0.20f));
+            _builderFallbackOwner?.Dispose();
+            _builderFallbackOwner = null;
+            _defaultLegacyMaterials = null;
         }
 
-        private Material GetKitMaterial()
+        private LegacyMaterialSet GetOrCreateLegacyMaterials(GeometryResourceOwner instanceOwner, ref LegacyMaterialSet instanceSet)
+        {
+            if (instanceOwner != null)
+            {
+                if (instanceSet == null)
+                {
+                    instanceSet = CreateLegacyMaterialSet(instanceOwner);
+                }
+                return instanceSet;
+            }
+
+            if (_defaultLegacyMaterials == null)
+            {
+                _builderFallbackOwner = new GeometryResourceOwner();
+                _defaultLegacyMaterials = CreateLegacyMaterialSet(_builderFallbackOwner);
+            }
+            return _defaultLegacyMaterials;
+        }
+
+        private LegacyMaterialSet CreateLegacyMaterialSet(GeometryResourceOwner owner)
+        {
+            var beigeMat = LoadLegacyMaterial("Beige", new Color(0.85f, 0.82f, 0.75f), owner);
+            var brownMat = LoadLegacyMaterial("Brown", new Color(0.55f, 0.42f, 0.32f), owner);
+            var creamMat = LoadLegacyMaterial("Cream", new Color(0.95f, 0.92f, 0.85f), owner);
+            var greyMat = LoadLegacyMaterial("Grey", new Color(0.60f, 0.60f, 0.65f), owner);
+            var peachMat = LoadLegacyMaterial("Peach", new Color(0.93f, 0.78f, 0.70f), owner);
+            var pinkMat = LoadLegacyMaterial("Pink", new Color(0.90f, 0.75f, 0.75f), owner);
+            var redMat = LoadLegacyMaterial("Red", new Color(0.75f, 0.35f, 0.30f), owner);
+            var whiteMat = LoadLegacyMaterial("White Wall", new Color(0.92f, 0.92f, 0.92f), owner);
+            var roofMat = LoadLegacyMaterial("Roof", new Color(0.40f, 0.25f, 0.20f), owner);
+
+            return new LegacyMaterialSet
+            {
+                WallMaterials = new[] { beigeMat, brownMat, creamMat, greyMat, peachMat, pinkMat, redMat, whiteMat },
+                GreyMat = greyMat,
+                RoofMat = roofMat
+            };
+        }
+
+        private Material GetKitMaterial(GeometryResourceOwner owner)
         {
             if (_facadeKitMat == null && _materials != null)
             {
                 _facadeKitMat = _materials.GetFacadeKitMaterial();
             }
+            if (owner != null && _facadeKitMat != null)
+            {
+                owner.RegisterSharedMaterialIfUntracked(_facadeKitMat);
+            }
             return _facadeKitMat;
         }
 
-        private Material LoadLegacyMaterial(string name, Color fallbackColor)
+        private Material LoadLegacyMaterial(string name, Color fallbackColor, GeometryResourceOwner owner)
         {
-            Material mat = Resources.Load<Material>(name);
+            Material mat = UnityEngine.Resources.Load<Material>(name);
             if (mat == null && _legacyMaterialResolver != null)
                 mat = _legacyMaterialResolver(name);
 
@@ -94,14 +133,20 @@ namespace Project.Geometry.Unity
                              ?? Shader.Find("Standard")
                              ?? Shader.Find("Diffuse");
                 mat = new Material(shader) { name = name, color = fallbackColor };
+                owner?.RegisterOwnedMaterial(mat);
+            }
+            else
+            {
+                owner?.RegisterSharedMaterialIfUntracked(mat);
             }
             return mat;
         }
 
-        public void GenerateBuildings(IList<CanonicalBuilding> buildings, Transform parent)
+        public void GenerateBuildings(IList<CanonicalBuilding> buildings, Transform parent, GeometryResourceOwner owner = null)
         {
             if (buildings == null || buildings.Count == 0 || parent == null) return;
 
+            LegacyMaterialSet instanceLegacySet = null;
             for (int i = 0; i < buildings.Count; i++)
             {
                 var building = buildings[i];
@@ -109,7 +154,7 @@ namespace Project.Geometry.Unity
 
                 try
                 {
-                    GenerateSingleBuilding(building, parent);
+                    GenerateSingleBuildingInternal(building, parent, owner, ref instanceLegacySet);
                 }
                 catch (Exception ex)
                 {
@@ -118,13 +163,75 @@ namespace Project.Geometry.Unity
             }
         }
 
-        public GameObject GenerateSingleBuilding(CanonicalBuilding building, Transform parent)
+        public IBuildingGeometryInstance BuildInstance(
+            IList<CanonicalBuilding> buildings,
+            Transform parent = null,
+            Func<UnityEngine.Object, bool> isPersistentAsset = null,
+            bool propagateErrors = false)
+        {
+            var owner = new GeometryResourceOwner(isPersistentAsset);
+            try
+            {
+                var root = new GameObject("Buildings");
+                if (parent != null) root.transform.SetParent(parent, false);
+                owner.SetRoot(root);
+
+                var refs = new BuildingSceneReferences { Root = root };
+                LegacyMaterialSet instanceLegacySet = null;
+
+                if (buildings != null)
+                {
+                    for (int i = 0; i < buildings.Count; i++)
+                    {
+                        var building = buildings[i];
+                        if (building?.FootprintLocal == null || building.FootprintLocal.Length < 3) continue;
+
+                        if (propagateErrors)
+                        {
+                            var go = GenerateSingleBuildingInternal(building, root.transform, owner, ref instanceLegacySet);
+                            refs.AddBuildingObject(go);
+                        }
+                        else
+                        {
+                            try
+                            {
+                                var go = GenerateSingleBuildingInternal(building, root.transform, owner, ref instanceLegacySet);
+                                refs.AddBuildingObject(go);
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.LogWarning($"[BuildingSceneBuilder] Failed to generate building {building.OsmWayId}: {ex.Message}");
+                            }
+                        }
+                    }
+                }
+
+                return new BuildingGeometryInstance(root, refs, owner);
+            }
+            catch
+            {
+                owner.Dispose();
+                throw;
+            }
+        }
+
+        public GameObject GenerateSingleBuilding(CanonicalBuilding building, Transform parent, GeometryResourceOwner owner = null)
+        {
+            LegacyMaterialSet instanceLegacySet = null;
+            return GenerateSingleBuildingInternal(building, parent, owner, ref instanceLegacySet);
+        }
+
+        private GameObject GenerateSingleBuildingInternal(
+            CanonicalBuilding building,
+            Transform parent,
+            GeometryResourceOwner owner,
+            ref LegacyMaterialSet instanceLegacySet)
         {
             if (building?.FootprintLocal == null || building.FootprintLocal.Length < 3) return null;
 
             if (StyleMode == BuildingStyleMode.LegacySolidColors)
             {
-                return GenerateLegacySolidBuilding(building, parent);
+                return GenerateLegacySolidBuilding(building, parent, owner, ref instanceLegacySet);
             }
 
             Vector3 center = building.Center;
@@ -144,7 +251,7 @@ namespace Project.Geometry.Unity
 
             if (StyleMode == BuildingStyleMode.HanoiHybrid)
             {
-                var prefabGo = TryGenerateTubeHouseFromFootprint(building, objName, obb, rectangularity, nearestRoadDir, parent);
+                var prefabGo = TryGenerateTubeHouseFromFootprint(building, objName, obb, rectangularity, nearestRoadDir, parent, owner);
                 if (prefabGo != null) return prefabGo;
             }
 
@@ -153,9 +260,9 @@ namespace Project.Geometry.Unity
                 _materials?.TrimAtlas, _triangulator);
             if (bp == null || bp.IsEmpty) return null;
 
-            Material kitMat = GetKitMaterial();
+            Material kitMat = GetKitMaterial(owner);
             var go = UnityMeshFactory.CreateMultiMaterialMeshObject(
-                objName, null, bp, new[] { kitMat, kitMat }, addCollider: GenerateColliders);
+                objName, null, bp, new[] { kitMat, kitMat }, addCollider: GenerateColliders, owner: owner);
             if (go != null)
             {
                 go.transform.position = center;
@@ -170,7 +277,8 @@ namespace Project.Geometry.Unity
             Obb2D obb,
             float rectangularity,
             Vector2 nearestRoadDir,
-            Transform parent)
+            Transform parent,
+            GeometryResourceOwner owner)
         {
             if (_variantCatalog == null || _variantMeshProvider == null || rectangularity < 0.80f || building.BuildingLevels > 7.5f)
                 return null;
@@ -225,7 +333,14 @@ namespace Project.Geometry.Unity
 
             if (!callerOwnsMesh)
             {
+                owner?.RegisterSharedMesh(mesh);
                 mesh = UnityEngine.Object.Instantiate(mesh);
+                callerOwnsMesh = true;
+            }
+
+            if (callerOwnsMesh)
+            {
+                owner?.RegisterOwnedMesh(mesh);
             }
 
             Vector2 facadeOrigin2D = obb.Center + facadeDir2D * (lotDepth * 0.5f);
@@ -240,21 +355,31 @@ namespace Project.Geometry.Unity
 
             var go = new GameObject(objName);
             go.transform.SetPositionAndRotation(worldPos, worldRot);
-            go.transform.SetParent(parent, true);
+            if (parent != null) go.transform.SetParent(parent, true);
 
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            Material kitMat = GetKitMaterial();
+            var mf = go.AddComponent<MeshFilter>();
+            Material kitMat = GetKitMaterial(owner);
             go.AddComponent<MeshRenderer>().sharedMaterials = new[] { kitMat, kitMat };
 
-            if (GenerateColliders)
+            MeshCollider mc = GenerateColliders ? go.AddComponent<MeshCollider>() : null;
+            if (owner != null)
             {
-                go.AddComponent<MeshCollider>().sharedMesh = mesh;
+                owner.AttachMesh(mf, mc, mesh, ownsMesh: callerOwnsMesh);
+            }
+            else
+            {
+                mf.sharedMesh = mesh;
+                if (mc != null) mc.sharedMesh = mesh;
             }
 
             return go;
         }
 
-        private GameObject GenerateLegacySolidBuilding(CanonicalBuilding building, Transform parent)
+        private GameObject GenerateLegacySolidBuilding(
+            CanonicalBuilding building,
+            Transform parent,
+            GeometryResourceOwner owner,
+            ref LegacyMaterialSet instanceLegacySet)
         {
             string objName = string.IsNullOrEmpty(building.Name)
                 ? $"Building_{building.OsmWayId}"
@@ -263,26 +388,27 @@ namespace Project.Geometry.Unity
             var bp = BuildingExtrusionBuilder.BuildLegacySolidBlueprint(building, $"{objName}_Mesh", TwoSidedWalls, _triangulator);
             if (bp == null || bp.IsEmpty) return null;
 
+            LegacyMaterialSet legacy = GetOrCreateLegacyMaterials(owner, ref instanceLegacySet);
             Material wallMat;
             if (string.Equals(building.BuildingType, "university", StringComparison.OrdinalIgnoreCase))
             {
-                wallMat = _greyMat;
+                wallMat = legacy.GreyMat;
             }
             else
             {
                 int hash = (int)(building.OsmWayId & 0x7FFFFFFF);
-                int randomWeight = hash % _totalWeight;
+                int randomWeight = hash % TotalWeight;
                 int cumulativeWeight = 0;
-                wallMat = _wallMaterials[0];
-                for (int w = 0; w < _wallMaterials.Length; w++)
+                wallMat = legacy.WallMaterials[0];
+                for (int w = 0; w < legacy.WallMaterials.Length; w++)
                 {
-                    cumulativeWeight += _colorWeights[w];
-                    if (randomWeight < cumulativeWeight) { wallMat = _wallMaterials[w]; break; }
+                    cumulativeWeight += ColorWeights[w];
+                    if (randomWeight < cumulativeWeight) { wallMat = legacy.WallMaterials[w]; break; }
                 }
             }
 
             var go = UnityMeshFactory.CreateMultiMaterialMeshObject(
-                objName, null, bp, new[] { wallMat, _roofMat }, addCollider: GenerateColliders);
+                objName, null, bp, new[] { wallMat, legacy.RoofMat }, addCollider: GenerateColliders, owner: owner);
             if (go != null)
             {
                 go.transform.position = building.Center;

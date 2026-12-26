@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Core.Environment;
 using Project.Geometry.Unity.Materials;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
 using UnityEngine;
 
@@ -56,32 +57,78 @@ namespace Project.Geometry.Unity
             _satelliteBuilder = satelliteBuilder;
         }
 
-        public GameObject Build(RoadNetworkData data, Transform parent, Transform existingEnvRoot = null)
+        public GameObject Build(
+            RoadNetworkData data,
+            Transform parent,
+            Transform existingEnvRoot = null,
+            GeometryResourceOwner owner = null)
         {
             if (data == null || parent == null) return null;
 
+            var refs = new EnvironmentSceneReferences();
+            return BuildCore(data, parent, existingEnvRoot, owner, refs);
+        }
+
+        public IEnvironmentGeometryInstance BuildInstance(
+            RoadNetworkData data,
+            Transform parent = null,
+            Func<UnityEngine.Object, bool> isPersistentAsset = null)
+        {
+            if (data == null) return null;
+
+            var owner = new GeometryResourceOwner(isPersistentAsset);
+            try
+            {
+                var refs = new EnvironmentSceneReferences();
+                GameObject envRoot = BuildCore(data, parent, existingEnvRoot: null, owner, refs);
+                if (envRoot == null)
+                {
+                    owner.Dispose();
+                    return null;
+                }
+                owner.SetRoot(envRoot);
+                return new EnvironmentGeometryInstance(envRoot, refs, owner);
+            }
+            catch
+            {
+                owner.Dispose();
+                throw;
+            }
+        }
+
+        private GameObject BuildCore(
+            RoadNetworkData data,
+            Transform parent,
+            Transform existingEnvRoot,
+            GeometryResourceOwner owner,
+            EnvironmentSceneReferences refs)
+        {
             Transform envRoot = existingEnvRoot;
             if (envRoot == null)
             {
                 var go = new GameObject("Environment");
-                go.transform.SetParent(parent, false);
+                if (parent != null) go.transform.SetParent(parent, false);
                 envRoot = go.transform;
+                owner?.TrackOwnedGameObject(go);
             }
 
+            refs.Root = envRoot.gameObject;
             _usingSatelliteGround = false;
+
             if (GenerateGroundPlane)
             {
-                BuildBaseGroundPlane(data, envRoot);
+                refs.GroundPlane = BuildBaseGroundPlane(data, envRoot, owner);
+                refs.UsingSatelliteGround = _usingSatelliteGround;
             }
 
             if (GenerateWater && data.WaterBodies != null && data.WaterBodies.Count > 0)
             {
-                BuildWaterMeshes(data.WaterBodies, envRoot);
+                refs.WaterRoot = BuildWaterMeshes(data.WaterBodies, envRoot, owner);
             }
 
             if (GenerateLandAreas && data.LandAreas != null && data.LandAreas.Count > 0)
             {
-                BuildLandAreaMeshes(data.LandAreas, envRoot);
+                refs.LandAreasRoot = BuildLandAreaMeshes(data.LandAreas, envRoot, owner);
             }
 
             return envRoot.gameObject;
@@ -129,7 +176,7 @@ namespace Project.Geometry.Unity
             return bp;
         }
 
-        private void BuildBaseGroundPlane(RoadNetworkData data, Transform envRoot)
+        private GameObject BuildBaseGroundPlane(RoadNetworkData data, Transform envRoot, GeometryResourceOwner owner)
         {
             if (GroundImagery != GroundImageryProvider.ProceduralOnly && _satelliteBuilder != null && data.Metadata != null)
             {
@@ -137,7 +184,18 @@ namespace Project.Geometry.Unity
                     data, envRoot, GroundImagery, HorizonBackdropColor, PersistGroundImageryAsset, GenerateColliders))
                 {
                     _usingSatelliteGround = true;
-                    return;
+                    if (owner != null)
+                    {
+                        var filters = envRoot.GetComponentsInChildren<MeshFilter>(true);
+                        for (int i = 0; i < filters.Length; i++)
+                        {
+                            var mf = filters[i];
+                            if (mf == null || mf.sharedMesh == null) continue;
+                            var mc = mf.GetComponent<MeshCollider>();
+                            owner.AttachMesh(mf, mc, mf.sharedMesh, ownsMesh: true);
+                        }
+                    }
+                    return envRoot.gameObject;
                 }
             }
 
@@ -177,31 +235,33 @@ namespace Project.Geometry.Unity
             }
 
             var bp = BuildGridPlaneBlueprint("BaseGroundPlane_Mesh", minX, maxX, minZ, maxZ, GroundElevationY, grid: 8, worldSpaceUvs: true);
-            UnityMeshFactory.CreateMeshObject(
+            return UnityMeshFactory.CreateMeshObject(
                 "BaseGroundPlane",
                 envRoot,
                 bp,
                 _materials?.GetGroundPlaneMaterial(),
                 addCollider: GenerateColliders,
                 castShadows: false,
-                receiveShadows: true);
+                receiveShadows: true,
+                owner: owner);
         }
 
-        private void BuildWaterMeshes(List<CanonicalWaterBody> waterBodies, Transform envRoot)
+        private Transform BuildWaterMeshes(List<CanonicalWaterBody> waterBodies, Transform envRoot, GeometryResourceOwner owner)
         {
             var waterRoot = new GameObject("Water");
             waterRoot.transform.SetParent(envRoot, false);
 
             var waterSet = WaterMeshBuilder.Build(waterBodies, _triangulator);
 
-            UnityMeshFactory.CreateMeshObject("Water_Lakes", waterRoot.transform, waterSet.Lakes, _materials?.GetWaterLakeMaterial(), addCollider: GenerateColliders, castShadows: false, receiveShadows: true);
-            UnityMeshFactory.CreateMeshObject("Water_RiversAndCanals", waterRoot.transform, waterSet.RiversAndCanals, _materials?.GetWaterRiverMaterial(), addCollider: GenerateColliders, castShadows: false, receiveShadows: true);
-            UnityMeshFactory.CreateMeshObject("Water_ShorelineEmbankments", waterRoot.transform, waterSet.ShorelineEmbankments, _materials?.GetShoreKerbMaterial(), addCollider: false, castShadows: false, receiveShadows: true);
+            UnityMeshFactory.CreateMeshObject("Water_Lakes", waterRoot.transform, waterSet.Lakes, _materials?.GetWaterLakeMaterial(), addCollider: GenerateColliders, castShadows: false, receiveShadows: true, owner: owner);
+            UnityMeshFactory.CreateMeshObject("Water_RiversAndCanals", waterRoot.transform, waterSet.RiversAndCanals, _materials?.GetWaterRiverMaterial(), addCollider: GenerateColliders, castShadows: false, receiveShadows: true, owner: owner);
+            UnityMeshFactory.CreateMeshObject("Water_ShorelineEmbankments", waterRoot.transform, waterSet.ShorelineEmbankments, _materials?.GetShoreKerbMaterial(), addCollider: false, castShadows: false, receiveShadows: true, owner: owner);
+            return waterRoot.transform;
         }
 
-        private void BuildLandAreaMeshes(List<CanonicalLandArea> landAreas, Transform envRoot)
+        private Transform BuildLandAreaMeshes(List<CanonicalLandArea> landAreas, Transform envRoot, GeometryResourceOwner owner)
         {
-            if (_usingSatelliteGround) return;
+            if (_usingSatelliteGround) return null;
 
             var landRoot = new GameObject("LandAreas");
             landRoot.transform.SetParent(envRoot, false);
@@ -216,8 +276,10 @@ namespace Project.Geometry.Unity
                     GetLandAreaMaterial(kv.Key),
                     addCollider: false,
                     castShadows: false,
-                    receiveShadows: true);
+                    receiveShadows: true,
+                    owner: owner);
             }
+            return landRoot.transform;
         }
 
         private Material GetLandAreaMaterial(LandAreaKind kind)
