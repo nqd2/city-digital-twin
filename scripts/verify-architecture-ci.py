@@ -137,6 +137,33 @@ def check_personal_paths(files, errors):
                 chunk = chunk[-16:] + more
 
 
+def check_gitignore_and_assets(errors):
+    gitignore = ROOT / '.gitignore'
+    if not gitignore.is_file():
+        errors.append('.gitignore: missing repository ignore file')
+    else:
+        lines = [line.strip() for line in gitignore.read_text(encoding='utf-8-sig').splitlines()]
+        if '[Ll]ibrary/' in lines or 'Library/' in lines or 'library/' in lines:
+            errors.append('.gitignore: unanchored Library/ rule hides UnityProject/Assets/Project/Hanoi/Library/')
+        if '/UnityProject/[Ll]ibrary/' not in lines:
+            errors.append('.gitignore: anchor Unity cache ignore to /UnityProject/[Ll]ibrary/')
+
+    hanoi_lib = PROJECT / 'Hanoi/Library'
+    manifest = hanoi_lib / 'library.json'
+    if not manifest.is_file():
+        errors.append('UnityProject/Assets/Project/Hanoi/Library/library.json: missing tracked asset manifest')
+    models = list((hanoi_lib / 'Models').glob('*.fbx')) if (hanoi_lib / 'Models').is_dir() else []
+    prefabs = list((hanoi_lib / 'Prefabs').glob('*.prefab')) if (hanoi_lib / 'Prefabs').is_dir() else []
+    if len(models) < 83:
+        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Models: expected >= 83 .fbx models, found {len(models)}')
+    if len(prefabs) < 83:
+        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Prefabs: expected >= 83 .prefab assets, found {len(prefabs)}')
+    for prefab in prefabs:
+        if not prefab.with_suffix('.prefab.meta').is_file():
+            errors.append(f'{prefab.relative_to(ROOT)}: missing .prefab.meta')
+    return len(models), len(prefabs)
+
+
 def main():
     contract = read_json(SCRIPTS / 'architecture-policy.json')
     policy = {m['name']: m for m in contract['modules']}
@@ -151,6 +178,7 @@ def main():
         check_source(path, owners, policy, errors)
     guid_count = check_assets(files, contract['scripts'], errors)
     check_personal_paths(files.union(p for p in SCRIPTS.rglob('*') if p.is_file()), errors)
+    model_count, prefab_count = check_gitignore_and_assets(errors)
     if errors:
         for error in sorted(errors):
             print(f'ERROR: {error}', file=sys.stderr)
@@ -158,7 +186,8 @@ def main():
         return 1
     print('PASS: 13 production + 2 test assemblies, acyclic references, runtime isolation and friend grants')
     print(f"PASS: {len(sources)} script/meta pairs, {guid_count} unique GUIDs, "
-          f"{len(contract['scripts'])} pinned scripts; no personal paths in Assets/Project or scripts")
+          f"{len(contract['scripts'])} pinned scripts, {model_count} Hanoi models, {prefab_count} prefabs; "
+          "anchored .gitignore; no personal paths in Assets/Project or scripts")
     return 0
 
 

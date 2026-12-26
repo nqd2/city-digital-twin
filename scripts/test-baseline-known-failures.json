@@ -1,8 +1,8 @@
 {
     "schemaVersion":  1,
-    "baselineCommit":  "S06",
-    "capturedAtUtc":  "2026-12-26T17:55:53Z",
-    "baselineTotalCount":  234,
+    "baselineCommit":  "53a4514",
+    "capturedAtUtc":  "2026-12-26T18:11:26Z",
+    "baselineTotalCount":  235,
     "suites":  {
                    "EditMode":  {
                                     "baselineTotalCount":  221,
@@ -245,7 +245,7 @@
                                                        ]
                                 },
                    "PlayMode":  {
-                                    "baselineTotalCount":  13,
+                                    "baselineTotalCount":  14,
                                     "passed":  [
                                                    "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_DeferredDestroy_MultiInstanceBuildAndIdempotentDispose_ZeroDoubleDestroy",
                                                    "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_ReplaceMesh_And_DestroyTrackedBranch_AcrossFrames_PreservesReferencedMeshes",
@@ -256,6 +256,7 @@
                                                    "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet500",
                                                    "Project.Tests.PlayMode.TrafficBrainAdapterPlayModeTests.TrafficBrainHost_OnSyntheticOsmRoadNetwork_Runs60FramesAndDisposesCleanly",
                                                    "Project.Tests.PlayMode.TrafficBrainAdapterPlayModeTests.TrafficBrainHost_OnTrafficMapBuilderNetwork_Runs60FramesAndDisposesCleanly",
+                                                   "Project.Tests.PlayMode.TrafficFrameTimingPlayModeTests.PlayMode_NguyenTrai500_SeparatesSimCpuMainThreadRenderAndGcMetrics",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.PlayMode_HudAndMinecraftViewer_InitializeAndRespondCleanly",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T13_TrafficLight_CyclesPhases",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T16_Regeneration_TenCycles_ZeroLeak",

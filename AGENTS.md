@@ -13,9 +13,9 @@ Keep 13 production assemblies plus `Project.Tests.EditMode` and `Project.Tests.P
 ## Invariants
 
 - Use explicit scene references. Dispose each `IGeometryInstance`. Destroy owned resources through `GeometryResourceOwner`; detach borrowed bindings and leave shared and persistent assets intact.
-- Finish jobs before accessing or disposing native buffers. Keep Burst jobs free of managed allocations and scene APIs. Preserve graph order, seeds, `ref` RNG draws and trip IDs. See [threading](docs/architecture/threading-model.md).
-- Move each Unity asset with its `.meta`; preserve GUIDs, serialized fields and `[MovedFrom]`. Give new assets unique metadata. Keep personal paths, local libraries, build caches and test output out of Git.
-- Limit edits to the task. Leave packages, vendored code, scenes and characterization goldens alone unless the task requires a change. Use dependency and behavior checks rather than line counts or visibility quotas.
+- Finish jobs before accessing or disposing native buffers. Keep Burst jobs free of managed allocations (`0.0 B/step` on the simulation thread) and scene APIs. Preserve graph order, seeds, `ref` RNG draws and trip IDs. See [threading](docs/architecture/threading-model.md).
+- Move each Unity asset with its `.meta`; preserve GUIDs, serialized fields and `[MovedFrom]`. Give new assets unique metadata. Keep Unity cache ignores anchored to `/UnityProject/` (never add an unanchored `[Ll]ibrary/` rule that hides `Assets/Project/Hanoi/Library/`). Keep personal paths, build caches and test output out of Git.
+- Limit edits to the task. Leave packages, vendored code, scenes and characterization goldens alone unless the task requires an explicit behavior fix. Use dependency and behavior checks rather than line counts or visibility quotas.
 
 ## Verify from the repository root
 
@@ -30,4 +30,4 @@ $editor = "$env:ProgramFiles\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe"
 git diff --check
 ```
 
-Report raw Unity failures and the baseline verdict separately. Keep NUnit full names stable. Read the [testing guide](docs/architecture/testing-strategy.md) before interpreting scene failures or timing changes.
+Expect **0 failures** across EditMode and PlayMode on a clean checkout (`known_failures: []`). Report raw Unity counts and the baseline gate verdict separately. Keep NUnit full names stable. Read the [testing guide](docs/architecture/testing-strategy.md) before interpreting benchmarks or explicit experiments.
