@@ -15,8 +15,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void WorldStreamingManager_InitializeStepAndShutdown_DisposesAllChunkObjects()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData network = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
 
             var hostGo = new GameObject("TestWorldStreamingManager");
             var worldRoot = new GameObject("TestWorldRoot");

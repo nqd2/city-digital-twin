@@ -17,8 +17,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void WorldStreamingController_EnforcesLruChunkCap_AndDisposesCleanly()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData network = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var source = new RoadNetworkPartitionSource(network, grid);
             Assert.GreaterOrEqual(source.AvailableChunks.Count, 4, "Need >= 4 chunks to test LRU eviction.");

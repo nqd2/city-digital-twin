@@ -43,8 +43,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void UploadLod0AndLod1_Lod1IsLighter_AndDisposePreservesSharedMaterials()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData network = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(256f);
             var source = new RoadNetworkPartitionSource(network, grid);
 

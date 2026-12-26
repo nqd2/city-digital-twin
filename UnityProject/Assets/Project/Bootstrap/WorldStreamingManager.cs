@@ -104,7 +104,7 @@ namespace Project.Bootstrap
                 GenerateColliders);
 
             Func<TrafficGraphData, IMesoCoordinator> mesoFactory = EnableVoronoiMesoOnSwap
-                ? (Func<TrafficGraphData, IMesoCoordinator>)(g => new VoronoiMesoCoordinator(g, new MesoCoordinatorOptions()))
+                ? (Func<TrafficGraphData, IMesoCoordinator>)(g => new VoronoiMesoCoordinator(g))
                 : null;
 
             _simResidency = new SimulationResidencyCoordinator(MinTicksBetweenSimRebuilds, mesoFactory);
@@ -157,7 +157,12 @@ namespace Project.Bootstrap
             Vector3 vel = Vector3.zero;
             if (_hasLastAnchorPos && dt > 1e-4f)
             {
-                vel = (pos - _lastAnchorPos) / dt;
+                Vector3 delta = pos - _lastAnchorPos;
+                // Ignore teleport jumps (e.g. camera preset switches) so velocity prefetch does not spike
+                if (delta.sqrMagnitude <= 250f * 250f)
+                {
+                    vel = Vector3.ClampMagnitude(delta / dt, 250f);
+                }
             }
             _lastAnchorPos = pos;
             _hasLastAnchorPos = true;

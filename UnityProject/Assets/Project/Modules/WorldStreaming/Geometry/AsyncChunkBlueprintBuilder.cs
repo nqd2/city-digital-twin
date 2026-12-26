@@ -37,7 +37,7 @@ namespace Project.WorldStreaming.Geometry
         {
             MaxConcurrentBuilds = Math.Max(1, maxConcurrentBuilds);
             _concurrencyGate = new SemaphoreSlim(MaxConcurrentBuilds, MaxConcurrentBuilds);
-            _triangulator = triangulator ?? EarClippingTriangulator2D.Instance;
+            _triangulator = triangulator;
         }
 
         public async Task<ChunkBuildArtifact> BuildAsync(

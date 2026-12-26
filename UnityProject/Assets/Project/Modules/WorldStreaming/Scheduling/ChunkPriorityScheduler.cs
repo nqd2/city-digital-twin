@@ -129,7 +129,7 @@ namespace Project.WorldStreaming.Scheduling
             ChunkCoord anchorChunk = grid.WorldToChunk(anchor.Position);
             float maxQueryRadius = policy.Lod1RadiusMeters + policy.HysteresisMarginMeters +
                                    ComputePrefetchReach(anchor, in policy) + grid.ChunkSizeMeters;
-            int radiusChunks = Mathf.Max(1, Mathf.CeilToInt(maxQueryRadius / grid.ChunkSizeMeters));
+            int radiusChunks = Mathf.Clamp(Mathf.CeilToInt(maxQueryRadius / grid.ChunkSizeMeters), 1, 64);
 
             grid.CollectChunksInRadius(anchorChunk, radiusChunks, _candidateScratch);
 
@@ -193,7 +193,9 @@ namespace Project.WorldStreaming.Scheduling
                 return distNow;
             }
 
-            Vector3 predicted = anchor.Position + new Vector3(velXZ.x, 0f, velXZ.y) * policy.PrefetchLookaheadSeconds;
+            float reach = Mathf.Min(speed * policy.PrefetchLookaheadSeconds, policy.Lod1RadiusMeters);
+            Vector2 dir = velXZ / speed;
+            Vector3 predicted = anchor.Position + new Vector3(dir.x, 0f, dir.y) * reach;
             float distAhead = Mathf.Sqrt(bounds.DistanceSqToPointXZ(predicted.x, predicted.z));
             return Mathf.Min(distNow, distAhead);
         }
@@ -202,7 +204,8 @@ namespace Project.WorldStreaming.Scheduling
         {
             Vector2 velXZ = new Vector2(anchor.Velocity.x, anchor.Velocity.z);
             float speed = velXZ.magnitude;
-            return speed >= policy.PrefetchMinSpeedMps ? speed * policy.PrefetchLookaheadSeconds : 0f;
+            if (speed < policy.PrefetchMinSpeedMps || policy.PrefetchLookaheadSeconds <= 0f) return 0f;
+            return Mathf.Min(speed * policy.PrefetchLookaheadSeconds, policy.Lod1RadiusMeters);
         }
     }
 }

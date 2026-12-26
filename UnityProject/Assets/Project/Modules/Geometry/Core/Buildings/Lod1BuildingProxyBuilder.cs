@@ -99,20 +99,20 @@ namespace Project.Geometry.Core.Buildings
                 var ring2D = new List<Vector2>(n);
                 for (int i = 0; i < n; i++) ring2D.Add(new Vector2(pts[i].x, pts[i].z));
                 var triRes = triangulator.Triangulate(ring2D);
-                if (triRes.Triangles != null && triRes.Triangles.Count >= 3)
+                if (triRes.Success)
                 {
                     int roofBase = bp.Vertices.Count;
                     float roofY = pts[0].y + height;
-                    for (int i = 0; i < triRes.Vertices2D.Count; i++)
+                    for (int i = 0; i < triRes.Vertices.Length; i++)
                     {
-                        Vector2 v2 = triRes.Vertices2D[i];
+                        Vector2 v2 = triRes.Vertices[i];
                         bp.Vertices.Add(new Vector3(v2.x, roofY, v2.y));
                         bp.Normals.Add(Vector3.up);
                         bp.Uvs.Add(new Vector2(v2.x * 0.05f, v2.y * 0.05f));
                         bp.Colors.Add(roofColor);
                     }
 
-                    for (int t = 0; t + 2 < triRes.Triangles.Count; t += 3)
+                    for (int t = 0; t + 2 < triRes.Triangles.Length; t += 3)
                     {
                         bp.AddUpwardTriangle(
                             roofBase + triRes.Triangles[t],

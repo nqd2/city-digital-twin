@@ -20,8 +20,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void StitchedAllChunks_MatchesMonolithicTopologyAndTrafficGraph_RegardlessOfLoadOrder()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData monolithic = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData monolithic = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var source = new RoadNetworkPartitionSource(monolithic, grid);
 
@@ -65,8 +65,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void PartialUnloadAndReload_MaintainsValidTrafficGraphWithoutDanglingReferences()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData monolithic = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData monolithic = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var source = new RoadNetworkPartitionSource(monolithic, grid);
 

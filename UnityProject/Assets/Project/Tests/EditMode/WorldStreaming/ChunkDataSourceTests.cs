@@ -38,10 +38,10 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void RoadNetworkPartitionSource_NguyenTrai_PreservesExactTotalFeatureCountsWithZeroDuplicates()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
             Assert.IsTrue(File.Exists(osmPath), $"Missing fixture: {osmPath}");
 
-            RoadNetworkData monolithic = OsmToRoadNetworkParser.ParseFile(osmPath);
+            RoadNetworkData monolithic = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f); // 128m splits the 400m area into multiple chunks
             var source = new RoadNetworkPartitionSource(monolithic, grid);
 

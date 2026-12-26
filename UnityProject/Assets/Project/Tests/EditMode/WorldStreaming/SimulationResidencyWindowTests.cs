@@ -17,8 +17,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void SimulationResidencyWindow_AppliesHysteresis_AndBuildsValidTrafficEpoch()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData network = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var source = new RoadNetworkPartitionSource(network, grid);
             var topology = new CrossChunkTopologyGraph();
@@ -28,8 +28,8 @@ namespace Project.Tests.EditMode.WorldStreaming
             }
 
             var policy = ChunkResidencyPolicy.Default;
-            policy.SimEnterRadiusMeters = 180f;
-            policy.SimExitRadiusMeters = 240f;
+            policy.SimEnterRadiusMeters = 200f;
+            policy.SimExitRadiusMeters = 260f;
             policy.HysteresisMarginMeters = 40f;
 
             var window = new SimulationResidencyWindow(minTicksBetweenRebuilds: 0);

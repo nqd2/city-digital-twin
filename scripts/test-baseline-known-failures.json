@@ -1,11 +1,11 @@
 {
     "schemaVersion":  1,
-    "baselineCommit":  "53a4514",
-    "capturedAtUtc":  "2026-12-26T18:11:26Z",
-    "baselineTotalCount":  235,
+    "baselineCommit":  "2e58a23",
+    "capturedAtUtc":  "2026-12-26T19:24:03Z",
+    "baselineTotalCount":  254,
     "suites":  {
                    "EditMode":  {
-                                    "baselineTotalCount":  221,
+                                    "baselineTotalCount":  239,
                                     "passed":  [
                                                    "Project.Tests.EditMode.Architecture.AssemblyDependencyTests.AsmdefDependencies_StrictlyMatchPerModuleAllowlist",
                                                    "Project.Tests.EditMode.Architecture.AssemblyDependencyTests.InternalsVisibleTo_Declarations_MatchExplicitModuleAllowlist",
@@ -224,7 +224,25 @@
                                                    "Project.Tests.EditMode.VoronoiMesoTests.ParallelCarAndMotorbike_EnteringJunctionSideBySide_DoNotMutuallyDeadlock",
                                                    "Project.Tests.EditMode.VoronoiMesoTests.VoronoiMidpointSplit_AsymmetricCrossStreetSetbacks_BisectsAtTrueGeometricMidpoint",
                                                    "Project.Tests.EditMode.VoronoiMesoTests.VoronoiMidpointSplit_Direct200mOneWayRoad_NoCrossArms_PreservesExact200mAnd100mSplit",
-                                                   "Project.Tests.EditMode.VoronoiMesoTests.VoronoiMidpointSplit_Direct200mOneWayRoad_SplitsAt100mMidpoint"
+                                                   "Project.Tests.EditMode.VoronoiMesoTests.VoronoiMidpointSplit_Direct200mOneWayRoad_SplitsAt100mMidpoint",
+                                                   "Project.Tests.EditMode.WorldStreaming.AsyncBlueprintBuilderTests.BuildAsync_ExecutesOffMainThread_AndLod1HasFewerVerticesThanLod0",
+                                                   "Project.Tests.EditMode.WorldStreaming.AsyncBlueprintBuilderTests.BuildAsync_HonorsCancellationToken",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkDataSourceTests.OsmTileChunkDataSource_RespectsWorldOriginAndCancellation",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkDataSourceTests.RoadNetworkPartitionSource_NguyenTrai_PreservesExactTotalFeatureCountsWithZeroDuplicates",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkLodGeometryTests.UploadLod0AndLod1_Lod1IsLighter_AndDisposePreservesSharedMaterials",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkSchedulerTests.BuildPlan_SchedulesUnloadForOutOfRangeResidentChunks",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkSchedulerTests.HysteresisBand_PreventsThrashingWhenAnchorOscillatesAcrossRingBoundary",
+                                                   "Project.Tests.EditMode.WorldStreaming.ChunkSchedulerTests.VelocityPrefetch_PrioritizesChunksAheadOfCameraOverChunksBehind",
+                                                   "Project.Tests.EditMode.WorldStreaming.CrossChunkTopologyTests.PartialUnloadAndReload_MaintainsValidTrafficGraphWithoutDanglingReferences",
+                                                   "Project.Tests.EditMode.WorldStreaming.CrossChunkTopologyTests.StitchedAllChunks_MatchesMonolithicTopologyAndTrafficGraph_RegardlessOfLoadOrder",
+                                                   "Project.Tests.EditMode.WorldStreaming.ResourceBudgetAndLruTests.WorldStreamingController_EnforcesLruChunkCap_AndDisposesCleanly",
+                                                   "Project.Tests.EditMode.WorldStreaming.SimulationResidencyWindowTests.SimulationResidencyWindow_AppliesHysteresis_AndBuildsValidTrafficEpoch",
+                                                   "Project.Tests.EditMode.WorldStreaming.SpatialPartitionTests.CollectChunksInRadius_ReturnsDeterministicSortedSquare",
+                                                   "Project.Tests.EditMode.WorldStreaming.SpatialPartitionTests.FeatureOwnerRule_AssignsBuildingAndSegmentDeterministicallyAcrossBorder",
+                                                   "Project.Tests.EditMode.WorldStreaming.SpatialPartitionTests.HalfOpenBounds_AssignsExactBorderPointsToSingleOwner",
+                                                   "Project.Tests.EditMode.WorldStreaming.SpatialPartitionTests.OsmImportService_WithSharedWorldOrigin_AlignsAdjacentTilesToExactMetricFrame",
+                                                   "Project.Tests.EditMode.WorldStreaming.VehicleMigrationTests.EpochSwap_MigratesSurvivingVehiclesByCanonicalLane_RebindsVoronoiMeso_AndPreservesZeroAllocBurstStep",
+                                                   "Project.Tests.EditMode.WorldStreaming.WorldStreamingManagerTests.WorldStreamingManager_InitializeStepAndShutdown_DisposesAllChunkObjects"
                                                ],
                                     "skipped":  [
                                                     {
@@ -245,7 +263,7 @@
                                                        ]
                                 },
                    "PlayMode":  {
-                                    "baselineTotalCount":  14,
+                                    "baselineTotalCount":  15,
                                     "passed":  [
                                                    "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_DeferredDestroy_MultiInstanceBuildAndIdempotentDispose_ZeroDoubleDestroy",
                                                    "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_ReplaceMesh_And_DestroyTrackedBranch_AcrossFrames_PreservesReferencedMeshes",
@@ -260,7 +278,8 @@
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.PlayMode_HudAndMinecraftViewer_InitializeAndRespondCleanly",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T13_TrafficLight_CyclesPhases",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T16_Regeneration_TenCycles_ZeroLeak",
-                                                   "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T17_VehicleSimulation_SpawnsAndMovesOnValidLanes"
+                                                   "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.T17_VehicleSimulation_SpawnsAndMovesOnValidLanes",
+                                                   "Project.Tests.PlayMode.WorldStreamingPlayModeTests.CameraFlythrough_StreamsChunksAcrossLodTiers_MigratesTrafficEpochs_AndDisposesWithoutLeaks"
                                                ],
                                     "skipped":  [
 

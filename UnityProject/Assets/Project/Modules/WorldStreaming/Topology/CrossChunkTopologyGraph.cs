@@ -229,7 +229,7 @@ namespace Project.WorldStreaming.Topology
                     {
                         var r = owned.Restrictions[i];
                         if (r == null) continue;
-                        string key = $"{r.FromOsmWayId}:{r.ViaNodeId}:{r.ToOsmWayId}:{(int)r.Type}";
+                        string key = $"{r.FromWayId}:{r.ViaNodeId}:{r.ToWayId}:{(int)r.RestrictionType}";
                         if (restrictionKeys.Add(key))
                         {
                             stitched.Restrictions.Add(r);

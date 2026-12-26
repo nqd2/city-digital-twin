@@ -23,8 +23,8 @@ namespace Project.Tests.EditMode.WorldStreaming
         [Test]
         public void EpochSwap_MigratesSurvivingVehiclesByCanonicalLane_RebindsVoronoiMeso_AndPreservesZeroAllocBurstStep()
         {
-            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
-            RoadNetworkData monolithic = OsmToRoadNetworkParser.ParseFile(osmPath);
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            RoadNetworkData monolithic = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var source = new RoadNetworkPartitionSource(monolithic, grid);
             var topology = new CrossChunkTopologyGraph();
@@ -49,7 +49,7 @@ namespace Project.Tests.EditMode.WorldStreaming
             using (var engine = new TrafficSimulationEngine(initialDesc, targetVehicleCount: 60, globalMaxSpeedMps: 13.9f, config))
             {
                 // Attach Voronoi Meso coordinator on initial graph
-                var initialMeso = new VoronoiMesoCoordinator(engine.Graph, new MesoCoordinatorOptions());
+                var initialMeso = new VoronoiMesoCoordinator(engine.Graph);
                 engine.SetMesoCoordinator(initialMeso);
 
                 for (int s = 0; s < 10; s++) engine.Step(1f / 30f);
@@ -69,7 +69,7 @@ namespace Project.Tests.EditMode.WorldStreaming
 
                 var coordinator = new SimulationResidencyCoordinator(
                     minTicksBetweenRebuilds: 0,
-                    mesoFactory: g => new VoronoiMesoCoordinator(g, new MesoCoordinatorOptions()));
+                    mesoFactory: g => new VoronoiMesoCoordinator(g));
 
                 bool swapped = coordinator.TickAtStepBoundary(
                     new StreamingAnchorState(Vector3.zero), grid, in policy, topology, engine);

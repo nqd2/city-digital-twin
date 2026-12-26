@@ -4,11 +4,11 @@ Use Unity **2022.3.62f3**. Start in `UnityProject/Assets/Project/`.
 
 ## Where to change code
 
-Keep 13 production assemblies plus `Project.Tests.EditMode` and `Project.Tests.PlayMode`. Names below omit `Project.`. See the [direct reference table](docs/architecture/dependency-rules.md) before changing an asmdef or a friend grant.
+Keep 14 production assemblies plus `Project.Tests.EditMode` and `Project.Tests.PlayMode`. Names below omit `Project.`. See the [direct reference table](docs/architecture/dependency-rules.md) before changing an asmdef or a friend grant.
 
 - `Modules/Foundation` holds spatial primitives. Keep `Map` and `RoadNetwork` independent. Convert OSM to canonical roads in `Import/Osm`.
 - Build blueprints in `Geometry/Core` and scene objects in `Geometry/Unity`. Define provider contracts in the consumer. Supply Hanoi assets from `Configuration/`. Keep editor generation tools in `Geometry/Editor`.
-- Put graph data, jobs and Meso ownership in `Traffic`. Implement decisions in `TrafficAI`. Read roles in `Visualization` through `IVehicleBrainRoleProvider`. Wire hosts in `Bootstrap/`. Keep recordings and experiments in `Diagnostics/Editor`.
+- Put graph data, jobs and Meso ownership in `Traffic`. Implement decisions in `TrafficAI`. Read roles in `Visualization` through `IVehicleBrainRoleProvider`. Coordinate spatial chunk partitioning, async blueprints, LOD residency, and step-boundary traffic epoch swaps in `WorldStreaming`. Wire hosts in `Bootstrap/`. Keep recordings and experiments in `Diagnostics/Editor`.
 
 ## Invariants
 
