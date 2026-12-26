@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -25,10 +24,10 @@ using UnityEngine;
 namespace Project.Diagnostics.Editor.Video
 {
     /// <summary>
-    /// Captures an offscreen 720p@30fps flythrough demo of Phase 3 World Streaming:
-    /// shows live 128m chunks streaming in at LOD1 proxy, promoting to LOD0 full Hanoi detail,
-    /// demoting/evicting behind the camera, and migrating live Burst traffic across epoch swaps.
-    /// Outputs raw RGB24 frames + ASS HUD telemetry in TestResults/Recordings/WorldStreamingDemo/.
+    /// Captures an offscreen 720p@30fps flythrough demo of Phase 3 World Streaming over the full
+    /// dense Hanoi Nguyen Trai dataset (NguyenTrai400mRoadNetwork.asset):
+    /// continuous horizon backdrop (no checkerboard gaps), clear LOD1 proxy -> LOD0 Hanoi building
+    /// promotion ahead of camera, debounced traffic epoch swaps, and zero empty-sky tail.
     /// </summary>
     public static class WorldStreamingDemoRecorder
     {
@@ -51,16 +50,24 @@ namespace Project.Diagnostics.Editor.Video
             string rawPath = Path.Combine(outDir, "frames.rgb24");
             string assPath = Path.Combine(outDir, "hud.ass");
 
-            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
-            if (!File.Exists(osmPath))
+            RoadNetworkData network = LoadDenseDemoNetwork();
+            if (network == null)
             {
-                Debug.LogError($"[WorldStreamingDemoRecorder] Missing fixture: {osmPath}");
+                Debug.LogError("[WorldStreamingDemoRecorder] Could not load RoadNetworkData.");
                 return;
             }
 
-            // Build clean lighting scene
+            Debug.Log($"[WorldStreamingDemoRecorder] Loaded dataset: {network.Segments.Count} segments, " +
+                      $"{network.Buildings.Count} buildings, {network.Junctions.Count} junctions.");
+
+            // Compute populated data center & span so camera stays strictly over urban fabric
+            Bounds dataBounds = ComputeDataBounds(network);
+            Vector3 center = new Vector3(dataBounds.center.x, 0f, dataBounds.center.z);
+            float halfSpan = Mathf.Clamp(Mathf.Min(dataBounds.extents.x, dataBounds.extents.z) * 0.72f, 110f, 220f);
+
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             SetupLighting();
+            CreateHorizonBackdrop(center);
 
             HanoiMaterialCatalog catalog = LoadHanoiCatalog();
             ChunkMaterialProviders providers = catalog != null
@@ -75,26 +82,27 @@ namespace Project.Diagnostics.Editor.Video
                 }
                 : new ChunkMaterialProviders { IsPersistentAsset = EditorUtility.IsPersistent };
 
-            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
             var grid = new WorldChunkGrid(128f);
             var dataSource = new RoadNetworkPartitionSource(network, grid);
 
+            // Inner LOD0 ring (~120m) shows full Hanoi hybrid buildings + markings + sidewalks;
+            // wide LOD1 ring (~380m) keeps mid-field populated with batched proxy buildings & coarse roads.
             var policy = new ChunkResidencyPolicy
             {
-                Lod0RadiusMeters = 135f,
-                Lod1RadiusMeters = 285f,
-                HysteresisMarginMeters = 22f,
-                PrefetchLookaheadSeconds = 2.0f,
+                Lod0RadiusMeters = 120f,
+                Lod1RadiusMeters = 380f,
+                HysteresisMarginMeters = 28f,
+                PrefetchLookaheadSeconds = 1.8f,
                 PrefetchMinSpeedMps = 4.0f,
-                PrefetchPriorityBonus = 150f,
-                SimEnterRadiusMeters = 175f,
-                SimExitRadiusMeters = 220f
+                PrefetchPriorityBonus = 140f,
+                SimEnterRadiusMeters = 210f,
+                SimExitRadiusMeters = 265f
             };
             var budget = new ChunkResourceBudget
             {
                 FrameUploadBudgetMs = 6.0f,
                 MaxConcurrentWorkerBuilds = 2,
-                MaxResidentChunks = 32,
+                MaxResidentChunks = 48,
                 MaxResidentMeshBytes = 256L * 1024L * 1024L,
                 MaxDisposalsPerFrame = 4
             };
@@ -108,15 +116,15 @@ namespace Project.Diagnostics.Editor.Video
 
             try
             {
-                // Initialize Burst traffic engine on the full network initially, then let residency swap epochs live
                 var initialDesc = OsmRoadNetworkMapAdapter.ToMapDescriptor(network);
                 var trafficConfig = TrafficConfig.Default;
                 trafficConfig.RandomSeed = 12345u;
                 engine = new TrafficSimulationEngine(initialDesc, targetVehicleCount: 160, globalMaxSpeedMps: 13.9f, trafficConfig);
                 vehicleRenderer = new TrafficVisualRenderer();
 
+                // Debounce epoch swaps to >= 75 ticks (2.5s) so vehicles flow smoothly without thrashing
                 var simResidency = new SimulationResidencyCoordinator(
-                    minTicksBetweenRebuilds: 18,
+                    minTicksBetweenRebuilds: 75,
                     mesoFactory: g => new VoronoiMesoCoordinator(g));
 
                 using (var controller = new WorldStreamingController(dataSource, worldRoot.transform, policy, budget, providers, generateColliders: false))
@@ -125,59 +133,54 @@ namespace Project.Diagnostics.Editor.Video
                 {
                     Camera cam = capture.Camera;
                     cam.clearFlags = CameraClearFlags.SolidColor;
-                    cam.backgroundColor = new Color(0.46f, 0.56f, 0.67f, 1f);
+                    cam.backgroundColor = new Color(0.55f, 0.66f, 0.78f, 1f);
                     cam.nearClipPlane = 0.5f;
-                    cam.farClipPlane = 1800f;
-                    cam.fieldOfView = 50f;
+                    cam.farClipPlane = 2000f;
+                    cam.fieldOfView = 48f;
 
                     float dt = 1f / Fps;
-                    Vector3 prevAnchor = EvaluateAnchorPos(0f);
+                    EvaluateCameraRig(0f, center, halfSpan, out Vector3 prevAnchor, out _, out _);
 
-                    // Warm-up initial anchor so frame 0 has first chunks ready
-                    for (int w = 0; w < 18; w++)
+                    // Warm-up initial anchor so frame 0 opens on a rich populated scene (LOD0 near + LOD1 far)
+                    for (int w = 0; w < 40; w++)
                     {
                         controller.Tick(new StreamingAnchorState(prevAnchor, Vector3.zero, Vector3.forward));
-                        Thread.Sleep(6);
+                        Thread.Sleep(5);
                     }
+                    // Pre-step traffic 45 ticks so vehicles are already cruising smoothly at frame 0
+                    for (int s = 0; s < 45; s++) engine.Step(dt);
 
                     for (int f = 0; f < TotalFrames; f++)
                     {
                         float t = f / (float)(TotalFrames - 1);
-                        Vector3 anchorPos = EvaluateAnchorPos(t);
+                        EvaluateCameraRig(t, center, halfSpan, out Vector3 anchorPos, out Vector3 camPos, out Vector3 lookTarget);
+
                         Vector3 vel = f > 0 ? (anchorPos - prevAnchor) / dt : Vector3.zero;
                         prevAnchor = anchorPos;
 
-                        // Position camera slightly behind & above the streaming anchor looking ahead along the corridor
-                        Vector3 lookTarget = anchorPos + new Vector3(38f, 0f, 38f);
-                        Vector3 camPos = anchorPos + new Vector3(-92f, 108f, -112f);
                         cam.transform.position = camPos;
                         cam.transform.LookAt(lookTarget, Vector3.up);
 
-                        var anchorState = new StreamingAnchorState(anchorPos, vel, (lookTarget - anchorPos).normalized);
+                        var anchorState = new StreamingAnchorState(anchorPos, vel, (lookTarget - camPos).normalized);
 
-                        // Give background worker threads a tiny slice so streaming looks smooth in offline batchmode
                         controller.Tick(anchorState);
                         if (controller.Telemetry.InFlightWorkerCount > 0)
                         {
-                            Thread.Sleep(4);
+                            Thread.Sleep(3);
                             controller.Tick(anchorState);
                         }
 
-                        // Step Burst traffic & evaluate step-boundary epoch swap
                         engine.Step(dt);
                         simResidency.TickAtStepBoundary(anchorState, grid, in policy, controller.Topology, engine);
 
-                        // Queue GPU-instanced vehicles + signal beacons for this frame
                         vehicleRenderer.Render(engine, true);
-
-                        // Render & write raw RGB24 frame
                         capture.Capture(pngPath: null, rawRgb24: rawStream);
 
-                        // Append ASS telemetry line for this frame
                         var tel = controller.Telemetry;
-                        string phaseLabel = t < 0.30f
-                            ? "SW Approach (LOD1 -> LOD0 Promote)"
-                            : (t < 0.72f ? "Arterial Cruise (Live Epoch Swap)" : "NE Exit & Eviction");
+                        string phaseLabel = t < 0.35f
+                            ? "SW Cruise (LOD1 Proxy -> LOD0 Hanoi Detail)"
+                            : (t < 0.72f ? "Corridor Flythrough (Live Epoch Swap)" : "High Overview (LOD0 Core + LOD1 Ring)");
+
                         string hudText = string.Format(
                             CultureInfo.InvariantCulture,
                             "Phase 3 World Streaming  |  {0}\\NAnchor ({1:F0}m, {2:F0}m)  |  Chunks: LOD0={3}  LOD1={4}  |  Loads={5}  Evicts={6}\\NSim Epoch #{7}  |  Vehicles={8}  |  Upload={9:F2} ms  |  EstMem={10:F1} MB",
@@ -205,13 +208,103 @@ namespace Project.Diagnostics.Editor.Video
             }
         }
 
-        private static Vector3 EvaluateAnchorPos(float t)
+        private static void EvaluateCameraRig(
+            float t,
+            Vector3 center,
+            float halfSpan,
+            out Vector3 anchorPos,
+            out Vector3 camPos,
+            out Vector3 lookTarget)
         {
-            // Smooth S-curve flythrough from SW (-220, -220) across Nguyen Trai center (0, 0) to NE (+250, +250)
-            // then sweeping out to (+340, +340) so trailing chunks demote & evict cleanly.
-            float x = Mathf.Lerp(-220f, 330f, t);
-            float z = Mathf.Lerp(-210f, 320f, t) + Mathf.Sin(t * Mathf.PI * 2f) * 35f;
-            return new Vector3(x, 0f, z);
+            if (t < 0.72f)
+            {
+                // Smooth diagonal flythrough strictly inside the populated urban bounds
+                float u = t / 0.72f;
+                float smooth = u * u * (3f - 2f * u);
+                float x = Mathf.Lerp(center.x - halfSpan, center.x + halfSpan * 0.85f, smooth);
+                float z = Mathf.Lerp(center.z - halfSpan, center.z + halfSpan * 0.85f, smooth) + Mathf.Sin(u * Mathf.PI) * 28f;
+                anchorPos = new Vector3(x, 0f, z);
+                camPos = anchorPos + new Vector3(-76f, 68f, -86f);
+                lookTarget = anchorPos + new Vector3(48f, 4f, 48f);
+            }
+            else
+            {
+                // Last 28%: pull up smoothly into an elevated orbit over center to show LOD0 inner + LOD1 outer ring
+                float u = (t - 0.72f) / 0.28f;
+                float smooth = u * u * (3f - 2f * u);
+                Vector3 endAnchor = new Vector3(center.x + halfSpan * 0.85f, 0f, center.z + halfSpan * 0.85f);
+                anchorPos = Vector3.Lerp(endAnchor, center, smooth);
+
+                Vector3 startCam = endAnchor + new Vector3(-76f, 68f, -86f);
+                Vector3 endCam = center + new Vector3(-130f, 145f, -150f);
+                camPos = Vector3.Lerp(startCam, endCam, smooth);
+
+                Vector3 startLook = endAnchor + new Vector3(48f, 4f, 48f);
+                lookTarget = Vector3.Lerp(startLook, center, smooth);
+            }
+        }
+
+        private static RoadNetworkData LoadDenseDemoNetwork()
+        {
+            string[] candidates =
+            {
+                "Assets/Project/Scenes/NguyenTrai400mRoadNetwork.asset",
+                "Assets/Project/Scenes/DemoRoadNetwork.asset",
+                "Assets/Project/Scenes/GeneratedRoadNetwork.asset"
+            };
+            foreach (string path in candidates)
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(path);
+                if (asset != null && asset.Data != null && asset.Data.Segments.Count > 0)
+                {
+                    return asset.Data;
+                }
+            }
+
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            return File.Exists(osmPath) ? new OsmToRoadNetworkParser().ParseFile(osmPath) : null;
+        }
+
+        private static Bounds ComputeDataBounds(RoadNetworkData network)
+        {
+            bool init = false;
+            Bounds b = new Bounds(Vector3.zero, Vector3.one * 200f);
+            if (network.Segments != null)
+            {
+                for (int i = 0; i < network.Segments.Count; i++)
+                {
+                    var poly = network.Segments[i]?.Polyline;
+                    if (poly == null) continue;
+                    for (int k = 0; k < poly.Length; k++)
+                    {
+                        if (!init) { b = new Bounds(poly[k], Vector3.zero); init = true; }
+                        else b.Encapsulate(poly[k]);
+                    }
+                }
+            }
+            return b;
+        }
+
+        private static void CreateHorizonBackdrop(Vector3 center)
+        {
+            var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            plane.name = "StreamingHorizonBackdrop";
+            plane.transform.position = new Vector3(center.x, -0.58f, center.z);
+            plane.transform.localScale = new Vector3(260f, 1f, 260f); // 2600m x 2600m continuous base
+            var col = plane.GetComponent<Collider>();
+            if (col != null) UnityEngine.Object.DestroyImmediate(col);
+
+            var mr = plane.GetComponent<MeshRenderer>();
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var mat = new Material(shader)
+            {
+                name = "HorizonBackdropMat",
+                color = new Color(0.28f, 0.31f, 0.27f, 1f)
+            };
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.05f);
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = true;
         }
 
         private static void SetupLighting()
@@ -220,13 +313,13 @@ namespace Project.Diagnostics.Editor.Video
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.color = new Color(1.0f, 0.96f, 0.89f, 1f);
-            sun.intensity = 1.25f;
+            sun.intensity = 1.3f;
             sun.shadows = LightShadows.Soft;
-            sunGo.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(46f, -38f, 0f);
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.55f, 0.64f, 0.76f, 1f);
-            RenderSettings.ambientEquatorColor = new Color(0.45f, 0.48f, 0.50f, 1f);
+            RenderSettings.ambientSkyColor = new Color(0.58f, 0.67f, 0.78f, 1f);
+            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.49f, 0.51f, 1f);
             RenderSettings.ambientGroundColor = new Color(0.28f, 0.27f, 0.25f, 1f);
         }
 
