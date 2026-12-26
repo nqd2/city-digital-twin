@@ -40,7 +40,9 @@ namespace Project.Bootstrap
                     _renderer = new TrafficVisualRenderer();
                 }
 
-                _renderer.UseInstanceColors = ColorVehiclesByBrain;
+                // Honor the legacy host tint switch without changing serialized manager settings.
+                _renderer.BrainRoleProvider = BrainRoleProvider;
+                _renderer.UseInstanceColors = ColorVehiclesByBrain || (BrainRoleProvider?.IsBrainTintRequested ?? false);
                 _renderer.Render(engine, ShowSignalBeacons);
             }
 

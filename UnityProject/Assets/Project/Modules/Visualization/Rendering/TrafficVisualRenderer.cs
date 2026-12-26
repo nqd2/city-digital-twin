@@ -21,20 +21,12 @@ namespace Project.Visualization.Rendering
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int LegacyColorId = Shader.PropertyToID("_Color");
 
-        private static readonly Color[] InstancePaletteColors =
-        {
-            new Color(0.12f, 0.82f, 1.00f, 1f), // 0: Cyan (Aggressive)
-            new Color(0.20f, 0.88f, 0.36f, 1f), // 1: Emerald Green (Normal)
-            new Color(1.00f, 0.36f, 0.12f, 1f), // 2: Amber/Orange-Red (Cautious)
-            new Color(1.00f, 0.88f, 0.20f, 1f), // 3: Bright Gold (Overtake)
-            new Color(0.84f, 0.88f, 0.94f, 1f)  // 4: Neutral Fallback
-        };
-
         /// <summary>
-        /// When true, buckets vehicles by nearest palette match to State.InstanceColors
-        /// (Cyan/Green/Orange-Red/Gold Brain visualization) instead of VehicleType.
+        /// Render active brain roles when available. Offscreen and other callers can still supply
+        /// pre-colored instances without registering a role provider.
         /// </summary>
         public bool UseInstanceColors { get; set; }
+        public IVehicleBrainRoleProvider BrainRoleProvider { get; set; }
 
         private Mesh _unitBoxMesh;
 
@@ -79,11 +71,11 @@ namespace Project.Visualization.Rendering
             _vehicleMaterials[3] = CreateInstancedMaterial(new Color(0.20f, 0.54f, 0.88f, 1f), unlit: false, "TrafficMat_Truck");
             _vehicleMaterials[4] = CreateInstancedMaterial(new Color(0.96f, 0.78f, 0.12f, 1f), unlit: false, "TrafficMat_Bus");
 
-            _instanceColorMaterials[0] = CreateInstancedMaterial(InstancePaletteColors[0], unlit: false, "TrafficMat_BrainCyan");
-            _instanceColorMaterials[1] = CreateInstancedMaterial(InstancePaletteColors[1], unlit: false, "TrafficMat_BrainGreen");
-            _instanceColorMaterials[2] = CreateInstancedMaterial(InstancePaletteColors[2], unlit: false, "TrafficMat_BrainOrange");
-            _instanceColorMaterials[3] = CreateInstancedMaterial(InstancePaletteColors[3], unlit: false, "TrafficMat_BrainGold");
-            _instanceColorMaterials[4] = CreateInstancedMaterial(InstancePaletteColors[4], unlit: false, "TrafficMat_BrainNeutral");
+            _instanceColorMaterials[0] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(0), unlit: false, "TrafficMat_BrainCyan");
+            _instanceColorMaterials[1] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(1), unlit: false, "TrafficMat_BrainGreen");
+            _instanceColorMaterials[2] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(2), unlit: false, "TrafficMat_BrainOrange");
+            _instanceColorMaterials[3] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(3), unlit: false, "TrafficMat_BrainGold");
+            _instanceColorMaterials[4] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(4), unlit: false, "TrafficMat_BrainNeutral");
 
             _poleMaterial = CreateInstancedMaterial(new Color(0.14f, 0.17f, 0.22f, 1f), unlit: false, "TrafficMat_SignalPole");
             _signalGreenMat = CreateInstancedMaterial(new Color(0.12f, 0.96f, 0.32f, 1f), unlit: true, "TrafficMat_SignalGreen");
@@ -119,6 +111,7 @@ namespace Project.Visualization.Rendering
             for (int b = 0; b < VehicleBucketCount; b++) _vehicleBatchCounts[b] = 0;
 
             bool useInstanceColors = UseInstanceColors;
+            IVehicleBrainRoleProvider roles = BrainRoleProvider;
             Material[] activeMaterials = useInstanceColors ? _instanceColorMaterials : _vehicleMaterials;
 
             int cap = state.Capacity;
@@ -126,9 +119,14 @@ namespace Project.Visualization.Rendering
             {
                 if (state.InstanceVisible[i] == 0) continue;
 
-                int bucket = useInstanceColors
-                    ? ResolveInstanceColorBucket(state.InstanceColors[i])
-                    : ResolveVehicleBucket(state.Types[i], i);
+                int bucket;
+                if (!useInstanceColors)
+                    bucket = ResolveVehicleBucket(state.Types[i], i);
+                else if (roles != null && roles.TryGetVehicleBrainId(i, out string brainId))
+                    bucket = BrainRoleColorPalette.ResolveBucket(brainId);
+                else
+                    bucket = BrainRoleColorPalette.ResolveInstanceColorBucket(state.InstanceColors[i]);
+
                 int count = _vehicleBatchCounts[bucket];
                 _vehicleBatches[bucket][count] = ConvertMatrix(state.InstanceMatrices[i]);
                 count++;
@@ -149,26 +147,6 @@ namespace Project.Visualization.Rendering
                     DrawBatch(activeMaterials[b], _vehicleBatches[b], count, ShadowCastingMode.On, true, targetCamera);
                 }
             }
-        }
-
-        private static int ResolveInstanceColorBucket(in float4 color)
-        {
-            int bestBucket = 4;
-            float bestDistSq = float.MaxValue;
-            for (int b = 0; b < InstancePaletteColors.Length; b++)
-            {
-                Color p = InstancePaletteColors[b];
-                float dr = color.x - p.r;
-                float dg = color.y - p.g;
-                float db = color.z - p.b;
-                float distSq = dr * dr + dg * dg + db * db;
-                if (distSq < bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestBucket = b;
-                }
-            }
-            return bestBucket;
         }
 
         private static int ResolveVehicleBucket(VehicleType type, int slotIndex)

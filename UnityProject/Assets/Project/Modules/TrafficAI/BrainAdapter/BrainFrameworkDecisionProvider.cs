@@ -41,7 +41,7 @@ namespace Project.TrafficAI.BrainAdapter
     }
 
     /// <summary>
-    /// Bridges Project.Traffic.Framework's Stage 2.5 ITrafficDecisionProvider hook to up to three
+    /// Bridges Project.Traffic's Stage 2.5 ITrafficDecisionProvider hook to up to three
     /// orthogonal BrainFrameWork scopes (Longitudinal, Lateral, Routing) sharing a single lazy
     /// TrafficWorldSnapshot per vehicle evaluation step.
     /// </summary>

@@ -77,6 +77,19 @@ namespace Project.Traffic
         public TrafficSimulationMetrics Metrics => IsInitialized ? _session.Metrics : default;
         public ITrafficDecisionProvider AttachedDecisionProvider => _session.AttachedDecisionProvider;
 
+        public IVehicleBrainRoleProvider BrainRoleProvider { get; private set; }
+
+        public void RegisterBrainRoleProvider(IVehicleBrainRoleProvider provider)
+        {
+            BrainRoleProvider = provider;
+        }
+
+        public void UnregisterBrainRoleProvider(IVehicleBrainRoleProvider provider)
+        {
+            if (ReferenceEquals(BrainRoleProvider, provider))
+                BrainRoleProvider = null;
+        }
+
         protected virtual void Start()
         {
             if (AutoStart && NetworkAsset != null && NetworkAsset.Data != null)

@@ -1,7 +1,6 @@
 using System;
 using BrainFrameWork;
 using Project.Traffic;
-using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Scripting.APIUpdating;
 
@@ -13,7 +12,7 @@ namespace Project.TrafficAI.BrainAdapter
     /// </summary>
     [MovedFrom(true, "Project.Runtime.Traffic.BrainAdapter", "Project.Runtime.Traffic.BrainAdapter", "TrafficBrainHost")]
     [RequireComponent(typeof(BrainRuntime))]
-    public sealed class TrafficBrainHost : MonoBehaviour
+    public sealed class TrafficBrainHost : MonoBehaviour, IVehicleBrainRoleProvider
     {
         [Header("Simulation Binding")]
         public TrafficSimulationHostBehaviour SimulationManager;
@@ -61,27 +60,16 @@ namespace Project.TrafficAI.BrainAdapter
             }
         }
 
+        bool IVehicleBrainRoleProvider.IsBrainTintRequested => TintVehiclesByBrain;
+
+        private TrafficSimulationHostBehaviour _boundManager;
+        private BrainFrameworkDecisionProvider _boundProvider;
         private Func<long?> _knowledgeVersionProvider;
 
         private void Start()
         {
             InitializeProvider();
             BindToSimulation();
-        }
-
-        private void LateUpdate()
-        {
-            if (!TintVehiclesByBrain || !IsBound || SimulationManager == null || !SimulationManager.IsInitialized || Provider == null)
-            {
-                return;
-            }
-
-            if (!SimulationManager.ColorVehiclesByBrain)
-            {
-                SimulationManager.ColorVehiclesByBrain = true;
-            }
-
-            ApplyBrainColors(SimulationManager.Engine, Provider);
         }
 
         private void OnDisable()
@@ -213,50 +201,28 @@ namespace Project.TrafficAI.BrainAdapter
                 MaxControlledVehicles = MaxControlledVehicles > 0 ? MaxControlledVehicles : int.MaxValue
             };
 
+            if (IsBound && !ReferenceEquals(_boundManager, SimulationManager))
+                UnbindFromSimulation();
+
             SimulationManager.AttachDecisionProvider(Provider, options);
-            if (TintVehiclesByBrain)
-            {
-                SimulationManager.ColorVehiclesByBrain = true;
-            }
+            SimulationManager.RegisterBrainRoleProvider(this);
+            _boundManager = SimulationManager;
+            _boundProvider = Provider;
             IsBound = true;
         }
 
-        private static void ApplyBrainColors(TrafficSimulationEngine engine, BrainFrameworkDecisionProvider provider)
+        public bool TryGetVehicleBrainId(int vehicleIndex, out string brainId)
         {
-            if (engine == null || !engine.IsInitialized || provider == null) return;
+            brainId = null;
+            if (_boundProvider == null || !_boundProvider.TryGetLastTrace(vehicleIndex, out VehicleDecisionTrace trace))
+                return false;
 
-            TrafficSimulationState st = engine.State;
-            int cap = st.Capacity;
-            for (int v = 0; v < cap; v++)
-            {
-                if (st.Active[v] == 0) continue;
-                if (!provider.TryGetLastTrace(v, out VehicleDecisionTrace trace)) continue;
-
-                string latBrain = trace.LateralOutcome != null && trace.LateralOutcome.Report != null
-                    ? trace.LateralOutcome.Report.BrainId
-                    : null;
-                if (string.Equals(latBrain, CongestionOvertakeBrain.DefaultBrainId, StringComparison.Ordinal))
-                {
-                    st.InstanceColors[v] = new float4(1.00f, 0.88f, 0.20f, 1.0f); // Gold = Overtake
-                    continue;
-                }
-
-                string longBrain = trace.LongitudinalOutcome != null && trace.LongitudinalOutcome.Report != null
-                    ? trace.LongitudinalOutcome.Report.BrainId
-                    : null;
-                if (string.Equals(longBrain, AggressiveCruiseBrain.DefaultBrainId, StringComparison.Ordinal))
-                {
-                    st.InstanceColors[v] = new float4(0.12f, 0.82f, 1.00f, 1.0f); // Cyan = Aggressive
-                }
-                else if (string.Equals(longBrain, CautiousCruiseBrain.DefaultBrainId, StringComparison.Ordinal))
-                {
-                    st.InstanceColors[v] = new float4(1.00f, 0.36f, 0.12f, 1.0f); // Orange = Cautious
-                }
-                else if (string.Equals(longBrain, NormalIdmBrain.DefaultBrainId, StringComparison.Ordinal))
-                {
-                    st.InstanceColors[v] = new float4(0.20f, 0.88f, 0.36f, 1.0f); // Green = Normal
-                }
-            }
+            // Overtaking takes precedence over the current longitudinal driving style.
+            string lateral = trace.LateralOutcome?.BrainId;
+            brainId = string.Equals(lateral, CongestionOvertakeBrain.DefaultBrainId, StringComparison.Ordinal)
+                ? lateral
+                : trace.LongitudinalOutcome?.BrainId;
+            return !string.IsNullOrEmpty(brainId);
         }
 
         /// <summary>
@@ -264,11 +230,15 @@ namespace Project.TrafficAI.BrainAdapter
         /// </summary>
         public void UnbindFromSimulation()
         {
-            if (SimulationManager != null && IsBound)
+            if (_boundManager != null)
             {
-                SimulationManager.DetachDecisionProvider();
+                _boundManager.UnregisterBrainRoleProvider(this);
+                if (ReferenceEquals(_boundManager.AttachedDecisionProvider, _boundProvider))
+                    _boundManager.DetachDecisionProvider();
             }
 
+            _boundManager = null;
+            _boundProvider = null;
             IsBound = false;
         }
 

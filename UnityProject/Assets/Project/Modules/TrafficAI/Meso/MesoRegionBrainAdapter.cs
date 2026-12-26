@@ -122,6 +122,12 @@ namespace Project.TrafficAI.Meso
             return _regionScopes.Remove(regionId);
         }
 
+        /// <summary>Remove per-region overrides without resetting the default, telemetry or traces.</summary>
+        public void ClearRegionScopes()
+        {
+            _regionScopes.Clear();
+        }
+
         public BrainScope<BrainContext, MesoRegionPolicyOutput> GetRegionScope(int regionId)
         {
             if (_regionScopes.TryGetValue(regionId, out BrainScope<BrainContext, MesoRegionPolicyOutput> scope))
