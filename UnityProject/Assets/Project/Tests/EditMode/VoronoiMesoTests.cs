@@ -584,33 +584,37 @@ namespace Project.Tests.EditMode
             int regB = coord.RegionMap.GetClusterRegionForJunction(jB);
             engine.SetMesoCoordinator(coord);
 
-            // Car C starts in leftLane at 92m (Region A), needs rightLane (eastExit)
+            LaneVoronoiPartition leftPart = coord.RegionMap.GetLanePartition(leftLane);
+            Assert.IsTrue(leftPart.IsSplit, "Corridor left lane must split between Region A and Region B.");
+            float splitDist = leftPart.SplitDistance;
+
+            // Car C starts in leftLane strictly upstream of splitDist (Region A), needs rightLane (eastExit)
             int carC = engine.SpawnVehicleExact(
-                VehicleType.Car, leftLane, 92f, 10f, subLaneIndex: 0,
+                VehicleType.Car, leftLane, splitDist - 8f, 10f, subLaneIndex: 0,
                 destinationLaneIndex: eastExit, speedPreference: 1f, cooperationWillingness: 0.9f, recklessFlag: 0,
                 explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
             // Fix route so carC currently wants to move from leftLane -> rightLane -> eastExit
             engine.AssignRouteManual(carC, rightLane, eastExit);
             uint carTrip = engine.State.Behavior[carC].TripId;
 
-            // Block physical gap directly beside C with a willing motorbike M at 86m (Region A, behind midpoint)
-            // plus a lead car on rightLane at 96m so the gap stays closed while C crosses midpoint
+            // Block physical gap directly beside C with a willing motorbike M in Region A (behind midpoint)
+            // plus a lead car on rightLane ahead of C so the gap stays closed while C crosses midpoint
             int motoM = engine.SpawnVehicleExact(
-                VehicleType.Motorbike, rightLane, 86f, 8f, subLaneIndex: 0,
+                VehicleType.Motorbike, rightLane, splitDist - 14f, 8f, subLaneIndex: 0,
                 destinationLaneIndex: eastExit, speedPreference: 1f, cooperationWillingness: 0.95f, recklessFlag: 0,
                 explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
             uint motoTrip = engine.State.Behavior[motoM].TripId;
 
             int blocker = engine.SpawnVehicleExact(
-                VehicleType.Car, rightLane, 99.5f, 9f, subLaneIndex: 0,
+                VehicleType.Car, rightLane, splitDist - 0.5f, 9f, subLaneIndex: 0,
                 destinationLaneIndex: eastExit, speedPreference: 1f, cooperationWillingness: 0.9f, recklessFlag: 0,
                 explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
 
             // Step in Region A so commitment is created with motoM as helper
             for (int s = 0; s < 5; s++)
             {
-                // Pin positions in A before crossing (blocker stays >6m ahead so motoM is selected as helper while gap remains closed)
-                float cPos = 93f + s * 0.5f;
+                // Pin positions strictly upstream of splitDist in Region A before crossing
+                float cPos = (splitDist - 7f) + s * 0.5f;
                 var ck = engine.State.Kinematics[carC]; ck.DistanceAlongLane = cPos; ck.Speed = 9f; engine.State.Kinematics[carC] = ck;
                 var mk = engine.State.Kinematics[motoM]; mk.DistanceAlongLane = cPos - 4.0f; mk.Speed = 9f; engine.State.Kinematics[motoM] = mk;
                 var bk = engine.State.Kinematics[blocker]; bk.DistanceAlongLane = cPos + 6.5f; bk.Speed = 9f; engine.State.Kinematics[blocker] = bk;
@@ -630,10 +634,10 @@ namespace Project.Tests.EditMode
             Assert.AreEqual(regA, cBefore.RequesterOwnerRegionId);
             Assert.Greater(waitBefore, 0f);
 
-            // Move Car C across 100m midpoint into Region B while Motorbike M stays in Region A (< 100m)
-            var ckCross = engine.State.Kinematics[carC]; ckCross.DistanceAlongLane = 104f; ckCross.Speed = 9f; engine.State.Kinematics[carC] = ckCross;
-            var mkStay = engine.State.Kinematics[motoM]; mkStay.DistanceAlongLane = 92f; mkStay.Speed = 7f; engine.State.Kinematics[motoM] = mkStay;
-            var bkAhead = engine.State.Kinematics[blocker]; bkAhead.DistanceAlongLane = 110.5f; bkAhead.Speed = 9f; engine.State.Kinematics[blocker] = bkAhead;
+            // Move Car C across splitDist into Region B while Motorbike M stays in Region A (< splitDist)
+            var ckCross = engine.State.Kinematics[carC]; ckCross.DistanceAlongLane = splitDist + 4f; ckCross.Speed = 9f; engine.State.Kinematics[carC] = ckCross;
+            var mkStay = engine.State.Kinematics[motoM]; mkStay.DistanceAlongLane = splitDist - 8f; mkStay.Speed = 7f; engine.State.Kinematics[motoM] = mkStay;
+            var bkAhead = engine.State.Kinematics[blocker]; bkAhead.DistanceAlongLane = splitDist + 10.5f; bkAhead.Speed = 9f; engine.State.Kinematics[blocker] = bkAhead;
             engine.Step(0.05f);
 
             Assert.AreEqual(regB, coord.GetVehicleOwnerRegion(carC), "Car C must transfer immediately to Region B after crossing midpoint.");
@@ -652,7 +656,7 @@ namespace Project.Tests.EditMode
             // Now complete the lane change into target lane and verify resolution propagates cleanly
             var ckDone = engine.State.Kinematics[carC];
             ckDone.LaneIndex = rightLane;
-            ckDone.DistanceAlongLane = 115f;
+            ckDone.DistanceAlongLane = splitDist + 15f;
             engine.State.Kinematics[carC] = ckDone;
             engine.Step(0.05f);
 
@@ -660,6 +664,97 @@ namespace Project.Tests.EditMode
             Assert.Greater(coord.Telemetry.CompletedCommitmentCount, 0);
             Assert.AreEqual(carTrip, engine.State.Behavior[carC].TripId);
             Assert.AreEqual(motoTrip, engine.State.Behavior[motoM].TripId);
+        }
+
+        [Test]
+        public void CrossBoundaryHandoff_ExactSplitBoundaryAndHelperFollowThrough_MaintainsSingleOwner()
+        {
+            var opts = TwoJunctionCorridorOptions.DedicatedBay(200f);
+            opts.ThroughLanesBeforeB = 1;
+            TwoJunctionCorridorResult corridor = TwoJunctionCorridorBuilder.BuildWithMetadata(opts);
+
+            var cfg = TrafficConfig.Default;
+            cfg.EnableAdaptiveSignals = false;
+            cfg.EnableDynamicLaneSelection = false;
+
+            using var engine = new TrafficSimulationEngine(corridor.Map, 0, 14f, cfg, initialCapacity: 64, spawnInitialFleet: false);
+
+            int leftLane = FindLaneIndex(corridor.Map, corridor.CorridorABLeftLaneId);
+            int rightLane = FindLaneIndex(corridor.Map, corridor.CorridorABThroughLaneIds[0]);
+            int eastExit = FindLaneIndex(corridor.Map, corridor.EastExitLaneIds[0]);
+            int jA = FindJunctionIndex(corridor.Map, corridor.JunctionAId);
+            int jB = FindJunctionIndex(corridor.Map, corridor.JunctionBId);
+
+            var mOpts = MesoCoordinatorOptions.Default;
+            mOpts.EnableFlowPacing = false;
+            mOpts.BaseLaneChangeLookaheadMeters = 130f;
+            mOpts.MaxLaneChangeLookaheadMeters = 180f;
+            mOpts.BaseHelperSearchRearMeters = 30f;
+            var coord = new VoronoiMesoCoordinator(engine.Graph, options: mOpts);
+            int regA = coord.RegionMap.GetClusterRegionForJunction(jA);
+            int regB = coord.RegionMap.GetClusterRegionForJunction(jB);
+            engine.SetMesoCoordinator(coord);
+
+            float splitDist = coord.RegionMap.GetLanePartition(leftLane).SplitDistance;
+            Assert.AreEqual(regA, coord.RegionMap.GetOwnerRegion(leftLane, splitDist - 0.001f));
+            Assert.AreEqual(regB, coord.RegionMap.GetOwnerRegion(leftLane, splitDist),
+                "Exact SplitDistance boundary point must belong deterministically to downstream Region B.");
+
+            int carC = engine.SpawnVehicleExact(
+                VehicleType.Car, leftLane, splitDist - 8f, 9f, 0, eastExit, 1f, 0.9f, 0,
+                explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
+            engine.AssignRouteManual(carC, rightLane, eastExit);
+            int motoM = engine.SpawnVehicleExact(
+                VehicleType.Motorbike, rightLane, splitDist - 12f, 9f, 0, eastExit, 1f, 0.95f, 0,
+                explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
+            int blocker = engine.SpawnVehicleExact(
+                VehicleType.Car, rightLane, splitDist - 1.5f, 9f, 0, eastExit, 1f, 0.9f, 0,
+                explicitRoute: new[] { rightLane, eastExit }, computeAStarRoute: false);
+
+            for (int s = 0; s < 4; s++)
+            {
+                float cPos = (splitDist - 7f) + s * 0.5f;
+                var ck = engine.State.Kinematics[carC]; ck.DistanceAlongLane = cPos; ck.Speed = 9f; engine.State.Kinematics[carC] = ck;
+                var mk = engine.State.Kinematics[motoM]; mk.DistanceAlongLane = cPos - 4.0f; mk.Speed = 9f; engine.State.Kinematics[motoM] = mk;
+                var bk = engine.State.Kinematics[blocker]; bk.DistanceAlongLane = cPos + 6.5f; bk.Speed = 9f; engine.State.Kinematics[blocker] = bk;
+                engine.Step(0.05f);
+            }
+
+            var active = new List<MesoCommitment>();
+            coord.GetActiveCommitments(active);
+            MesoCommitment cInitial = active.First(c => c.RequesterVehicleId == carC);
+            ulong coordId = cInitial.CoordinationId;
+            Assert.AreEqual(regA, cInitial.RequesterOwnerRegionId);
+            Assert.AreEqual(regA, cInitial.HelperOwnerRegionId);
+
+            // Step 1: Car C crosses onto exact SplitDistance while helper M stays in Region A
+            var ck1 = engine.State.Kinematics[carC]; ck1.DistanceAlongLane = splitDist; ck1.Speed = 9f; engine.State.Kinematics[carC] = ck1;
+            var mk1 = engine.State.Kinematics[motoM]; mk1.DistanceAlongLane = splitDist - 5f; mk1.Speed = 8f; engine.State.Kinematics[motoM] = mk1;
+            var bk1 = engine.State.Kinematics[blocker]; bk1.DistanceAlongLane = splitDist + 6.5f; bk1.Speed = 9f; engine.State.Kinematics[blocker] = bk1;
+            engine.Step(0.05f);
+
+            Assert.AreEqual(regB, coord.GetVehicleOwnerRegion(carC));
+            Assert.AreEqual(regA, coord.GetVehicleOwnerRegion(motoM));
+            int handoffsAfterCar = coord.Telemetry.CommitmentHandoffCount;
+            Assert.GreaterOrEqual(handoffsAfterCar, 1);
+            Assert.IsTrue(coord.TryGetActiveCommitment(coordId, out MesoCommitment cMid));
+            Assert.AreEqual(regB, cMid.RequesterOwnerRegionId);
+            Assert.AreEqual(regA, cMid.HelperOwnerRegionId);
+
+            // Step 2: Helper M also crosses into Region B — commitment hands off helper cleanly with preserved wait
+            var ck2 = engine.State.Kinematics[carC]; ck2.DistanceAlongLane = splitDist + 6f; ck2.Speed = 9f; engine.State.Kinematics[carC] = ck2;
+            var mk2 = engine.State.Kinematics[motoM]; mk2.DistanceAlongLane = splitDist + 1f; mk2.Speed = 8f; engine.State.Kinematics[motoM] = mk2;
+            var bk2 = engine.State.Kinematics[blocker]; bk2.DistanceAlongLane = splitDist + 12.5f; bk2.Speed = 9f; engine.State.Kinematics[blocker] = bk2;
+            engine.Step(0.05f);
+
+            Assert.AreEqual(regB, coord.GetVehicleOwnerRegion(carC));
+            Assert.AreEqual(regB, coord.GetVehicleOwnerRegion(motoM));
+            Assert.Greater(coord.Telemetry.CommitmentHandoffCount, handoffsAfterCar,
+                "Helper crossing midpoint must record a clean helper ownership handoff.");
+            Assert.IsTrue(coord.TryGetActiveCommitment(coordId, out MesoCommitment cBoth));
+            Assert.AreEqual(regB, cBoth.RequesterOwnerRegionId);
+            Assert.AreEqual(regB, cBoth.HelperOwnerRegionId);
+            Assert.Greater(cBoth.AccumulatedWaitSec, cMid.AccumulatedWaitSec);
         }
 
         #endregion
