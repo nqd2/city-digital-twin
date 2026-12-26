@@ -8,12 +8,11 @@ namespace Project.Traffic
 {
     /// <summary>
     /// Stage 4 (Burst Parallel):
-    /// Core microscopic vehicle simulation job:
-    /// - O(1) sublane-aware leader lookup (same lane + peek across junction into next lane)
-    /// - Intelligent Driver Model (IDM) longitudinal car-following (with optional external VehicleControlOverride)
-    /// - TM:PE-inspired MayChangeSegment junction rules (Signal, Blocked-Junction, Priority/Conflict TTC, Anti-Deadlock)
-    /// - Smooth Bezier curve traversal across junctions & lateral offset interpolation
-    /// - Direct GPU-instancing TRS matrix & color output (0 B GC)
+    /// Core microscopic vehicle simulation job orchestrating 4 Burst-safe static helpers:
+    /// - VehicleLeaderScanner (sublane-aware leader lookup, target-lane peek, VietnamUrban filtering)
+    /// - VehicleLongitudinalModel (IDM car-following, overrides, curvature-aware corner speed limit)
+    /// - JunctionEntryRules (signal, blocked-junction, priority/conflict TTC, anti-deadlock)
+    /// - VehicleKinematicsIntegrator (polyline pose, lateral yaw, heading smoothing, GPU-instancing TRS)
     /// </summary>
     [BurstCompile]
     public struct VehicleMicroSimJob : IJobParallelFor
@@ -103,27 +102,11 @@ namespace Project.Traffic
                 return;
             }
 
-            // Write single-mesh unit-box TRS matrix (unit box spans y in [0, 1], centered in XZ)
-            float3 fwd = kin.Forward;
-            if (math.lengthsq(fwd) < 1e-6f) fwd = new float3(0f, 0f, 1f);
-            fwd = math.normalize(fwd);
-            quaternion rot = quaternion.LookRotationSafe(fwd, new float3(0f, 1f, 0f));
-            float3 scale = new float3(spec.Width, spec.Height, spec.Length);
-
-            // Slight vertical lift (0.04m) so vehicles sit cleanly above road markings without z-fighting
-            float3 renderPos = kin.Position + new float3(0f, 0.04f, 0f);
-            InstanceMatrices[v] = float4x4.TRS(renderPos, rot, scale);
-
-            float4 col = spec.BaseColor * beh.ColorTint;
-            col.w = 1.0f;
-            // Subtle braking feedback: slightly warmer/redder tint when sharply decelerating or stopped at signal
-            if (kin.Acceleration < -2.0f || beh.TransitState == (byte)VehicleTransitState.WaitingSignal)
-            {
-                col.x = math.min(1f, col.x * 1.08f);
-                col.y *= 0.88f;
-                col.z *= 0.88f;
-            }
-            InstanceColors[v] = col;
+            VehicleKinematicsIntegrator.ComputeRenderInstance(
+                in kin, in beh, in spec,
+                out float4x4 instanceMatrix, out float4 instanceColor);
+            InstanceMatrices[v] = instanceMatrix;
+            InstanceColors[v] = instanceColor;
             InstanceVisible[v] = 1;
         }
 
@@ -208,9 +191,10 @@ namespace Project.Traffic
 
             // 1. Find physical leader ahead (sublane-aware) on current lane, or peek into next lane across junction
             byte mySubMask = TrafficGraphQueries.ComputeSubLaneMask(lane, vType, spec, kin.SubLaneIndex, Profile);
-            FindLeaderOnLaneAndAhead(
+            VehicleLeaderScanner.FindLeaderOnLaneAndAhead(
                 v, laneIdx, kin.DistanceAlongLane, spec.Length, mySubMask,
                 plannedTr, nextLaneIdx,
+                in Lanes, in Transitions, in LaneVehicleStart, in LaneVehicleCount, in SortedLaneVehicles,
                 out float gapToLeader, out float leaderSpeed);
 
             // 1b. 2D Spatial Hash OBB hitbox check for crossing/merging vehicles & overlapping adjacent lanes
@@ -240,34 +224,17 @@ namespace Project.Traffic
             }
             else
             {
-                // VietnamUrban right-side motorbike filtering: if stuck behind a slow/stopped vehicle on a wide lane (>=3.35m),
-                // check if right curb sub-lane 2 (0b100) is open and shift smoothly right to filter past!
-                if (Profile == TrafficProfile.VietnamUrban &&
-                    vType == VehicleType.Motorbike &&
-                    lane.AllowsRightFiltering &&
-                    kin.SubLaneIndex != 2 &&
-                    gapToLeader < 10.0f &&
-                    leaderSpeed < desiredSpeed * 0.65f &&
-                    IsSubLaneClear(v, laneIdx, kin.DistanceAlongLane, 0b100, rearMargin: 3.0f, frontMargin: 8.0f))
-                {
-                    kin.SubLaneIndex = 2;
-                    kin.TargetLateralOffset = TrafficGraphQueries.ComputeSubLaneOffset(lane, vType, spec, 2, Profile);
-                    mySubMask = 0b100;
-                    FindLeaderOnLaneAndAhead(
-                        v, laneIdx, kin.DistanceAlongLane, spec.Length, mySubMask,
-                        plannedTr, nextLaneIdx,
-                        out gapToLeader, out leaderSpeed);
-                }
-                else
-                {
-                    kin.TargetLateralOffset = TrafficGraphQueries.ComputeSubLaneOffset(lane, vType, spec, kin.SubLaneIndex, Profile);
-                }
+                VehicleLeaderScanner.TryApplyRightCurbFiltering(
+                    v, laneIdx, in lane, vType, in spec, Profile, desiredSpeed,
+                    plannedTr, nextLaneIdx,
+                    in Lanes, in Transitions, in LaneVehicleStart, in LaneVehicleCount, in SortedLaneVehicles,
+                    ref kin, ref mySubMask, ref gapToLeader, ref leaderSpeed);
             }
 
             // 2. Compute longitudinal acceleration (external override or default IDM)
             bool hasLongOverride = (ov.OverrideFlags & VehicleControlOverride.FlagLongitudinal) != 0;
-            float accel = ComputeLongitudinalAcceleration(
-                in ov, hasLongOverride, kin.Speed, desiredSpeed, speedCap, gapToLeader, leaderSpeed, in spec);
+            float accel = VehicleLongitudinalModel.ComputeLongitudinalAcceleration(
+                in ov, hasLongOverride, kin.Speed, desiredSpeed, speedCap, gapToLeader, leaderSpeed, in spec, DeltaTime);
 
             // 3. Evaluate TM:PE-inspired Junction Rules when approaching end of lane
             float distToStopLine = math.max(0f, lane.Length - kin.DistanceAlongLane - spec.Length * 0.5f);
@@ -277,122 +244,14 @@ namespace Project.Traffic
             if (plannedTr >= 0 && distToStopLine <= math.max(18.0f, brakingDist + 10.0f))
             {
                 LaneTransition tr = Transitions[plannedTr];
-                newTransitState = (byte)VehicleTransitState.ApproachingJunction;
-
-                // Cornering target speed approaching non-straight transitions (unless explicit Acceleration/Stop override)
-                bool applyCornerLimit = !hasLongOverride ||
-                                        ov.LongitudinalMode == (byte)LongitudinalControlMode.UseDefault ||
-                                        ov.LongitudinalMode == (byte)LongitudinalControlMode.TargetSpeed;
-                if (applyCornerLimit && tr.TurnType != (byte)TurnKind.Straight)
-                {
-                    float turnMaxSpeed = ComputeCornerSpeedLimit(in tr, spec.Length, lane.SpeedLimitMps);
-                    if (kin.Speed > turnMaxSpeed && distToStopLine < 16.0f)
-                    {
-                        float cornerDecel = (turnMaxSpeed * turnMaxSpeed - kin.Speed * kin.Speed) / (2.0f * math.max(1.5f, distToStopLine));
-                        accel = math.min(accel, math.max(-spec.MaxBraking, cornerDecel));
-                    }
-                }
-
-                JunctionControlIntent jIntent = hasLongOverride
-                    ? (JunctionControlIntent)ov.JunctionIntent
-                    : JunctionControlIntent.RespectRules;
-
-                bool mustStop = false;
-                byte stopReason = (byte)VehicleTransitState.ApproachingJunction;
-
-                if (jIntent != JunctionControlIntent.ForceProceed)
-                {
-                    int jIdx = tr.JunctionIndex;
-                    if (jIdx >= 0 && jIdx < Junctions.Length)
-                    {
-                        JunctionData jd = Junctions[jIdx];
-
-                        // 3a. Traffic Signal Check
-                        if (jd.ControlType == (byte)TrafficControlKind.TrafficSignal &&
-                            jd.SignalIndex >= 0 && jd.SignalIndex < JunctionLights.Length)
-                        {
-                            JunctionLightState light = JunctionLights[jd.SignalIndex];
-                            SignalColor sig = TrafficGraphQueries.GetSignalColorForApproach(light, tr.ApproachGroup);
-
-                            if (sig == SignalColor.Red || sig == SignalColor.AllRed)
-                            {
-                                // Reckless drivers still respect red unless already practically past stop line
-                                if (distToStopLine > 0.2f || kin.Speed < 3.0f)
-                                {
-                                    mustStop = true;
-                                    stopReason = (byte)VehicleTransitState.WaitingSignal;
-                                }
-                            }
-                            else if (sig == SignalColor.Yellow)
-                            {
-                                // Stop on yellow if vehicle can brake comfortably before the stop line
-                                float comfortableStop = (kin.Speed * kin.Speed) / (2.0f * spec.ComfortDeceleration * 1.25f);
-                                if (distToStopLine > comfortableStop + 1.0f && beh.RecklessFlag == 0)
-                                {
-                                    mustStop = true;
-                                    stopReason = (byte)VehicleTransitState.WaitingSignal;
-                                }
-                            }
-                        }
-
-                        // 3b. Blocked Junction Check (do not enter intersection if target lane entry is full)
-                        bool isNonStraightTurn = tr.TurnType != (byte)TurnKind.Straight;
-                        float blockBypassLimit = isNonStraightTurn ? (DeadlockTimeoutSec * 2.5f) : DeadlockTimeoutSec;
-                        if (!mustStop && EnableBlockedJunctionCheck != 0 &&
-                            distToStopLine <= 16.0f &&
-                            nextLaneIdx >= 0 && nextLaneIdx < LaneStats.Length &&
-                            beh.BlockTimer < blockBypassLimit)
-                        {
-                            float neededClearance = spec.Length + (isNonStraightTurn ? 1.8f : 1.4f);
-                            if (LaneStats[nextLaneIdx].TailClearance < neededClearance &&
-                                Lanes[nextLaneIdx].Length >= neededClearance + 2.0f)
-                            {
-                                mustStop = true;
-                                stopReason = (byte)VehicleTransitState.BlockedJunction;
-                            }
-                        }
-
-                        // 3c. Priority & Conflict Detection (Uncontrolled / Yield / Stop / Roundabout / Unprotected Left)
-                        if (!mustStop && EnablePriorityRules != 0 &&
-                            distToStopLine <= 16.0f &&
-                            tr.ConflictMask != 0UL &&
-                            beh.BlockTimer < DeadlockTimeoutSec)
-                        {
-                            bool checkPriority = (jd.ControlType != (byte)TrafficControlKind.TrafficSignal) ||
-                                                 (tr.TurnType == (byte)TurnKind.Left) ||
-                                                 (tr.TurnType == (byte)TurnKind.UTurn);
-
-                            if (checkPriority && HasHigherPriorityConflict(v, jIdx, tr, distToStopLine, kin.Speed))
-                            {
-                                mustStop = true;
-                                stopReason = (byte)VehicleTransitState.WaitingPriority;
-                            }
-                        }
-                    }
-
-                    if (!mustStop && jIntent == JunctionControlIntent.ForceYield)
-                    {
-                        mustStop = true;
-                        stopReason = (byte)VehicleTransitState.WaitingPriority;
-                    }
-                }
-
-                if (mustStop)
-                {
-                    newTransitState = stopReason;
-                    // Aim bumper cleanly 0.5m before the stop line using tight stop-line IDM spec
-                    VehicleSpec stopSpec = spec;
-                    stopSpec.MinGap = 0.5f;
-                    stopSpec.TimeHeadway = 0.8f;
-                    float stopGap = math.max(0.05f, distToStopLine);
-                    float stopAccel = ComputeIdmAcceleration(kin.Speed, desiredSpeed, stopGap, 0f, stopSpec);
-                    accel = math.min(accel, stopAccel);
-
-                    if (distToStopLine <= 1.5f && kin.Speed < 3.0f)
-                    {
-                        accel = math.min(accel, -spec.MaxBraking);
-                    }
-                }
+                JunctionRuleResult jRule = JunctionEntryRules.EvaluateApproachingJunction(
+                    v, in lane, in tr, nextLaneIdx, in spec, in ov, hasLongOverride, in kin, in beh,
+                    desiredSpeed, distToStopLine, accel,
+                    EnableBlockedJunctionCheck, EnablePriorityRules, DeadlockTimeoutSec,
+                    in Lanes, in TransitionCurvePoints, in Junctions, in JunctionLights,
+                    in LaneStats, in JunctionVehicleCount, in JunctionVehicles);
+                newTransitState = jRule.TransitState;
+                accel = jRule.MaxAccel;
             }
 
             // Update wait & deadlock timers
@@ -456,24 +315,11 @@ namespace Project.Traffic
             if (nextDist < lane.Length)
             {
                 kin.DistanceAlongLane = nextDist;
-                TrafficGraphQueries.EvaluatePolyline(
-                    LaneCenterlinePoints, LaneCenterlineCumDist,
+                VehicleKinematicsIntegrator.ApplyPolylinePose(
+                    in LaneCenterlinePoints, in LaneCenterlineCumDist,
                     lane.CenterlineStart, lane.CenterlineCount,
                     nextDist, lane.EntryPosition, lane.EntryForward,
-                    out float3 basePos, out float3 baseFwd);
-
-                if (math.abs(latDiff) > 0.08f && kin.Speed > 1.0f)
-                {
-                    float yawRatio = math.clamp(latDiff * 0.14f, -0.22f, 0.22f);
-                    float3 baseRight = new float3(baseFwd.z, 0f, -baseFwd.x);
-                    baseFwd = math.normalizesafe(baseFwd + baseRight * yawRatio, baseFwd);
-                }
-
-                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, maxTurnDegPerSec);
-                float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
-                kin.Position = basePos + right * kin.LateralOffset;
-                kin.Forward = smoothFwd;
+                    latDiff, spec.Length, DeltaTime, ref kin);
             }
             else
             {
@@ -511,24 +357,11 @@ namespace Project.Traffic
                 beh.TransitState = (byte)VehicleTransitState.TraversingJunction;
                 beh.BlockTimer = 0f;
 
-                TrafficGraphQueries.EvaluatePolyline(
-                    TransitionCurvePoints, TransitionCurveCumDist,
+                VehicleKinematicsIntegrator.ApplyPolylinePose(
+                    in TransitionCurvePoints, in TransitionCurveCumDist,
                     tr.CurvePointStart, tr.CurvePointCount,
                     kin.DistanceAlongCurve, lane.ExitPosition, lane.ExitForward,
-                    out float3 curvePos, out float3 curveFwd);
-
-                if (math.abs(latDiff) > 0.08f && kin.Speed > 1.0f)
-                {
-                    float yawRatio = math.clamp(latDiff * 0.14f, -0.22f, 0.22f);
-                    float3 curveRight = new float3(curveFwd.z, 0f, -curveFwd.x);
-                    curveFwd = math.normalizesafe(curveFwd + curveRight * yawRatio, curveFwd);
-                }
-
-                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, maxTurnDegPerSec);
-                float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
-                kin.Position = curvePos + right * kin.LateralOffset;
-                kin.Forward = smoothFwd;
+                    latDiff, spec.Length, DeltaTime, ref kin);
             }
         }
 
@@ -545,7 +378,8 @@ namespace Project.Traffic
             int toLaneIdx = tr.ToLaneIndex;
             LaneData toLane = Lanes[toLaneIdx];
 
-            float turnCap = ComputeCornerSpeedLimit(in tr, spec.Length, toLane.SpeedLimitMps);
+            float turnCap = VehicleLongitudinalModel.ComputeCornerSpeedLimit(
+                in tr, in TransitionCurvePoints, spec.Length, toLane.SpeedLimitMps);
 
             float speedCap = math.min(turnCap, math.min(spec.MaxSpeedMps, GlobalMaxSpeedMps));
             float desiredSpeed = math.max(2.5f, speedCap * spec.SpeedLimitFactor * beh.SpeedPreference);
@@ -553,22 +387,10 @@ namespace Project.Traffic
             // Check leader at start of target lane AND 2D OBB hitboxes of other vehicles inside/entering the junction
             byte targetSubMask = TrafficGraphQueries.ComputeSubLaneMask(toLane, vType, spec, kin.SubLaneIndex, Profile);
             float distRemainingOnCurve = math.max(0f, tr.CurveLength - kin.DistanceAlongCurve);
-            float gapToLeader = 60.0f;
-            float leaderSpeed = desiredSpeed;
-
-            if (toLaneIdx >= 0 && toLaneIdx < LaneVehicleCount.Length)
-            {
-                int start = LaneVehicleStart[toLaneIdx];
-                int count = LaneVehicleCount[toLaneIdx];
-                for (int i = 0; i < count; i++)
-                {
-                    LaneVehicleEntry e = SortedLaneVehicles[start + i];
-                    if ((e.SubLaneMask & targetSubMask) == 0) continue;
-                    gapToLeader = math.max(0.1f, distRemainingOnCurve + (e.DistanceAlongLane - e.Length * 0.5f) - spec.Length * 0.5f);
-                    leaderSpeed = e.Speed;
-                    break;
-                }
-            }
+            VehicleLeaderScanner.FindLeaderOnTargetLaneFromCurve(
+                toLaneIdx, distRemainingOnCurve, spec.Length, targetSubMask, desiredSpeed,
+                in LaneVehicleStart, in LaneVehicleCount, in SortedLaneVehicles,
+                out float gapToLeader, out float leaderSpeed);
 
             SpatialHitboxGrid.QueryForwardClearance(
                 v, kin.LaneIndex, myIsInsideJunction: 1,
@@ -582,8 +404,8 @@ namespace Project.Traffic
             }
 
             bool hasLongOverride = (ov.OverrideFlags & VehicleControlOverride.FlagLongitudinal) != 0;
-            float accel = ComputeLongitudinalAcceleration(
-                in ov, hasLongOverride, kin.Speed, desiredSpeed, speedCap, gapToLeader, leaderSpeed, in spec);
+            float accel = VehicleLongitudinalModel.ComputeLongitudinalAcceleration(
+                in ov, hasLongOverride, kin.Speed, desiredSpeed, speedCap, gapToLeader, leaderSpeed, in spec, DeltaTime);
             accel = math.clamp(accel, -spec.MaxBraking, spec.MaxAcceleration);
 
             float newSpeed = math.max(0f, kin.Speed + accel * DeltaTime);
@@ -617,24 +439,11 @@ namespace Project.Traffic
             if (nextCurveDist < tr.CurveLength)
             {
                 kin.DistanceAlongCurve = nextCurveDist;
-                TrafficGraphQueries.EvaluatePolyline(
-                    TransitionCurvePoints, TransitionCurveCumDist,
+                VehicleKinematicsIntegrator.ApplyPolylinePose(
+                    in TransitionCurvePoints, in TransitionCurveCumDist,
                     tr.CurvePointStart, tr.CurvePointCount,
                     nextCurveDist, toLane.EntryPosition, toLane.EntryForward,
-                    out float3 curvePos, out float3 curveFwd);
-
-                if (math.abs(latDiff) > 0.08f && kin.Speed > 1.0f)
-                {
-                    float yawRatio = math.clamp(latDiff * 0.14f, -0.22f, 0.22f);
-                    float3 curveRight = new float3(curveFwd.z, 0f, -curveFwd.x);
-                    curveFwd = math.normalizesafe(curveFwd + curveRight * yawRatio, curveFwd);
-                }
-
-                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, curveFwd, DeltaTime, maxTurnDegPerSec);
-                float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
-                kin.Position = curvePos + right * kin.LateralOffset;
-                kin.Forward = smoothFwd;
+                    latDiff, spec.Length, DeltaTime, ref kin);
             }
             else
             {
@@ -660,298 +469,12 @@ namespace Project.Traffic
                     }
                 }
 
-                TrafficGraphQueries.EvaluatePolyline(
-                    LaneCenterlinePoints, LaneCenterlineCumDist,
+                VehicleKinematicsIntegrator.ApplyPolylinePose(
+                    in LaneCenterlinePoints, in LaneCenterlineCumDist,
                     toLane.CenterlineStart, toLane.CenterlineCount,
                     overshoot, toLane.EntryPosition, toLane.EntryForward,
-                    out float3 basePos, out float3 baseFwd);
-
-                if (math.abs(latDiff) > 0.08f && kin.Speed > 1.0f)
-                {
-                    float yawRatio = math.clamp(latDiff * 0.14f, -0.22f, 0.22f);
-                    float3 baseRight = new float3(baseFwd.z, 0f, -baseFwd.x);
-                    baseFwd = math.normalizesafe(baseFwd + baseRight * yawRatio, baseFwd);
-                }
-
-                float maxTurnDegPerSec = ComputeMaxTurnDegPerSec(spec.Length);
-                float3 smoothFwd = RotateForwardSmooth(kin.Forward, baseFwd, DeltaTime, maxTurnDegPerSec);
-                float3 right = new float3(smoothFwd.z, 0f, -smoothFwd.x);
-                kin.Position = basePos + right * kin.LateralOffset;
-                kin.Forward = smoothFwd;
+                    latDiff, spec.Length, DeltaTime, ref kin);
             }
-        }
-
-        private float ComputeLongitudinalAcceleration(
-            in VehicleControlOverride ov,
-            bool hasLongOverride,
-            float currentSpeed,
-            float defaultDesiredSpeed,
-            float speedCap,
-            float gapToLeader,
-            float leaderSpeed,
-            in VehicleSpec spec)
-        {
-            if (!hasLongOverride || ov.LongitudinalMode == (byte)LongitudinalControlMode.UseDefault)
-            {
-                return ComputeIdmAcceleration(currentSpeed, defaultDesiredSpeed, gapToLeader, leaderSpeed, in spec);
-            }
-
-            LongitudinalControlMode mode = (LongitudinalControlMode)ov.LongitudinalMode;
-            if (mode == LongitudinalControlMode.TargetSpeed)
-            {
-                float targetV = math.clamp(ov.TargetSpeedMps, 0f, speedCap);
-                if (targetV <= 0.05f)
-                {
-                    return currentSpeed > 0.05f
-                        ? -math.min(spec.MaxBraking, math.max(spec.ComfortDeceleration, currentSpeed / math.max(0.2f, DeltaTime)))
-                        : 0f;
-                }
-
-                float idmAccel = ComputeIdmAcceleration(currentSpeed, math.max(0.5f, targetV), gapToLeader, leaderSpeed, in spec);
-                if (currentSpeed > targetV + 0.1f)
-                {
-                    float brakeToTarget = (targetV - currentSpeed) / math.max(0.25f, DeltaTime * 4f);
-                    idmAccel = math.min(idmAccel, math.max(-spec.ComfortDeceleration, brakeToTarget));
-                }
-                return math.clamp(idmAccel, -spec.MaxBraking, spec.MaxAcceleration);
-            }
-
-            if (mode == LongitudinalControlMode.Acceleration)
-            {
-                float a = math.clamp(ov.AccelerationMps2, -spec.MaxBraking, spec.MaxAcceleration);
-                if (currentSpeed >= speedCap && a > 0f)
-                {
-                    a = 0f;
-                }
-                return a;
-            }
-
-            // LongitudinalControlMode.Stop
-            if (currentSpeed <= 0.05f) return 0f;
-            float stopDecel = math.min(spec.MaxBraking, math.max(spec.ComfortDeceleration, currentSpeed / math.max(0.2f, DeltaTime)));
-            return -stopDecel;
-        }
-
-        private bool IsSubLaneClear(int myVehicleId, int laneIdx, float myDist, byte targetSubMask, float rearMargin, float frontMargin)
-        {
-            int start = LaneVehicleStart[laneIdx];
-            int count = LaneVehicleCount[laneIdx];
-            for (int i = 0; i < count; i++)
-            {
-                LaneVehicleEntry e = SortedLaneVehicles[start + i];
-                if (e.VehicleId == myVehicleId) continue;
-                if ((e.SubLaneMask & targetSubMask) == 0) continue;
-                float diff = e.DistanceAlongLane - myDist;
-                if (diff > -rearMargin && diff < frontMargin)
-                    return false;
-            }
-            return true;
-        }
-
-        private void FindLeaderOnLaneAndAhead(
-            int myVehicleId,
-            int laneIdx,
-            float myDist,
-            float myLength,
-            byte mySubMask,
-            int plannedTr,
-            int nextLaneIdx,
-            out float gap,
-            out float leaderSpeed)
-        {
-            gap = 60.0f;
-            leaderSpeed = 30.0f;
-            float myFront = myDist + myLength * 0.5f;
-
-            // 1. Search sorted slice of current lane
-            int start = LaneVehicleStart[laneIdx];
-            int count = LaneVehicleCount[laneIdx];
-            for (int i = 0; i < count; i++)
-            {
-                LaneVehicleEntry e = SortedLaneVehicles[start + i];
-                if (e.VehicleId == myVehicleId) continue;
-                if (e.DistanceAlongLane <= myDist) continue;
-                if ((e.SubLaneMask & mySubMask) == 0) continue;
-
-                float g = (e.DistanceAlongLane - e.Length * 0.5f) - myFront;
-                gap = math.max(0.05f, g);
-                leaderSpeed = e.Speed;
-                return;
-            }
-
-            // 2. No leader on current lane -> peek into next lane across planned transition (up to 60m)
-            if (plannedTr >= 0 && nextLaneIdx >= 0 && nextLaneIdx < LaneVehicleCount.Length)
-            {
-                float distToNextLaneEntry = (Lanes[laneIdx].Length - myFront) + Transitions[plannedTr].CurveLength;
-                if (distToNextLaneEntry < 55.0f)
-                {
-                    int nStart = LaneVehicleStart[nextLaneIdx];
-                    int nCount = LaneVehicleCount[nextLaneIdx];
-                    for (int i = 0; i < nCount; i++)
-                    {
-                        LaneVehicleEntry e = SortedLaneVehicles[nStart + i];
-                        if ((e.SubLaneMask & mySubMask) == 0) continue;
-
-                        float g = distToNextLaneEntry + (e.DistanceAlongLane - e.Length * 0.5f);
-                        if (g < gap)
-                        {
-                            gap = math.max(0.05f, g);
-                            leaderSpeed = e.Speed;
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-
-        private bool HasHigherPriorityConflict(
-            int myVehicleId,
-            int junctionIdx,
-            in LaneTransition myTr,
-            float distToStopLine,
-            float mySpeed)
-        {
-            int count = JunctionVehicleCount[junctionIdx];
-            if (count <= 0) return false;
-
-            float myEta = mySpeed > 0.5f ? (distToStopLine / mySpeed) : (distToStopLine <= 5.0f ? 1.5f : 8.0f);
-            int baseSlot = junctionIdx * TrafficSimulationState.MaxJunctionTrackedVehicles;
-
-            for (int i = 0; i < count; i++)
-            {
-                JunctionVehicleEntry other = JunctionVehicles[baseSlot + i];
-                if (other.VehicleId == myVehicleId) continue;
-                if (other.LocalTransitionIndex < 0 || other.LocalTransitionIndex >= 64) continue;
-
-                // Only care about geometrically conflicting transitions
-                if ((myTr.ConflictMask & (1UL << other.LocalTransitionIndex)) == 0UL)
-                    continue;
-
-                // Always yield to a vehicle already physically inside the junction on a conflicting curve
-                if (other.IsInsideJunction != 0)
-                    return true;
-
-                // Yield to approaching vehicle with higher priority rank arriving soon
-                if (other.PriorityRank > myTr.PriorityRank && other.EtaSeconds < 3.0f)
-                    return true;
-
-                // Equal priority: yield to vehicle arriving meaningfully sooner (deterministic tie-break on ID)
-                if (other.PriorityRank == myTr.PriorityRank && other.EtaSeconds < 2.6f)
-                {
-                    if (other.EtaSeconds + 0.35f < myEta ||
-                        (math.abs(other.EtaSeconds - myEta) <= 0.35f && other.VehicleId < myVehicleId))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            // Also check nearby linked multi-node junction (< 16m) for any vehicle actively traversing inside it
-            int nearbyJunc = Junctions[junctionIdx].NearbyJunctionIndex;
-            if (nearbyJunc >= 0 && nearbyJunc < JunctionVehicleCount.Length)
-            {
-                int nCount = JunctionVehicleCount[nearbyJunc];
-                int nBase = nearbyJunc * TrafficSimulationState.MaxJunctionTrackedVehicles;
-                for (int i = 0; i < nCount; i++)
-                {
-                    JunctionVehicleEntry other = JunctionVehicles[nBase + i];
-                    if (other.VehicleId == myVehicleId) continue;
-                    if (other.IsInsideJunction != 0 && other.PriorityRank >= myTr.PriorityRank)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Curvature-aware cornering speed limit so tight turns on narrow alleys slow trucks/cars naturally
-        /// instead of pivoting sharply at 27 km/h across centerlines.
-        /// </summary>
-        private float ComputeCornerSpeedLimit(in LaneTransition tr, float vehicleLength, float laneSpeedLimit)
-        {
-            if (tr.TurnType == (byte)TurnKind.Straight)
-                return laneSpeedLimit;
-            if (tr.TurnType == (byte)TurnKind.UTurn)
-                return 3.8f;
-
-            float estAngleRad = 1.45f; // fallback ~83 deg
-            if (tr.CurvePointCount >= 3)
-            {
-                float3 fStart = TransitionCurvePoints[tr.CurvePointStart + 1] - TransitionCurvePoints[tr.CurvePointStart];
-                float3 fEnd = TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 1] - TransitionCurvePoints[tr.CurvePointStart + tr.CurvePointCount - 2];
-                fStart.y = 0f;
-                fEnd.y = 0f;
-                if (math.lengthsq(fStart) > 1e-5f && math.lengthsq(fEnd) > 1e-5f)
-                {
-                    float dot = math.clamp(math.dot(math.normalize(fStart), math.normalize(fEnd)), -1f, 1f);
-                    estAngleRad = math.max(0.25f, math.acos(dot));
-                }
-            }
-
-            float estRadius = math.max(1.5f, tr.CurveLength / estAngleRad);
-            // Realistic urban lateral comfort accel (~2.6 m/s^2 for cars, lower for longer trucks/buses)
-            float lengthFactor = math.clamp(4.2f / math.max(3.5f, vehicleLength), 0.55f, 1.05f);
-            float lateralAccel = 2.6f * lengthFactor;
-            return math.clamp(math.sqrt(lateralAccel * estRadius), 2.5f, math.min(laneSpeedLimit, 7.2f));
-        }
-
-        private static float ComputeMaxTurnDegPerSec(float vehicleLength)
-        {
-            return math.clamp(165f * (4.2f / math.max(3.5f, vehicleLength)), 72f, 165f);
-        }
-
-        /// <summary>
-        /// Smoothly rotates current XZ forward toward targetFwd capped at maxDegPerSec (eliminates abrupt heading snaps).
-        /// </summary>
-        private static float3 RotateForwardSmooth(float3 currentFwd, float3 targetFwd, float dt, float maxDegPerSec)
-        {
-            float3 cur = new float3(currentFwd.x, 0f, currentFwd.z);
-            float3 tgt = new float3(targetFwd.x, 0f, targetFwd.z);
-            float curLenSq = math.lengthsq(cur);
-            float tgtLenSq = math.lengthsq(tgt);
-            if (tgtLenSq < 1e-6f) return curLenSq > 1e-6f ? cur * math.rsqrt(curLenSq) : new float3(0f, 0f, 1f);
-            tgt *= math.rsqrt(tgtLenSq);
-            if (curLenSq < 1e-6f) return tgt;
-            cur *= math.rsqrt(curLenSq);
-
-            float dot = math.clamp(math.dot(cur, tgt), -1f, 1f);
-            float angle = math.acos(dot);
-            float maxStep = math.radians(maxDegPerSec) * math.max(0.001f, dt);
-            if (angle <= maxStep || angle < 1e-4f)
-                return tgt;
-
-            float crossY = cur.x * tgt.z - cur.z * tgt.x;
-            float sign = crossY >= 0f ? 1f : -1f;
-            float sinA = math.sin(maxStep * sign);
-            float cosA = math.cos(maxStep * sign);
-            // Rotate cur around Y in XZ plane: x' = x*cos - z*sin, z' = x*sin + z*cos (matches crossY = cur.x*tgt.z - cur.z*tgt.x > 0)
-            float3 rotated = new float3(cur.x * cosA - cur.z * sinA, 0f, cur.x * sinA + cur.z * cosA);
-            return math.normalizesafe(rotated, tgt);
-        }
-
-        /// <summary>
-        /// Intelligent Driver Model (IDM) longitudinal acceleration.
-        /// </summary>
-        private static float ComputeIdmAcceleration(
-            float v,
-            float v0,
-            float gap,
-            float vLeader,
-            in VehicleSpec spec)
-        {
-            float freeTerm = math.pow(math.max(0f, v) / math.max(0.5f, v0), 4.0f);
-            if (gap >= 55.0f)
-            {
-                return spec.MaxAcceleration * (1.0f - freeTerm);
-            }
-
-            float deltaV = v - vLeader;
-            float sStar = spec.MinGap + math.max(0f, v * spec.TimeHeadway + (v * deltaV) / (2.0f * math.sqrt(spec.MaxAcceleration * spec.ComfortDeceleration)));
-            float interaction = sStar / math.max(0.15f, gap);
-            return spec.MaxAcceleration * (1.0f - freeTerm - interaction * interaction);
         }
     }
 }
