@@ -66,11 +66,22 @@ namespace Project.Geometry.Unity.Resources
     public sealed class RoadGeometryInstance : GeometryInstance, IRoadGeometryInstance
     {
         public RoadSceneReferences References { get; }
+        internal Roads.RoadMaterialSet Materials { get; }
 
         public RoadGeometryInstance(GameObject root, RoadSceneReferences references, GeometryResourceOwner owner)
+            : this(root, references, owner, null)
+        {
+        }
+
+        internal RoadGeometryInstance(
+            GameObject root,
+            RoadSceneReferences references,
+            GeometryResourceOwner owner,
+            Roads.RoadMaterialSet materials)
             : base(root, owner)
         {
             References = references ?? new RoadSceneReferences { Root = root };
+            Materials = materials;
         }
     }
 }

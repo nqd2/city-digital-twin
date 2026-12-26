@@ -465,7 +465,9 @@ namespace Project.Tests.EditMode
                     @"\bHanoiTrimRegions\b",
                     @"\bHanoiTrimAtlasAdapter\b",
                     @"\bHanoiAssetPaths\b",
-                    @"\bBuildingVariant\b"
+                    @"\bBuildingVariant\b",
+                    @"\bGameObject\s*\.\s*Find\b",
+                    @"\btransform\s*\.\s*Find\s*\("
                 });
         }
 

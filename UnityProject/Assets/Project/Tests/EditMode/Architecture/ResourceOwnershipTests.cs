@@ -495,6 +495,133 @@ namespace Project.Tests.EditMode.Architecture
             Assert.IsEmpty(leakedMats, $"10-cycle run leaked {leakedMats.Count} Material(s): {string.Join(", ", leakedMats.Select(m => m.name))}");
         }
 
+        [Test]
+        public void RoadSceneBuilder_BuildRebuildAndDispose_TenCycles_ZeroMeshAndMaterialLeaks()
+        {
+            RoadNetworkData data = BuildTaperAndFootwayNetworkData();
+            var roadBuilder = new RoadSceneBuilder(_materialProvider)
+            {
+                GenerateColliders = true,
+                GenerateMarkings = true,
+                GenerateJunctions = true
+            };
+
+            void RunCycle()
+            {
+                using (IRoadGeometryInstance inst = roadBuilder.Build(data))
+                {
+                    Assert.IsNotNull(inst);
+                    Assert.IsNotNull(inst.Root);
+                    Assert.IsNotNull(inst.References);
+                    Assert.IsNotNull(inst.References.RoadsRoot);
+                    Assert.IsNotNull(inst.References.IntersectionsRoot);
+                    Assert.IsNotNull(inst.References.MarkingsRoot);
+                    Assert.Greater(inst.References.Segments.Count, 0);
+
+                    int footways = roadBuilder.RebuildClippedFootways(data, inst);
+                    Assert.GreaterOrEqual(footways, 1, "Expected footway segment to be rebuilt via RoadSceneReferences.");
+
+                    int tapered = roadBuilder.RebuildTaperedRoadsAndMarkings(data, inst);
+                    Assert.GreaterOrEqual(tapered, 0);
+                    Assert.IsNotNull(inst.References.MarkingsRoot, "MarkingsRoot must remain updated after rebuild.");
+                }
+            }
+
+            // Warmup 1 cycle for Unity shader/internal resources
+            RunCycle();
+
+            HashSet<int> meshBaseline = SnapshotIds(UnityEngine.Resources.FindObjectsOfTypeAll<Mesh>());
+            HashSet<int> matBaseline = SnapshotIds(UnityEngine.Resources.FindObjectsOfTypeAll<Material>());
+
+            for (int cycle = 0; cycle < 10; cycle++)
+            {
+                RunCycle();
+            }
+
+            List<Mesh> leakedMeshes = FindNewObjects(UnityEngine.Resources.FindObjectsOfTypeAll<Mesh>(), meshBaseline);
+            List<Material> leakedMats = FindNewObjects(UnityEngine.Resources.FindObjectsOfTypeAll<Material>(), matBaseline);
+
+            Assert.IsEmpty(leakedMeshes, $"RoadSceneBuilder 10-cycle build+rebuild leaked {leakedMeshes.Count} Mesh(es): {string.Join(", ", leakedMeshes.Select(m => m.name))}");
+            Assert.IsEmpty(leakedMats, $"RoadSceneBuilder 10-cycle build+rebuild leaked {leakedMats.Count} Material(s): {string.Join(", ", leakedMats.Select(m => m.name))}");
+        }
+
+        private static RoadNetworkData BuildTaperAndFootwayNetworkData()
+        {
+            var data = new RoadNetworkData();
+            data.Metadata.OriginLatitude = 21.0285;
+            data.Metadata.OriginLongitude = 105.8542;
+            data.Metadata.RadiusMeters = 120f;
+
+            // Two connected collinear segments with different widths so RoadWidthTaperSolver triggers a taper + junction
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 10,
+                OsmWayId = 1001,
+                SubSegmentIndex = 0,
+                RoadName = "Wide Approach",
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 14f,
+                ForwardWidth = 7f,
+                BackwardWidth = 7f,
+                ForwardLaneCount = 2,
+                BackwardLaneCount = 2,
+                TotalLaneCount = 4,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 50) },
+                OsmNodeIds = new ulong[] { 10, 20 }
+            });
+
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 11,
+                OsmWayId = 1002,
+                SubSegmentIndex = 0,
+                RoadName = "Narrow Continuation",
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 7f,
+                ForwardWidth = 3.5f,
+                BackwardWidth = 3.5f,
+                ForwardLaneCount = 1,
+                BackwardLaneCount = 1,
+                TotalLaneCount = 2,
+                Layer = 0,
+                Polyline = new[] { new Vector3(0, 0, 50), new Vector3(0, 0, 100) },
+                OsmNodeIds = new ulong[] { 20, 30 }
+            });
+
+            // A ground-level footway well outside the vehicular road so it generates a clipped ribbon
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 12,
+                OsmWayId = 1003,
+                SubSegmentIndex = 0,
+                RoadName = "Park Path",
+                RoadClass = RoadClass.Footway,
+                Oneway = OnewayType.TwoWay,
+                TotalWidth = 2.0f,
+                ForwardWidth = 1.0f,
+                BackwardWidth = 1.0f,
+                ForwardLaneCount = 1,
+                BackwardLaneCount = 1,
+                TotalLaneCount = 2,
+                Layer = 0,
+                Polyline = new[] { new Vector3(25, 0, 10), new Vector3(25, 0, 60) },
+                OsmNodeIds = new ulong[] { 40, 41 }
+            });
+
+            data.Junctions.Add(new CanonicalJunction
+            {
+                JunctionId = 20,
+                Position = new Vector3(0, 0, 50),
+                Layer = 0,
+                ConnectedSegmentIds = new List<long> { 10, 11 }
+            });
+
+            return data;
+        }
+
         private static HashSet<int> SnapshotIds<T>(T[] objects) where T : UnityEngine.Object
         {
             var ids = new HashSet<int>();

@@ -3,7 +3,9 @@ using Project.Geometry.Core.Buildings;
 using Project.Geometry.Core.Environment;
 using Project.Geometry.Editor.Hanoi;
 using Project.Geometry.Unity;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
+using Project.RoadNetwork.Unity;
 using UnityEditor;
 using UnityEngine;
 
@@ -47,7 +49,11 @@ namespace Project.Geometry.Editor
 
         public static void Clear(GameObject root = null)
         {
-            RoadSceneBuilder.Clear(root, AssetDatabase.Contains);
+            GameObject target = root != null ? root : GameObject.Find(DefaultRootName);
+            if (target != null)
+            {
+                RoadSceneBuilder.Clear(target, AssetDatabase.Contains);
+            }
         }
 
         public GameObject Generate(RoadNetworkData data, GameObject existingRoot = null)
@@ -133,14 +139,53 @@ namespace Project.Geometry.Editor
 
         public int RebuildClippedFootways(RoadNetworkData data, GameObject existingRoot = null)
         {
+            GameObject target = existingRoot != null ? existingRoot : GameObject.Find(DefaultRootName);
+            if (target == null) return 0;
+
             SyncRoadBuilderOptions();
-            return _roadSceneBuilder.RebuildClippedFootways(data, existingRoot);
+            RoadSceneReferences refs = BuildReferencesFromLegacyRoot(target);
+            return _roadSceneBuilder.RebuildClippedFootways(data, refs, owner: null, isPersistentAsset: AssetDatabase.Contains);
         }
 
         public int RebuildTaperedRoadsAndMarkings(RoadNetworkData data, GameObject existingRoot = null)
         {
+            GameObject target = existingRoot != null ? existingRoot : GameObject.Find(DefaultRootName);
+            if (target == null) return 0;
+
             SyncRoadBuilderOptions();
-            return _roadSceneBuilder.RebuildTaperedRoadsAndMarkings(data, existingRoot);
+            RoadSceneReferences refs = BuildReferencesFromLegacyRoot(target);
+            return _roadSceneBuilder.RebuildTaperedRoadsAndMarkings(data, refs, owner: null, isPersistentAsset: AssetDatabase.Contains);
+        }
+
+        private static RoadSceneReferences BuildReferencesFromLegacyRoot(GameObject root)
+        {
+            var refs = new RoadSceneReferences
+            {
+                Root = root,
+                RoadsRoot = root.transform.Find("Roads"),
+                IntersectionsRoot = root.transform.Find("Intersections"),
+                MarkingsRoot = root.transform.Find("Markings")
+            };
+
+            var metas = root.GetComponentsInChildren<RoadSegmentMetadata>(true);
+            for (int i = 0; i < metas.Length; i++)
+            {
+                refs.RegisterSegment(metas[i]);
+            }
+
+            if (refs.IntersectionsRoot != null)
+            {
+                for (int i = 0; i < refs.IntersectionsRoot.childCount; i++)
+                {
+                    Transform child = refs.IntersectionsRoot.GetChild(i);
+                    if (child != null)
+                    {
+                        refs.RegisterJunction(child.name, child.gameObject);
+                    }
+                }
+            }
+
+            return refs;
         }
 
         private void SyncRoadBuilderOptions()
