@@ -88,7 +88,7 @@ function Normalize-FailureMessageSignature {
         '<TIMESTAMP>'
     )
 
-    # Strip Windows absolute paths (e.g. C:\Users\...\File.cs:123 or C:/Users/.../File.dll)
+    # Strip Windows absolute paths with either slash direction.
     $text = [System.Text.RegularExpressions.Regex]::Replace(
         $text,
         '[A-Za-z]:[\\/][^\s:"''<>|\r\n]+',

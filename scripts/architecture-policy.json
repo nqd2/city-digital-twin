@@ -1,0 +1,282 @@
+{
+  "modules": [
+    {
+      "name": "Project.Bootstrap",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "BrainFramework",
+        "Unity.Collections",
+        "Unity.Mathematics"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Configuration",
+      "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Diagnostics.Editor",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Geometry.Editor",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "BrainFramework",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.AI.Navigation"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Foundation",
+      "references": [
+        "Unity.Mathematics"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Geometry.Core",
+      "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Unity.Mathematics"
+      ],
+      "friends": [
+        "Project.Geometry.Unity",
+        "Project.Geometry.Editor",
+        "Project.Tests.EditMode"
+      ]
+    },
+    {
+      "name": "Project.Geometry.Editor",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "OSM2Unity",
+        "OSM2Unity.Editor",
+        "Unity.AI.Navigation",
+        "Unity.AI.Navigation.Editor",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics",
+        "Unity.Collections"
+      ],
+      "friends": [
+        "Project.Tests.EditMode"
+      ]
+    },
+    {
+      "name": "Project.Geometry.Unity",
+      "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Project.Geometry.Core",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.Mathematics"
+      ],
+      "friends": [
+        "Project.Geometry.Editor",
+        "Project.Tests.EditMode"
+      ]
+    },
+    {
+      "name": "Project.Import.Osm",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Map",
+      "references": [
+        "Project.Foundation"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.RoadNetwork",
+      "references": [
+        "Project.Foundation"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Traffic",
+      "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics"
+      ],
+      "friends": [
+        "Project.Tests.EditMode",
+        "Project.Tests.PlayMode"
+      ]
+    },
+    {
+      "name": "Project.TrafficAI",
+      "references": [
+        "Project.Foundation",
+        "Project.Traffic",
+        "BrainFramework",
+        "Unity.Mathematics"
+      ],
+      "friends": [
+        "Project.Tests.EditMode",
+        "Project.Tests.PlayMode"
+      ]
+    },
+    {
+      "name": "Project.Visualization",
+      "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Project.Traffic",
+        "UnityEngine.UI",
+        "Unity.Collections",
+        "Unity.Mathematics"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Tests.EditMode",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Geometry.Editor",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "Project.Diagnostics.Editor",
+        "BrainFramework",
+        "OSM2Unity",
+        "OSM2Unity.Editor",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.AI.Navigation"
+      ],
+      "friends": []
+    },
+    {
+      "name": "Project.Tests.PlayMode",
+      "references": [
+        "Project.Foundation",
+        "Project.Map",
+        "Project.RoadNetwork",
+        "Project.Import.Osm",
+        "Project.Configuration",
+        "Project.Geometry.Core",
+        "Project.Geometry.Unity",
+        "Project.Traffic",
+        "Project.TrafficAI",
+        "Project.Visualization",
+        "Project.Bootstrap",
+        "BrainFramework",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "UnityEngine.UI"
+      ],
+      "friends": []
+    }
+  ],
+  "scripts": [
+    {
+      "path": "Modules/Visualization/UI/TrafficSimulationHud.cs",
+      "guid": "7c8eda23c258e5e4b925311aebf41438"
+    },
+    {
+      "path": "Modules/Geometry/Editor/Windows/RoadNetworkEditorWindow.cs",
+      "guid": "9668f0a27336f7f46b8d9a61c000f5e1"
+    },
+    {
+      "path": "Bootstrap/TrafficSimulationManager.cs",
+      "guid": "71df7cdd9259ed34fa9e9d06baba14c2"
+    },
+    {
+      "path": "Modules/TrafficAI/BrainAdapter/TrafficBrainHost.cs",
+      "guid": "eecb0a27bfda0cd469924aadd12d26f3"
+    },
+    {
+      "path": "Modules/TrafficAI/Meso/TrafficMesoHost.cs",
+      "guid": "41a247794f1b410da7d13ba3398a06a8"
+    },
+    {
+      "path": "Modules/Import/Osm/OsmToRoadNetworkParser.cs",
+      "guid": "9bfbe2aaf9d714d45b23e10c94beb5b5"
+    },
+    {
+      "path": "Modules/RoadNetwork/Domain/RoadNetworkData.cs",
+      "guid": "604473f56a1c0f04a9ecb1cbfe37710f"
+    },
+    {
+      "path": "Configuration/Hanoi/HanoiMaterialCatalog.cs",
+      "guid": "c2a5d87cd8c97be4cbfeaa7d30182c6b"
+    },
+    {
+      "path": "Modules/Geometry/Editor/Hanoi/HanoiMaterialManager.cs",
+      "guid": "e9785f5b1ead7a049b991924d1b5b075"
+    },
+    {
+      "path": "Configuration/Hanoi/BuildingVariant.cs",
+      "guid": "67c09343c92a85945850a861bc731824"
+    },
+    {
+      "path": "Modules/RoadNetwork/Domain/RoadNetworkAsset.cs",
+      "guid": "f4c847ae71846fc458747945aaa1185e"
+    },
+    {
+      "path": "Modules/RoadNetwork/Unity/RoadSegmentMetadata.cs",
+      "guid": "23c9dde711a571142bab727ee8183e3c"
+    },
+    {
+      "path": "Modules/Visualization/Camera/MinecraftViewerController.cs",
+      "guid": "8b25ba4d1297df8418bb3cb748e22df8"
+    }
+  ]
+}
