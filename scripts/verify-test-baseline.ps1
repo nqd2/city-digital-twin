@@ -330,12 +330,13 @@ if ($GenerateBaseline) {
     }
 
     $jsonText = $manifest | ConvertTo-Json -Depth 10
-    $parentDir = Split-Path -Parent $BaselineJson
+    $resolvedBaselineJson = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BaselineJson)
+    $parentDir = Split-Path -Parent $resolvedBaselineJson
     if ($parentDir -and (-not (Test-Path -LiteralPath $parentDir))) {
         New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
     }
-    [System.IO.File]::WriteAllText($BaselineJson, $jsonText + "`n", (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "[OK] Wrote baseline manifest to '$BaselineJson' (EditMode=$($editData.CaseCount), PlayMode=$($playData.CaseCount), Total=$($editData.CaseCount + $playData.CaseCount))." -ForegroundColor Green
+    [System.IO.File]::WriteAllText($resolvedBaselineJson, $jsonText + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "[OK] Wrote baseline manifest to '$resolvedBaselineJson' (EditMode=$($editData.CaseCount), PlayMode=$($playData.CaseCount), Total=$($editData.CaseCount + $playData.CaseCount))." -ForegroundColor Green
     exit 0
 }
 

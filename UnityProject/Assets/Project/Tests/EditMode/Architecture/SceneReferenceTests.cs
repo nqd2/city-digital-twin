@@ -105,13 +105,10 @@ namespace Project.Tests.EditMode.Architecture
         {
             const string prefabsAssetDir = "Assets/Project/Hanoi/Library/Prefabs";
             string prefabsDiskDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", prefabsAssetDir));
-            if (!Directory.Exists(prefabsDiskDir))
-            {
-                Assert.Ignore($"Prefabs directory not found: {prefabsAssetDir}");
-            }
+            Assert.IsTrue(Directory.Exists(prefabsDiskDir), $"Required Hanoi prefabs directory not found: {prefabsAssetDir}");
 
             string[] prefabFiles = Directory.GetFiles(prefabsDiskDir, "*.prefab", SearchOption.AllDirectories);
-            Assert.Greater(prefabFiles.Length, 0, $"Expected building prefabs under {prefabsAssetDir}.");
+            Assert.GreaterOrEqual(prefabFiles.Length, 83, $"Expected all 83 Hanoi building prefabs under {prefabsAssetDir}.");
 
             var missing = new List<string>();
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));

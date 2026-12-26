@@ -1,26 +1,95 @@
 {
     "schemaVersion":  1,
-    "baselineCommit":  "2e58a23",
-    "capturedAtUtc":  "2026-12-26T14:47:31Z",
-    "baselineTotalCount":  127,
+    "baselineCommit":  "57950b9",
+    "capturedAtUtc":  "2026-12-26T17:32:21Z",
+    "baselineTotalCount":  228,
     "suites":  {
                    "EditMode":  {
-                                    "baselineTotalCount":  117,
+                                    "baselineTotalCount":  215,
                                     "passed":  [
+                                                   "Project.Tests.EditMode.Architecture.AssemblyDependencyTests.AsmdefDependencies_StrictlyMatchPerModuleAllowlist",
+                                                   "Project.Tests.EditMode.Architecture.AssemblyDependencyTests.InternalsVisibleTo_Declarations_MatchExplicitModuleAllowlist",
+                                                   "Project.Tests.EditMode.Architecture.GeometryBoundaryTests.GeometryUnity_UsesExplicitSceneReferencesAndGenericProviders",
+                                                   "Project.Tests.EditMode.Architecture.GeometryBoundaryTests.MapAndRoadNetwork_StayIndependentOfEachOtherAndImport",
+                                                   "Project.Tests.EditMode.Architecture.RegionalConfigurationTests.GenericModules_DoNotImportRegionalConfiguration",
+                                                   "Project.Tests.EditMode.Architecture.RegionalConfigurationTests.HanoiCatalog_ImplementsConsumerOwnedContracts",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.CachedTemplateAndPrefabResources_StayAliveWhileReferencedAndAfterInstanceDisposal",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.Dispose_IsIdempotent_DoesNotDoubleDestroy",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.GeometryInstanceContract_IsGenericAndSeparatesDomainReferences",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.MultiConsumerMeshRefSafety_StaysAliveWhileReferenced_DestroyedOnceWhenLastReleases",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.MultiInstanceCoexistence_DisposingOneLeavesSiblingIntact",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.PartialBuildFailure_CleansUpAllAlreadyAllocatedMeshesMaterialsAndGameObjects",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.ReplaceMesh_DestroysOwnedOldMeshOnce_AndLeavesZeroLeaks",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.RoadSceneBuilder_BuildRebuildAndDispose_TenCycles_ZeroMeshAndMaterialLeaks",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.SharedAndPersistentResources_AreNeverDestroyedOnReplaceBranchDestroyOrDispose",
+                                                   "Project.Tests.EditMode.Architecture.ResourceOwnershipTests.TenConsecutiveCycles_AllRuntimeBuilders_LeakZeroMeshesAndZeroMaterials",
+                                                   "Project.Tests.EditMode.Architecture.RuntimeIsolationTests.ProjectAssets_HaveNoPersonalPaths",
+                                                   "Project.Tests.EditMode.Architecture.SceneReferenceTests.CriticalScripts_KeepAssetGuids",
+                                                   "Project.Tests.EditMode.Architecture.SceneReferenceTests.SerializedTypes_RetainMigrationSources",
+                                                   "Project.Tests.EditMode.Architecture.TrafficBoundaryTests.TrafficAiModule_DoesNotAccessRenderingOrInstanceColors",
+                                                   "Project.Tests.EditMode.Architecture.TrafficBoundaryTests.TrafficModule_IsIsolatedFromAiVisualizationBootstrapAndUi",
+                                                   "Project.Tests.EditMode.Architecture.TrafficBoundaryTests.VisualizationModule_IsIsolatedFromTrafficAiBrainBootstrapAndGeometry",
                                                    "Project.Tests.EditMode.ArchitectureBoundaryTests.AsmdefGraph_HasZeroCircularDependencies_AndMatchesModularMonolithLayout",
+                                                   "Project.Tests.EditMode.ArchitectureBoundaryTests.AuditedScenes_HaveZeroMissingScripts",
                                                    "Project.Tests.EditMode.ArchitectureBoundaryTests.GeometryCore_IsIsolatedFromOsm2UnityPoly2TriAndConfiguration",
+                                                   "Project.Tests.EditMode.ArchitectureBoundaryTests.HanoiBuildingPrefabs_HaveZeroMissingScripts",
                                                    "Project.Tests.EditMode.ArchitectureBoundaryTests.RuntimeModules_HaveZeroUnityEditorReferences",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.LaneTopologyPublicApisRetainSignaturesAndDefaults",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"DiagnoseShotDisappearancesBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"DiagnoseSidewalksAtJunctionsBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"ExportNguyenTrai400mAfterBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"ExportNguyenTrai400mBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"ExportNguyenTrai400mMenu\",\"OSM2Unity/Audit Nguyen Trai 400m Lane Topology (No-Texture PNG)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"PatchDemoSceneFootwaysAndRenderBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"RebuildAllSidewalksInDemoSceneAndRenderBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"RecordAuditAnglesDemoBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"RecordAuditAnglesDemoMenu\",\"OSM2Unity/Record No-Texture Audit Angles Demo (1800 Vehicles)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"RecordAuditAnglesTexturedDemoBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.LaneTopologyAuditExporter\",\"RecordAuditAnglesTexturedDemoMenu\",\"OSM2Unity/Record Textured Audit Angles Demo (1800 Vehicles)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficAuditRecorder\",\"RunAuditAndRecordBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficAuditRecorder\",\"RunAuditAndRecordMenu\",\"OSM2Unity/Record Traffic Audit Video (Hanoi)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficAuditRecorder\",\"RunHoanKiem500mAuditBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficAuditRecorder\",\"RunHoanKiem500mAuditMenu\",\"OSM2Unity/Record Hoan Kiem 500m IRL + Traffic Audit\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoBoulevardBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoBoulevardMenu\",\"TrafficFramework/Record Brain Demo Video (Nguyen Trai 100m Boundary Flow)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoDenseBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoDenseMenu\",\"TrafficFramework/Record Brain Demo Video (Dense 500 Vehicles)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoMenu\",\"TrafficFramework/Record Brain Demo Video\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoSlideVideoBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordBrainDemoSlideVideoMenu\",\"TrafficFramework/Record Slide Demo Video (Nguyen Trai Dense Random Spawn)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordNguyenTrai200mSlideBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordNguyenTrai200mSlideMenu\",\"TrafficFramework/Record Slide Demo Video (Nguyen Trai 200m 3000v Random Start)\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordNguyenTraiDensityBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Diagnostics.Editor.TrafficBrainVideoRecorder\",\"RecordNguyenTraiFullHdBatchmode\",null)",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.MenuAndBatchmodeMethodsRetainExactEntrypoints(\"Project.Geometry.Editor.RoadNetworkEditorWindow\",\"OpenWindow\",\"OSM2Unity/Road Geometry Generator\")",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.PairedExperimentPublicApisRetainSignaturesAndDefaults",
+                                                   "Project.Tests.EditMode.DiagnosticsAndEditorEntrypointsTests.RoadNetworkWindowRetainsMigrationAttributeAndScriptGuid",
+                                                   "Project.Tests.EditMode.DiagnosticsRecordingInfraTests.DiagnosticsSources_DoNotContainPersonalWindowsPaths",
+                                                   "Project.Tests.EditMode.DiagnosticsRecordingInfraTests.FrameCapture_DisposalDestroysOwnedCameraAndCanBeRepeated",
+                                                   "Project.Tests.EditMode.DiagnosticsRecordingInfraTests.FrameCapture_DisposalRestoresBorrowedCameraAndReleasesTarget",
+                                                   "Project.Tests.EditMode.DiagnosticsRecordingInfraTests.OutputLayout_ResetsOnlyFramesAndCopiesMidShotPreview",
                                                    "Project.Tests.EditMode.MesoExperimentAccountingTests.CensoredTripPastDrainHorizon_FailsMovementAndAggregateGate",
                                                    "Project.Tests.EditMode.MesoExperimentAccountingTests.WrongEndRetirement_NeverCountedAsCompleted_FailsMovementAndAggregateGate_DoesNotHang",
                                                    "Project.Tests.EditMode.MesoMergeIntegrationTests.MixedRouteCorridor_CrossBoundaryHandoffAndUnwillingHelper_SwitchesToWillingHelper",
                                                    "Project.Tests.EditMode.MesoMergeIntegrationTests.MixedRouteCorridor_SharedLaneVariant_NeverPacesSharedApproach",
                                                    "Project.Tests.EditMode.MesoMergeIntegrationTests.MixedRouteCorridor_WillingHelper_EndToEndLaneChangeAndExit",
+                                                   "Project.Tests.EditMode.MesoStateOwnershipTests.DispatchSink_OwnsGoalSlotsIndependentlyOfTripAndExpiryFiltering",
+                                                   "Project.Tests.EditMode.MesoStateOwnershipTests.HandoffAndGapTransitions_PreserveWaitAndCountFirstConfirmationOnly",
+                                                   "Project.Tests.EditMode.MesoStateOwnershipTests.HelperReleaseAndRequesterExpiry_HaveDistinctResponseSemantics",
+                                                   "Project.Tests.EditMode.MesoStateOwnershipTests.RegionEvaluation_RunsOnceInMapOrderEvenWithoutPacingOrLanePreparation",
                                                    "Project.Tests.EditMode.NavMeshRoadBakerTests.T15_NavMeshBake_ProducesValidDrivableNavMeshData",
                                                    "Project.Tests.EditMode.NguyenTraiMesoTests.PairedFixedSchedule_NguyenTrai400m_AdaptiveSignals_ReportsHonestMetrics",
                                                    "Project.Tests.EditMode.NguyenTraiMesoTests.PairedFixedSchedule_NguyenTrai400m_FixedSignals_ReportsHonestMetrics",
                                                    "Project.Tests.EditMode.NguyenTraiMesoTests.Simulation_NguyenTrai400m_AdaptiveSignals_MesoOffVsOn_ProgressStabilityAndHandoffs",
                                                    "Project.Tests.EditMode.NguyenTraiMesoTests.Simulation_NguyenTrai400m_FixedSignals_MesoOffVsOn_ProgressStabilityAndHandoffs",
                                                    "Project.Tests.EditMode.NguyenTraiMesoTests.VoronoiPartition_NguyenTrai400m_ValidClustersCoverageAndLayerSeparation",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.FoundationGeoAreaRequest_HasZeroCacheKeyMethodsOrProperties",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.MapMetadataFactory_SeparatesCacheKeyContentHashAndDatasetVersion_WhilePreservingSourceHash",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.MapMetadataFactory_WithoutRequest_LeavesCacheKeyEmpty_AndPreservesLegacySourceHash",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.OsmRequestCacheKey_IsDeterministic_MatchesLocalOsmCache_AndPreservesLockedDigests",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.OsmRequestCacheKey_SensitivityMatchesExistingKeyFields",
+                                                   "Project.Tests.EditMode.OsmCacheKeyAndMetadataTests.OsmToRoadNetworkParser_PopulatesSeparatedMetadataViaFactory",
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.HanoiLighting_Presets_ConfigureSoftShadowsTrilightAndSkyBounceFill",
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.OsmGroundMaskGenerator_RasterizesRoadsParksBuildingsWater_ToCorrectChannels",
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.OsmParser_AndOverpass_HandleFullUrbanZoning_AndSkipBuildingTaggedAreas",
@@ -28,21 +97,28 @@
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.SlippyTileMath_CoordinateAlignment_MatchesCoordinateTransform",
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.SlippyTileMath_EsriPlaceholderDetection_RejectsUniformLowByteTile",
                                                    "Project.Tests.EditMode.OsmUrbanRealismTests.SlippyTileMath_MultiChunkSplit_CoversExactGridWithoutGapsOrOverlap",
+                                                   "Project.Tests.EditMode.OsmUrbanRealismTests.StreetLotInfill_ResamplesShortCurvedNodes_FillsServiceAlleys_AndProtectsCampus",
                                                    "Project.Tests.EditMode.RealWorldOsmTests.ComputeBoundingBox_CircumscribesRadius",
                                                    "Project.Tests.EditMode.RealWorldOsmTests.MergeOsmDocuments_DeduplicatesSharedElements",
                                                    "Project.Tests.EditMode.RealWorldOsmTests.RealSnapshot_HanoiHoanKiem_ParsesBakesAndGeneratesGeometry",
+                                                   "Project.Tests.EditMode.RefactorCharacterizationTests.AllSevenFixtures_TopologyOrderingAndConflictMasks_AreBitForBitDeterministic",
+                                                   "Project.Tests.EditMode.RefactorCharacterizationTests.GeometryBaseline_SimpleCrossroadAndMultilaneSplit_AreDeterministic",
+                                                   "Project.Tests.EditMode.RefactorCharacterizationTests.SimulationBaseline_NguyenTraiAndSimpleCrossroad_Seed12345_CheckpointsAreDeterministic",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.BoundaryMarkings_GeneratesBatchedRibbonMeshes_NotLineRenderers",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.Environment_LakeWithIsland_And_Parks_ExcludeInfillBuildings",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.Generate_CreatesValidHierarchyAndMeshes",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.Generate_WhenGenerateBuildingsDisabled_DoesNotSpawnBuildings",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.GradeSeparation_ElevatesBridgeByLayerStep",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.HanoiHybridBuildingGenerator_MatchesTubePrefabAndTowerFacade",
+                                                   "Project.Tests.EditMode.RoadGeometryGeneratorTests.HanoiShaders_And_Materials_CompileAndLoadTextures",
+                                                   "Project.Tests.EditMode.RoadGeometryGeneratorTests.HanoiStreetInfill_And_Sidewalks_GenerateCleanly",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.MapReaderAdapter_ExportsValidOsmXmlAndPopulatesMapReader",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.NavMeshRoadBaker_BakesValidNavMeshExclusivelyFromRoadMeshes",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.Recording_OnlySuppressesFootwaysCoveredBySurfaceRoads",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.RegenLifecycle_TenConsecutiveCycles_LeavesNoOrphans",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.RoadWidthTaperSolver_SmoothlyTapers21mTo10_5mSameAxisPair",
                                                    "Project.Tests.EditMode.RoadGeometryGeneratorTests.SidewalkAndKerbGenerator_EmitsCornerApronsAtMinus002m_OnTIntersection",
+                                                   "Project.Tests.EditMode.RoadGeometryGeneratorTests.StreetLotInfillGenerator_PlacesAdaptiveShallowLotsOnNarrowStrip_WithoutRoadOrSidewalkPenetration",
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.T04_OnewayYes_OnlyForwardFlow",
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.T05_OnewayMinusOne_OnlyReverseFlow",
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.T06_Multilane_ForwardBackwardSplit",
@@ -54,6 +130,14 @@
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBuilder_BannedTurn_RestrictedInGraph",
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBuilder_GradeSeparation_NoCrossLayerTransitionsInGraph",
                                                    "Project.Tests.EditMode.SyntheticFixtureTests.TrafficGraphBuilder_Oneway_OnlyLegalFlowInGraph",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.BrainHost_DoesNotAccessInstanceColorBuffersOrWriteManagerDisplaySettings",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.BrainHost_RebindingMovesTheRoleProviderWithoutMutatingInspectorSettings",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.Palette_PreservesDefaultBrainColors(\"aggressive\",0.12f,0.82f,1.0f)",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.Palette_PreservesDefaultBrainColors(\"cautious\",1.0f,0.36f,0.12f)",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.Palette_PreservesDefaultBrainColors(\"normal\",0.2f,0.88f,0.36f)",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.Palette_PreservesDefaultBrainColors(\"overtake\",1.0f,0.88f,0.2f)",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.Palette_PreservesDefaultBrainColors(\"unknown\",0.84f,0.88f,0.94f)",
+                                                   "Project.Tests.EditMode.TrafficAiBoundaryTests.ScopeRebinding_PreservesAdapterTelemetryAndSealedTraces",
                                                    "Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_100_Vehicles",
                                                    "Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_1000_Vehicles",
                                                    "Project.Tests.EditMode.TrafficBenchmarkTests.Benchmark_2000_Vehicles",
@@ -73,6 +157,9 @@
                                                    "Project.Tests.EditMode.TrafficBrainAdapterTests.SafeBrainScopeRunner_OnException_IsolatesErrorAndUsesFallback",
                                                    "Project.Tests.EditMode.TrafficBrainAdapterTests.SafeBrainScopeRunner_OnNullSelector_PreservesKnowledgeVersion_AndSealsSnapshot",
                                                    "Project.Tests.EditMode.TrafficBrainAdapterTests.TrafficWorldSnapshot_LazyEvaluation_TracksOnlyReadQueries_AndSkipsUnusedNeighbors",
+                                                   "Project.Tests.EditMode.TrafficFleetSpawnerPolicyTests.FleetSpawner_ManualSpawn_ConsumesZeroRngAndIsDeterministic",
+                                                   "Project.Tests.EditMode.TrafficFleetSpawnerPolicyTests.InitialFleetPlacement_SeededDeterminism_MatchesAcrossRepeatedRuns",
+                                                   "Project.Tests.EditMode.TrafficFleetSpawnerPolicyTests.OdSampler_ReachabilityPartitionsDistantExitsAndCachesResult",
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.CrossingVehiclesInsideJunction_ObbHitboxPreventsClipping",
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.DecisionProvider_LateralOverride_ChangesLaneOrSubLaneSafely",
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.DecisionProvider_LongitudinalStopAndTargetSpeed_OverridesIdm",
@@ -83,6 +170,12 @@
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.StandaloneMapBuilder_CreatesValidGraphAndSimulatesVehicles",
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.StrictBoundaryToBoundaryFlow_SpawnsOnlyAtEntryAndDespawnsOnlyAtExit",
                                                    "Project.Tests.EditMode.TrafficFrameworkCoreTests.ZeroMarginFourWayCrossroad_RightTurnsNeverSpin270Degrees",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage1_IndexBuilder_MapsIdsJunctionLinksAndNonVehicularFlag",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage2_AdjacencyBuilder_SortsLeftToRightAndSetsRanks",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage3_ApproachClassifier_GroupsOpposingHeadingsAndSeparatesPerpendicular",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage4a_CenterlineBuilder_AppliesJunctionSetbackTrimAndSameAxisWidthTaper",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage4bAnd5_TransitionBuilderAndConflictBuilder_BuildsCurvesAnd2DConflictMasks",
+                                                   "Project.Tests.EditMode.TrafficGraphStagesTests.Stage6_ReachabilityClassifier_MarksDeadEndTrapsAndFiltersBoundaryEntries",
                                                    "Project.Tests.EditMode.TrafficMesoHostTests.BindAndReinitialize_RebuildsCoordinatorAndAttachesToNewEngine",
                                                    "Project.Tests.EditMode.TrafficMesoHostTests.BrainPolicyScope_NullSelectorExceptionAndMissingRuntime_FallBackSafely",
                                                    "Project.Tests.EditMode.TrafficMesoHostTests.BrainPolicyScope_ReceivesLiveRegionData_LazyCachesAndSealsSnapshot",
@@ -101,11 +194,22 @@
                                                    "Project.Tests.EditMode.TrafficSimulationCoreTests.TrafficSignals_StopOnRed_AndAdaptiveFlowWaitSwitchesEarly",
                                                    "Project.Tests.EditMode.TrafficSimulationCoreTests.VietnamProfile_SoftLaneBias_MotorbikePrefersRightCarPrefersLeft",
                                                    "Project.Tests.EditMode.TrafficSimulationCoreTests.VietnamProfile_ThreeMotorbikesSubLanes_AndRightFilteringPastCar",
+                                                   "Project.Tests.EditMode.VehicleMicroSimHelpersTests.JunctionEntryRules_SignalRedBlockedJunctionPriorityAndAntiDeadlock",
+                                                   "Project.Tests.EditMode.VehicleMicroSimHelpersTests.KinematicsIntegrator_HeadingSmoothingPolylinePoseAndRenderTint",
+                                                   "Project.Tests.EditMode.VehicleMicroSimHelpersTests.LeaderScanner_SameLaneNextLaneAndRightCurbFiltering",
+                                                   "Project.Tests.EditMode.VehicleMicroSimHelpersTests.LongitudinalModel_CornerSpeedLimit_StraightVsTurnVsUTurnAndTruckVsCar",
+                                                   "Project.Tests.EditMode.VehicleMicroSimHelpersTests.LongitudinalModel_IdmFreeFlowAndCarFollowingAndOverrides",
                                                    "Project.Tests.EditMode.ViewerControllerTests.ForwardMovement_WhenPitchedDown60Deg_MovesStrictlyHorizontalXZ",
                                                    "Project.Tests.EditMode.ViewerControllerTests.FrameNetworkData_WithFarOverpassOutlierWay_StillCentersNearOrigin",
                                                    "Project.Tests.EditMode.ViewerControllerTests.Presets_FrameNetworkData_CorrectHeightsAndPitches",
                                                    "Project.Tests.EditMode.ViewerControllerTests.SpectatorScrollWheel_AdjustsFlySpeedWithinBounds",
                                                    "Project.Tests.EditMode.ViewerControllerTests.VerticalMovement_UpAndDown_ClampsAtMinAltitude",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficHudPresenter_InitializeSceneBindingsOnce_WhenMainCameraIsNull_NoOpsCleanly",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficHudPresenter_WithNullManagerAndViewer_NoOpsAllCommandsAndCapturesSafeDefaults",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficHudPresenter_WithNullViewer_CapturesStateAndDispatchesAllCommandsSafely",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficHudState_IsImmutableSnapshot_AndNeverExposesNativeArraysOrEngineInternals",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficSimulationHud_PreservesMovedFromAttribute_SerializedFields_AndMetaGuid",
+                                                   "Project.Tests.EditMode.VisualizationHudAndHeadlessTests.TrafficSimulationSession_RunsCleanlyHeadless_ForFixedTicks_WithoutCameraHudOrRenderer",
                                                    "Project.Tests.EditMode.VoronoiMesoTests.BlockTimer_BlockedJunctionBypass_ReportsExactStraightAndTurnBehavior",
                                                    "Project.Tests.EditMode.VoronoiMesoTests.ClusterMerging_ConnectedSameLayerMerges_DisconnectedAndOverpassDoNotMerge",
                                                    "Project.Tests.EditMode.VoronoiMesoTests.DedicatedBay_PacesLeftTurnersWithoutBlockingThrough_SharedLaneDoesNotHold",
@@ -115,10 +219,6 @@
                                                    "Project.Tests.EditMode.VoronoiMesoTests.MesoSafetyAndLifecycle_ClearsStaleOverrides_PreservesStaggeredProvider_AndHonorsIdmBraking"
                                                ],
                                     "skipped":  [
-                                                    {
-                                                        "fullname":  "Project.Tests.EditMode.ArchitectureBoundaryTests.HanoiBuildingPrefabs_HaveZeroMissingScripts",
-                                                        "label":  "Ignored"
-                                                    },
                                                     {
                                                         "fullname":  "Project.Tests.EditMode.RealWorldOsmTests.Live_Auto_FallsBackWhenOverpassUnavailable",
                                                         "label":  "Explicit"
@@ -130,50 +230,32 @@
                                                 ],
                                     "known_failures":  [
                                                            {
-                                                               "fullname":  "Project.Tests.EditMode.ArchitectureBoundaryTests.AuditedScenes_HaveZeroMissingScripts",
-                                                               "normalizedMessageSignature":  "Unhandled log message: \u0027[Error] Problem detected while opening the Scene file: \u0027Assets/Project/Scenes/TrafficSimulationDemo.unity\u0027.\nCheck the following logs for more details.\u0027. Use UnityEngine.TestTools.LogAssert.Expect",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.EditMode.OsmUrbanRealismTests.StreetLotInfill_ResamplesShortCurvedNodes_FillsServiceAlleys_AndProtectsCampus",
-                                                               "normalizedMessageSignature":  "Expected: not null\nBut was: null",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.EditMode.RoadGeometryGeneratorTests.HanoiShaders_And_Materials_CompileAndLoadTextures",
-                                                               "normalizedMessageSignature":  "Hanoi building library must load at least 72 tube-house variants.\nExpected: greater than or equal to 72\nBut was: 0",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.EditMode.RoadGeometryGeneratorTests.HanoiStreetInfill_And_Sidewalks_GenerateCleanly",
-                                                               "normalizedMessageSignature":  "StreetBuildings hierarchy must be generated for empty roadside lots.\nExpected: not null\nBut was: null",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.EditMode.RoadGeometryGeneratorTests.StreetLotInfillGenerator_PlacesAdaptiveShallowLotsOnNarrowStrip_WithoutRoadOrSidewalkPenetration",
-                                                               "normalizedMessageSignature":  "StreetBuildings root must be created.\nExpected: not null\nBut was: null",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
                                                                "fullname":  "Project.Tests.EditMode.VoronoiMesoTests.CrossBoundaryHandoff_SingleOwner_PreservesCommitmentWaitAndPriority",
                                                                "normalizedMessageSignature":  "Car C must start owned by Region A.\nExpected: 0\nBut was: 1",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
+                                                               "reason":  "Pre-existing baseline failure on 57950b9 (tracked under P0 gate)"
                                                            },
                                                            {
                                                                "fullname":  "Project.Tests.EditMode.VoronoiMesoTests.PairedABExperiment_TwoJunctionCorridor_DedicatedBay_MultiSeed",
                                                                "normalizedMessageSignature":  "=== Paired A/B Experiment Summary (TwoJunctionCorridor DedicatedBay, 3 seeds) ===\nPaired A/B Seed=101 | AllGatesPassed=False\nTotalDelay: Base=15455.43s, Treat=16216.93s, Reduction=-4.93% (need \u003e=5.00%) [FAIL]\nCutoff@100.0s Unfinished: Base=88 (out=0, in=88), Treat=88 (out=0, in=88) [PASS]\nIncompleteAfterDrain@320.0s/320.0s: Base=38 (out=0, in=38), Treat=50 (out=0, in=50) | EarlyDisappear(B/T)=0/0\nMove[WestLeft]: BaseP95=242.15s, TreatP95=266.42s, Allowed=254.26s, Delta=+24.27s, Incomp(B/T)=21/22 [FAIL]\nMove[WestThrough]: BaseP95=268.60s, TreatP95=273.17s, Allowed=282.03s, Delta=+4.56s, Incomp(B/T)=17/28 [FAIL]\nMove[BSouthCross]: BaseP95=56.46s, TreatP95=56.46s, Allowed=59.28s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nMove[ASouthCross]: BaseP95=26.62s, TreatP95=26.62s, Allowed=28.62s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nDisappearedEarly(B/T)=0/0\nMesoTelemetry: Regions=2, Transfers=74, CommitHandoffs=0, Paced=17072, Requests=0, DeferredUnsafe=0, Rejected=0, GapConfirms=0\nPaired A/B Seed=202 | AllGatesPassed=False\nTotalDelay: Base=14404.83s, Treat=14404.73s, Reduction=0.00% (need \u003e=5.00%) [FAIL]\nCutoff@100.0s Unfinished: Base=86 (out=0, in=86), Treat=86 (out=0, in=86) [PASS]\nIncompleteAfterDrain@320.0s/320.0s: Base=45 (out=0, in=45), Treat=45 (out=0, in=45) | EarlyDisappear(B/T)=0/0\nMove[WestLeft]: BaseP95=262.92s, TreatP95=262.92s, Allowed=276.07s, Delta=0.00s, Incomp(B/T)=19/19 [FAIL]\nMove[WestThrough]: BaseP95=263.69s, TreatP95=263.69s, Allowed=276.87s, Delta=0.00s, Incomp(B/T)=26/26 [FAIL]\nMove[BSouthCross]: BaseP95=29.99s, TreatP95=29.99s, Allowed=31.99s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nMove[ASouthCross]: BaseP95=25.93s, TreatP95=25.93s, Allowed=27.93s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nDisappearedEarly(B/T)=0/0\nMesoTelemetry: Regions=2, Transfers=77, CommitHandoffs=0, Paced=13749, Requests=0, DeferredUnsafe=0, Rejected=0, GapConfirms=0\nPaired A/B Seed=303 | AllGatesPassed=False\nTotalDelay: Base=15649.65s, Treat=15649.85s, Reduction=0.00% (need \u003e=5.00%) [FAIL]\nCutoff@100.0s Unfinished: Base=91 (out=0, in=91), Treat=91 (out=0, in=91) [PASS]\nIncompleteAfterDrain@320.0s/320.0s: Base=36 (out=0, in=36), Treat=36 (out=0, in=36) | EarlyDisappear(B/T)=0/0\nMove[WestLeft]: BaseP95=248.82s, TreatP95=248.82s, Allowed=261.26s, Delta=0.00s, Incomp(B/T)=19/19 [FAIL]\nMove[WestThrough]: BaseP95=270.66s, TreatP95=270.66s, Allowed=284.20s, Delta=0.00s, Incomp(B/T)=17/17 [FAIL]\nMove[BSouthCross]: BaseP95=32.49s, TreatP95=32.49s, Allowed=34.49s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nMove[ASouthCross]: BaseP95=32.40s, TreatP95=32.40s, Allowed=34.40s, Delta=0.00s, Incomp(B/T)=0/0 [PASS]\nDisappearedEarly(B/T)=0/0\nMesoTelemetry: Regions=2, Transfers=74, CommitHandoffs=0, Paced=15031, Requests=0, DeferredUnsafe=0, Rejected=0, GapConfirms=0\nAggregated (3 seeds): AvgBaseDelay=15169.97s, AvgTreatDelay=15423.84s, AvgReduction=-1.67%, AllSeedsPassed=False\nExpected: True\nBut was: False",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
+                                                               "reason":  "Pre-existing baseline failure on 57950b9 (tracked under P0 gate)"
                                                            },
                                                            {
                                                                "fullname":  "Project.Tests.EditMode.VoronoiMesoTests.VoronoiMidpointSplit_Direct200mOneWayRoad_SplitsAt100mMidpoint",
                                                                "normalizedMessageSignature":  "Expected: 200.0d +/- 0.25d\nBut was: 189.802d",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
+                                                               "reason":  "Pre-existing baseline failure on 57950b9 (tracked under P0 gate)"
                                                            }
                                                        ]
                                 },
                    "PlayMode":  {
-                                    "baselineTotalCount":  10,
+                                    "baselineTotalCount":  13,
                                     "passed":  [
+                                                   "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_DeferredDestroy_MultiInstanceBuildAndIdempotentDispose_ZeroDoubleDestroy",
+                                                   "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_ReplaceMesh_And_DestroyTrackedBranch_AcrossFrames_PreservesReferencedMeshes",
+                                                   "Project.Tests.PlayMode.GeometryResourcePlayModeTests.PlayMode_RoadSceneBuilderClear_SharedMeshFilterAndCollider_DestroysOnceAcrossFrame",
+                                                   "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet1000",
+                                                   "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet200",
+                                                   "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet2000",
+                                                   "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet500",
                                                    "Project.Tests.PlayMode.TrafficBrainAdapterPlayModeTests.TrafficBrainHost_OnSyntheticOsmRoadNetwork_Runs60FramesAndDisposesCleanly",
                                                    "Project.Tests.PlayMode.TrafficBrainAdapterPlayModeTests.TrafficBrainHost_OnTrafficMapBuilderNetwork_Runs60FramesAndDisposesCleanly",
                                                    "Project.Tests.PlayMode.TrafficSimulationPlayModeTests.PlayMode_HudAndMinecraftViewer_InitializeAndRespondCleanly",
@@ -185,26 +267,7 @@
 
                                                 ],
                                     "known_failures":  [
-                                                           {
-                                                               "fullname":  "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet1000",
-                                                               "normalizedMessageSignature":  "Unhandled log message: \u0027[Error] Problem detected while opening the Scene file: \u0027Assets/Project/Scenes/NguyenTrai_1000.unity\u0027.\nCheck the following logs for more details.\u0027. Use UnityEngine.TestTools.LogAssert.Expect",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet200",
-                                                               "normalizedMessageSignature":  "Unhandled log message: \u0027[Error] Problem detected while opening the Scene file: \u0027Assets/Project/Scenes/NguyenTrai_200.unity\u0027.\nCheck the following logs for more details.\u0027. Use UnityEngine.TestTools.LogAssert.Expect",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet2000",
-                                                               "normalizedMessageSignature":  "Unhandled log message: \u0027[Error] Problem detected while opening the Scene file: \u0027Assets/Project/Scenes/NguyenTrai_2000.unity\u0027.\nCheck the following logs for more details.\u0027. Use UnityEngine.TestTools.LogAssert.Expect",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           },
-                                                           {
-                                                               "fullname":  "Project.Tests.PlayMode.NguyenTraiScenePlayModeTests.Fleet500",
-                                                               "normalizedMessageSignature":  "Unhandled log message: \u0027[Error] Problem detected while opening the Scene file: \u0027Assets/Project/Scenes/NguyenTrai_500.unity\u0027.\nCheck the following logs for more details.\u0027. Use UnityEngine.TestTools.LogAssert.Expect",
-                                                               "reason":  "Pre-existing baseline failure on 2e58a23 (tracked under P0 gate)"
-                                                           }
+
                                                        ]
                                 }
                }
