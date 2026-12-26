@@ -31,7 +31,16 @@ namespace Project.Import.Osm
         /// </summary>
         public RoadNetworkData ImportXml(string osmXml, GeoAreaRequest? request = null)
         {
-            OsmRawDocument rawDoc = OsmXmlReader.Read(osmXml, request);
+            return ImportXml(osmXml, request, worldOrigin: null);
+        }
+
+        /// <summary>
+        /// Parses raw OSM XML text into canonical <see cref="RoadNetworkData"/> projected into
+        /// an explicit shared world <see cref="CoordinateTransform"/> for seamless chunk streaming.
+        /// </summary>
+        public RoadNetworkData ImportXml(string osmXml, GeoAreaRequest? request, CoordinateTransform worldOrigin)
+        {
+            OsmRawDocument rawDoc = OsmXmlReader.Read(osmXml, request, worldOrigin);
             MapMetadata metadata = MapMetadataFactory.Create(rawDoc, osmXml, request);
             return ImportDocument(rawDoc, metadata, request);
         }

@@ -14,6 +14,15 @@ namespace Project.Map.Osm
     {
         public static OsmRawDocument Read(string osmXml, GeoAreaRequest? request = null)
         {
+            return Read(osmXml, request, worldOrigin: null);
+        }
+
+        /// <summary>
+        /// Parses raw OpenStreetMap XML and projects all nodes using <paramref name="worldOrigin"/>
+        /// when provided, ensuring streamed tiles share a single world metric coordinate frame.
+        /// </summary>
+        public static OsmRawDocument Read(string osmXml, GeoAreaRequest? request, CoordinateTransform worldOrigin)
+        {
             if (string.IsNullOrEmpty(osmXml))
             {
                 throw new ArgumentException("OSM XML content cannot be null or empty.", nameof(osmXml));
@@ -113,9 +122,9 @@ namespace Project.Map.Osm
             }
 
             // Initialize CoordinateTransform with double precision and project all nodes
-            var transform = new CoordinateTransform(originLat, originLon);
-            doc.OriginLatitude = originLat;
-            doc.OriginLongitude = originLon;
+            CoordinateTransform transform = worldOrigin ?? new CoordinateTransform(originLat, originLon);
+            doc.OriginLatitude = transform.OriginLatitude;
+            doc.OriginLongitude = transform.OriginLongitude;
             doc.ScaleCorrectionFactor = transform.ScaleCorrectionFactor;
 
             Bounds localBounds = new Bounds(Vector3.zero, Vector3.zero);
