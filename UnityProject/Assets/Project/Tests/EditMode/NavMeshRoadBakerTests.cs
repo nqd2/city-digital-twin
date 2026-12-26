@@ -4,8 +4,8 @@ using UnityEngine;
 using UnityEngine.AI;
 using Unity.AI.Navigation;
 using Project.Geometry.Editor;
+using Project.Import.Osm;
 using Project.RoadNetwork;
-using Project.RoadNetwork.Topology;
 
 namespace Project.Tests.EditMode
 {

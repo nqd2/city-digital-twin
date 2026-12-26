@@ -14,7 +14,7 @@ namespace Project.RoadNetwork
         OnlyStraightOn = 6
     }
 
-    public static class RestrictionHelper
+    internal static class RestrictionHelper
     {
         public static bool TryParse(string restrictionValue, out RestrictionType type, out bool isBanned)
         {

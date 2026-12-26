@@ -5,6 +5,7 @@
         "Project.Foundation",
         "Project.Map",
         "Project.RoadNetwork",
+        "Project.Import.Osm",
         "Project.Configuration",
         "Project.Geometry.Core",
         "Project.Geometry.Unity",

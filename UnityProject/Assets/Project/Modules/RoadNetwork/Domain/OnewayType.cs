@@ -27,7 +27,7 @@ namespace Project.RoadNetwork
         Reversible = 2
     }
 
-    public static class OnewayHelper
+    internal static class OnewayHelper
     {
         public static OnewayType ParseOnewayTag(string onewayValue, string junctionValue, RoadClass roadClass)
         {

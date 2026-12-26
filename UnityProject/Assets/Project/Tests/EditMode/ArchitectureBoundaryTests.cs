@@ -20,6 +20,7 @@ namespace Project.Tests.EditMode
             "Project.Foundation",
             "Project.Map",
             "Project.RoadNetwork",
+            "Project.Import.Osm",
             "Project.Configuration",
             "Project.Geometry.Core",
             "Project.Geometry.Unity",
@@ -36,6 +37,7 @@ namespace Project.Tests.EditMode
             "Project.Foundation",
             "Project.Map",
             "Project.RoadNetwork",
+            "Project.Import.Osm",
             "Project.Configuration",
             "Project.Geometry.Core",
             "Project.Geometry.Unity",
@@ -75,8 +77,13 @@ namespace Project.Tests.EditMode
                 },
                 ["Project.RoadNetwork"] = new[]
                 {
+                    "Project.Foundation"
+                },
+                ["Project.Import.Osm"] = new[]
+                {
                     "Project.Foundation",
-                    "Project.Map" // Removed in C03 when Project.Import.Osm is introduced
+                    "Project.Map",
+                    "Project.RoadNetwork"
                 },
                 ["Project.Configuration"] = new[]
                 {
@@ -146,6 +153,7 @@ namespace Project.Tests.EditMode
                     "Project.Foundation",
                     "Project.Map",
                     "Project.RoadNetwork",
+                    "Project.Import.Osm",
                     "Project.Configuration",
                     "Project.Geometry.Core",
                     "Project.Geometry.Unity",
@@ -166,6 +174,7 @@ namespace Project.Tests.EditMode
                     "Project.Foundation",
                     "Project.Map",
                     "Project.RoadNetwork",
+                    "Project.Import.Osm",
                     "Project.Configuration",
                     "Project.Geometry.Core",
                     "Project.Geometry.Unity",
@@ -185,6 +194,7 @@ namespace Project.Tests.EditMode
                     "Project.Foundation",
                     "Project.Map",
                     "Project.RoadNetwork",
+                    "Project.Import.Osm",
                     "Project.Configuration",
                     "Project.Geometry.Core",
                     "Project.Geometry.Unity",
@@ -207,6 +217,7 @@ namespace Project.Tests.EditMode
                     "Project.Foundation",
                     "Project.Map",
                     "Project.RoadNetwork",
+                    "Project.Import.Osm",
                     "Project.Configuration",
                     "Project.Geometry.Core",
                     "Project.Geometry.Unity",

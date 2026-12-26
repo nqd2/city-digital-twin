@@ -22,7 +22,7 @@ namespace Project.RoadNetwork
         All = Straight | Left | Right | SlightLeft | SlightRight | SharpLeft | SharpRight | UTurn
     }
 
-    public static class TurnDirectionHelper
+    internal static class TurnDirectionHelper
     {
         public static TurnDirection ParseTurnToken(string token)
         {

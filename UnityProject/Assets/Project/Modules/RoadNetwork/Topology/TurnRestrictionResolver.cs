@@ -1,34 +1,32 @@
 using System.Collections.Generic;
-using Project.Map.Extraction;
 
 namespace Project.RoadNetwork.Topology
 {
     /// <summary>
-    /// Converts raw OSM turn restriction features into canonical <see cref="TurnRestriction"/>s
-    /// and evaluates whether a turn between two ways through a junction node is forbidden.
+    /// Converts source-agnostic <see cref="TurnRestrictionInput"/> entries into canonical
+    /// <see cref="TurnRestriction"/> records and evaluates whether a turn through a junction node is forbidden.
     /// </summary>
-    public static class TurnRestrictionResolver
+    internal static class TurnRestrictionResolver
     {
-        public static List<TurnRestriction> ResolveRestrictions(IReadOnlyList<OsmRestrictionFeature> features)
+        public static List<TurnRestriction> ResolveRestrictions(IReadOnlyList<TurnRestrictionInput> inputs)
         {
             var restrictions = new List<TurnRestriction>();
-            if (features == null) return restrictions;
+            if (inputs == null) return restrictions;
 
-            for (int i = 0; i < features.Count; i++)
+            for (int i = 0; i < inputs.Count; i++)
             {
-                var f = features[i];
-                if (RestrictionHelper.TryParse(f.RestrictionTag, out RestrictionType type, out bool isBanned))
+                TurnRestrictionInput input = inputs[i];
+                if (input == null) continue;
+
+                restrictions.Add(new TurnRestriction
                 {
-                    restrictions.Add(new TurnRestriction
-                    {
-                        RelationId = f.RelationId,
-                        RestrictionType = type,
-                        FromWayId = f.FromWayId,
-                        ViaNodeId = f.ViaNodeId,
-                        ToWayId = f.ToWayId,
-                        IsBanned = isBanned
-                    });
-                }
+                    RelationId = input.RelationId,
+                    RestrictionType = input.RestrictionType,
+                    FromWayId = input.FromWayId,
+                    ViaNodeId = input.ViaNodeId,
+                    ToWayId = input.ToWayId,
+                    IsBanned = input.IsBanned
+                });
             }
 
             return restrictions;

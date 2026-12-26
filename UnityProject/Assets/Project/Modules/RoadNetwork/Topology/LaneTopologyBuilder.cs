@@ -7,7 +7,7 @@ namespace Project.RoadNetwork.Topology
     /// <summary>
     /// Generates directed forward and backward <see cref="CanonicalLane"/> centerlines for road segments.
     /// </summary>
-    public static class LaneTopologyBuilder
+    internal static class LaneTopologyBuilder
     {
         public static void BuildLanes(IReadOnlyList<SplitSegmentEntry> segmentEntries, RoadNetworkData network)
         {

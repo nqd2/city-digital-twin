@@ -1,16 +1,13 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using Project.Foundation.Spatial;
-using Project.Map.Extraction;
-using Project.Map.Osm;
 
 namespace Project.RoadNetwork.Topology
 {
     /// <summary>
-    /// Output entry of <see cref="SegmentSplitter"/> pairing a canonical segment with its parsed turn:lanes masks.
+    /// Output entry of <see cref="SegmentSplitter"/> pairing a canonical segment with its resolved per-lane turn masks.
     /// </summary>
-    public struct SplitSegmentEntry
+    internal struct SplitSegmentEntry
     {
         public CanonicalRoadSegment Segment;
         public TurnDirection[] ForwardTurns;
@@ -18,21 +15,21 @@ namespace Project.RoadNetwork.Topology
     }
 
     /// <summary>
-    /// Splits extracted OSM road ways at shared grade-layer junction nodes into <see cref="CanonicalRoadSegment"/>s
-    /// and resolves road class, directionality, lane counts, width, speed limit, and turn masks.
+    /// Splits source-agnostic road ways at shared grade-layer junction nodes into <see cref="CanonicalRoadSegment"/>s
+    /// and resolves lane counts, width, speed limit, and per-lane turn masks.
     /// </summary>
-    public static class SegmentSplitter
+    internal static class SegmentSplitter
     {
         public static List<SplitSegmentEntry> SplitRoadSegments(
-            IReadOnlyList<OsmRoadFeature> roadFeatures,
-            GeoAreaRequest? request,
+            IReadOnlyList<RoadWayInput> roadWays,
+            RoadTopologyBuildOptions options,
             RoadNetworkData network,
             out Dictionary<(ulong nodeId, sbyte layer), List<CanonicalRoadSegment>> nodeJunctionRegistry)
         {
             var entries = new List<SplitSegmentEntry>();
             nodeJunctionRegistry = new Dictionary<(ulong nodeId, sbyte layer), List<CanonicalRoadSegment>>();
 
-            if (roadFeatures == null || roadFeatures.Count == 0)
+            if (roadWays == null || roadWays.Count == 0)
             {
                 return entries;
             }
@@ -40,10 +37,14 @@ namespace Project.RoadNetwork.Topology
             // First pass: index nodes shared by 2+ road ways on the same grade layer.
             // Ways on different layers NEVER share a junction (T-12 Grade Separation).
             var nodeWaysOnLayer = new Dictionary<(ulong nodeId, sbyte layer), HashSet<ulong>>();
-            foreach (var road in roadFeatures)
+            for (int r = 0; r < roadWays.Count; r++)
             {
-                foreach (var refId in road.RawNodeRefs)
+                RoadWayInput road = roadWays[r];
+                if (road == null || road.RawNodeRefs == null) continue;
+
+                for (int n = 0; n < road.RawNodeRefs.Count; n++)
                 {
+                    ulong refId = road.RawNodeRefs[n];
                     var key = (refId, road.Layer);
                     if (!nodeWaysOnLayer.TryGetValue(key, out var set))
                     {
@@ -54,19 +55,16 @@ namespace Project.RoadNetwork.Topology
                 }
             }
 
-            RoadWidthCalibrationMode widthMode = request.HasValue
-                ? RoadWidthProfile.ResolveMode(request.Value.ProfileId)
-                : RoadWidthCalibrationMode.StrictOsm;
-            float widthScale = (request.HasValue && request.Value.RoadWidthScale > 0.01f)
-                ? request.Value.RoadWidthScale
-                : 1.0f;
+            RoadWidthCalibrationMode widthMode = options.WidthCalibrationMode;
+            float widthScale = options.RoadWidthScale > 0.01f ? options.RoadWidthScale : 1.0f;
 
-            foreach (var road in roadFeatures)
+            for (int r = 0; r < roadWays.Count; r++)
             {
-                if (road.ValidNodeIds == null || road.ValidNodeIds.Count < 2) continue;
+                RoadWayInput road = roadWays[r];
+                if (road == null || road.ValidNodeIds == null || road.ValidNodeIds.Count < 2) continue;
 
-                RoadClass roadClass = RoadClassExtensions.ParseHighwayTag(road.HighwayTag);
-                OnewayType oneway = OnewayHelper.ParseOnewayTag(road.OnewayTag, road.JunctionTag, roadClass);
+                RoadClass roadClass = road.RoadClass;
+                OnewayType oneway = road.Oneway;
 
                 ResolveLaneCounts(road, roadClass, oneway, widthMode,
                     out int forwardLanes, out int backwardLanes, out int totalLanes, out SourceConfidence laneConf);
@@ -79,22 +77,11 @@ namespace Project.RoadNetwork.Topology
 
                 ResolveSpeedLimit(road, roadClass, out float speedLimitMps, out SourceConfidence speedConf);
 
-                string turnLanesFwd = !string.IsNullOrEmpty(road.TurnLanesForwardTag)
-                    ? road.TurnLanesForwardTag
-                    : (oneway != OnewayType.Backward ? road.TurnLanesTag : null);
-
-                string turnLanesBwd = !string.IsNullOrEmpty(road.TurnLanesBackwardTag)
-                    ? road.TurnLanesBackwardTag
-                    : (oneway == OnewayType.Backward ? road.TurnLanesTag : null);
-
-                TurnDirection[] fwdTurns = TurnDirectionHelper.ParseTurnLanes(turnLanesFwd, forwardLanes);
-                TurnDirection[] bwdTurns = TurnDirectionHelper.ParseTurnLanes(turnLanesBwd, backwardLanes);
+                TurnDirection[] fwdTurns = NormalizeTurnMasks(road.ForwardTurnHints, forwardLanes);
+                TurnDirection[] bwdTurns = NormalizeTurnMasks(road.BackwardTurnHints, backwardLanes);
 
                 // Slice the way at intermediate junction nodes into sub-segments
                 SliceAtJunctionNodes(road, nodeWaysOnLayer, out var subNodeSlices, out var subPolySlices);
-
-                bool isRoundabout = road.JunctionTag != null &&
-                                    road.JunctionTag.Equals("roundabout", StringComparison.OrdinalIgnoreCase);
 
                 for (int sliceIdx = 0; sliceIdx < subNodeSlices.Count; sliceIdx++)
                 {
@@ -125,7 +112,7 @@ namespace Project.RoadNetwork.Topology
                         Layer = road.Layer,
                         IsBridge = road.IsBridge,
                         IsTunnel = road.IsTunnel,
-                        IsRoundabout = isRoundabout,
+                        IsRoundabout = road.IsRoundabout,
                         Polyline = slicePolys.ToArray(),
                         OsmNodeIds = sliceNodes.ToArray(),
                         Length = length,
@@ -150,8 +137,30 @@ namespace Project.RoadNetwork.Topology
             return entries;
         }
 
+        private static TurnDirection[] NormalizeTurnMasks(TurnDirection[] hints, int expectedCount)
+        {
+            TurnDirection[] turns = new TurnDirection[expectedCount];
+            for (int i = 0; i < expectedCount; i++)
+            {
+                turns[i] = TurnDirection.All; // Default allow all if unspecified
+            }
+
+            if (hints == null || hints.Length == 0) return turns;
+
+            int count = Math.Min(hints.Length, expectedCount);
+            for (int i = 0; i < count; i++)
+            {
+                if (hints[i] != TurnDirection.None)
+                {
+                    turns[i] = hints[i];
+                }
+            }
+
+            return turns;
+        }
+
         private static void ResolveLaneCounts(
-            OsmRoadFeature road,
+            RoadWayInput road,
             RoadClass roadClass,
             OnewayType oneway,
             RoadWidthCalibrationMode widthMode,
@@ -160,23 +169,16 @@ namespace Project.RoadNetwork.Topology
             out int totalLanes,
             out SourceConfidence laneConf)
         {
-            int parsedFwd = 0;
-            int parsedBwd = 0;
-            int parsedTot = 0;
-            bool hasFwd = !string.IsNullOrEmpty(road.LanesForwardTag) && int.TryParse(road.LanesForwardTag, out parsedFwd);
-            bool hasBwd = !string.IsNullOrEmpty(road.LanesBackwardTag) && int.TryParse(road.LanesBackwardTag, out parsedBwd);
-            bool hasTot = !string.IsNullOrEmpty(road.LanesTag) && int.TryParse(road.LanesTag, out parsedTot);
-
-            if (hasFwd && hasBwd)
+            if (road.ExplicitForwardLanes.HasValue && road.ExplicitBackwardLanes.HasValue)
             {
-                forwardLanes = Math.Max(1, parsedFwd);
-                backwardLanes = Math.Max(1, parsedBwd);
+                forwardLanes = Math.Max(1, road.ExplicitForwardLanes.Value);
+                backwardLanes = Math.Max(1, road.ExplicitBackwardLanes.Value);
                 totalLanes = forwardLanes + backwardLanes;
                 laneConf = SourceConfidence.Explicit;
             }
-            else if (hasTot)
+            else if (road.ExplicitTotalLanes.HasValue)
             {
-                totalLanes = Math.Max(1, parsedTot);
+                totalLanes = Math.Max(1, road.ExplicitTotalLanes.Value);
                 laneConf = SourceConfidence.Explicit;
 
                 if (oneway == OnewayType.Forward)
@@ -228,7 +230,7 @@ namespace Project.RoadNetwork.Topology
         }
 
         private static void ResolveWidth(
-            OsmRoadFeature road,
+            RoadWayInput road,
             RoadClass roadClass,
             OnewayType oneway,
             int totalLanes,
@@ -238,18 +240,11 @@ namespace Project.RoadNetwork.Topology
             out float totalWidth,
             out SourceConfidence widthConf)
         {
-            totalWidth = 0.0f;
-            widthConf = SourceConfidence.Inferred;
-
-            if (!string.IsNullOrEmpty(road.WidthTag))
+            if (road.ExplicitWidthMeters.HasValue && road.ExplicitWidthMeters.Value > 0.0f)
             {
-                float parsedWidth = OsmTagReader.ParseWidthValue(road.WidthTag);
-                if (parsedWidth > 0.0f)
-                {
-                    totalWidth = parsedWidth;
-                    widthConf = SourceConfidence.Explicit;
-                    return;
-                }
+                totalWidth = road.ExplicitWidthMeters.Value;
+                widthConf = SourceConfidence.Explicit;
+                return;
             }
 
             totalWidth = RoadWidthProfile.ResolveInferredWidth(
@@ -263,23 +258,16 @@ namespace Project.RoadNetwork.Topology
         }
 
         private static void ResolveSpeedLimit(
-            OsmRoadFeature road,
+            RoadWayInput road,
             RoadClass roadClass,
             out float speedLimitMps,
             out SourceConfidence speedConf)
         {
-            speedLimitMps = 0.0f;
-            speedConf = SourceConfidence.Inferred;
-
-            if (!string.IsNullOrEmpty(road.MaxSpeedTag))
+            if (road.ExplicitSpeedLimitMps.HasValue && road.ExplicitSpeedLimitMps.Value > 0.0f)
             {
-                float parsedSpeed = OsmTagReader.ParseSpeedValue(road.MaxSpeedTag);
-                if (parsedSpeed > 0.0f)
-                {
-                    speedLimitMps = parsedSpeed;
-                    speedConf = SourceConfidence.Explicit;
-                    return;
-                }
+                speedLimitMps = road.ExplicitSpeedLimitMps.Value;
+                speedConf = SourceConfidence.Explicit;
+                return;
             }
 
             speedLimitMps = roadClass.GetDefaultSpeedLimitMps();
@@ -287,7 +275,7 @@ namespace Project.RoadNetwork.Topology
         }
 
         private static void SliceAtJunctionNodes(
-            OsmRoadFeature road,
+            RoadWayInput road,
             Dictionary<(ulong nodeId, sbyte layer), HashSet<ulong>> nodeWaysOnLayer,
             out List<List<ulong>> subNodeSlices,
             out List<List<Vector3>> subPolySlices)

@@ -1,21 +1,19 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
-using Project.Map.Osm;
 
 namespace Project.RoadNetwork.Topology
 {
     /// <summary>
     /// Builds <see cref="CanonicalJunction"/>s, lane-to-lane successor links, and cubic Bézier turn paths.
     /// </summary>
-    public static class JunctionBuilder
+    internal static class JunctionBuilder
     {
         public static void BuildJunctions(
             RoadNetworkData network,
             Dictionary<(ulong nodeId, sbyte layer), List<CanonicalRoadSegment>> nodeJunctionRegistry,
-            Dictionary<ulong, RawOsmNode> rawNodes)
+            IReadOnlyDictionary<ulong, JunctionNodeInput> junctionNodes)
         {
-            if (network == null || nodeJunctionRegistry == null || rawNodes == null) return;
+            if (network == null || nodeJunctionRegistry == null || junctionNodes == null) return;
 
             foreach (var kvp in nodeJunctionRegistry)
             {
@@ -26,17 +24,15 @@ namespace Project.RoadNetwork.Topology
                 // A junction requires 2 or more connected segments sharing the same grade layer
                 if (connectedSegs.Count < 2) continue;
 
-                if (!rawNodes.TryGetValue(nodeId, out RawOsmNode juncNode)) continue;
-
-                TrafficControlType ctrlType = ResolveTrafficControl(juncNode);
+                if (!junctionNodes.TryGetValue(nodeId, out JunctionNodeInput juncNode)) continue;
 
                 var junction = new CanonicalJunction
                 {
                     JunctionId = nodeId,
                     OsmNodeId = nodeId,
-                    Position = juncNode.LocalPosition,
+                    Position = juncNode.Position,
                     Layer = layer,
-                    ControlType = ctrlType,
+                    ControlType = juncNode.ControlType,
                     SignalCycleTime = 60.0f
                 };
 
@@ -48,21 +44,6 @@ namespace Project.RoadNetwork.Topology
 
                 network.Junctions.Add(junction);
             }
-        }
-
-        private static TrafficControlType ResolveTrafficControl(RawOsmNode juncNode)
-        {
-            if (juncNode.Tags.TryGetValue("highway", out string hwTag))
-            {
-                if (hwTag.Equals("traffic_signals", StringComparison.OrdinalIgnoreCase))
-                    return TrafficControlType.TrafficSignal;
-                if (hwTag.Equals("stop", StringComparison.OrdinalIgnoreCase))
-                    return TrafficControlType.Stop;
-                if (hwTag.Equals("give_way", StringComparison.OrdinalIgnoreCase))
-                    return TrafficControlType.Yield;
-            }
-
-            return TrafficControlType.Uncontrolled;
         }
 
         private static void CollectJunctionLanes(

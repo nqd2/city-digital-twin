@@ -2,8 +2,7 @@
     "name": "Project.RoadNetwork",
     "rootNamespace": "Project.RoadNetwork",
     "references": [
-        "Project.Foundation",
-        "Project.Map"
+        "Project.Foundation"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
