@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using Project.RoadNetwork;
+using Project.WorldStreaming.Spatial;
+
+namespace Project.WorldStreaming.Data
+{
+    /// <summary>
+    /// Immutable-by-convention data payload for a single streamed chunk.
+    /// Holds features exclusively owned by <see cref="Coord"/> plus a read-only 1-ring boundary halo
+    /// of neighboring road segments/junctions so geometry builders can synthesize seamless tapers and sidewalks.
+    /// </summary>
+    public sealed class ChunkPayload
+    {
+        public ChunkCoord Coord { get; }
+        public ChunkBounds2D Bounds { get; }
+        public RoadNetworkData OwnedNetwork { get; }
+        public IReadOnlyList<CanonicalRoadSegment> BoundaryHaloSegments { get; }
+        public IReadOnlyList<CanonicalJunction> BoundaryHaloJunctions { get; }
+
+        public ChunkPayload(
+            ChunkCoord coord,
+            ChunkBounds2D bounds,
+            RoadNetworkData ownedNetwork,
+            IReadOnlyList<CanonicalRoadSegment> boundaryHaloSegments = null,
+            IReadOnlyList<CanonicalJunction> boundaryHaloJunctions = null)
+        {
+            Coord = coord;
+            Bounds = bounds;
+            OwnedNetwork = ownedNetwork ?? new RoadNetworkData();
+            BoundaryHaloSegments = boundaryHaloSegments ?? Array.Empty<CanonicalRoadSegment>();
+            BoundaryHaloJunctions = boundaryHaloJunctions ?? Array.Empty<CanonicalJunction>();
+        }
+
+        public bool IsEmpty =>
+            (OwnedNetwork.Segments == null || OwnedNetwork.Segments.Count == 0) &&
+            (OwnedNetwork.Junctions == null || OwnedNetwork.Junctions.Count == 0) &&
+            (OwnedNetwork.Buildings == null || OwnedNetwork.Buildings.Count == 0) &&
+            (OwnedNetwork.WaterBodies == null || OwnedNetwork.WaterBodies.Count == 0) &&
+            (OwnedNetwork.LandAreas == null || OwnedNetwork.LandAreas.Count == 0) &&
+            (OwnedNetwork.Trees == null || OwnedNetwork.Trees.Count == 0);
+
+        /// <summary>
+        /// Creates a shallow halo-augmented <see cref="RoadNetworkData"/> view containing owned + halo
+        /// segments and junctions (without duplicating IDs) for seamless boundary sidewalk/taper computation.
+        /// </summary>
+        public RoadNetworkData BuildHaloContextNetwork()
+        {
+            var combined = new RoadNetworkData
+            {
+                Metadata = OwnedNetwork.Metadata
+            };
+
+            var seenSegs = new HashSet<long>();
+            if (OwnedNetwork.Segments != null)
+            {
+                for (int i = 0; i < OwnedNetwork.Segments.Count; i++)
+                {
+                    var s = OwnedNetwork.Segments[i];
+                    if (s != null && seenSegs.Add(s.SegmentId))
+                    {
+                        combined.Segments.Add(s);
+                    }
+                }
+            }
+
+            for (int i = 0; i < BoundaryHaloSegments.Count; i++)
+            {
+                var s = BoundaryHaloSegments[i];
+                if (s != null && seenSegs.Add(s.SegmentId))
+                {
+                    combined.Segments.Add(s);
+                }
+            }
+
+            var seenJuncs = new HashSet<ulong>();
+            if (OwnedNetwork.Junctions != null)
+            {
+                for (int i = 0; i < OwnedNetwork.Junctions.Count; i++)
+                {
+                    var j = OwnedNetwork.Junctions[i];
+                    if (j != null && seenJuncs.Add(j.JunctionId))
+                    {
+                        combined.Junctions.Add(j);
+                    }
+                }
+            }
+
+            for (int i = 0; i < BoundaryHaloJunctions.Count; i++)
+            {
+                var j = BoundaryHaloJunctions[i];
+                if (j != null && seenJuncs.Add(j.JunctionId))
+                {
+                    combined.Junctions.Add(j);
+                }
+            }
+
+            if (OwnedNetwork.Lanes != null) combined.Lanes.AddRange(OwnedNetwork.Lanes);
+            if (OwnedNetwork.Restrictions != null) combined.Restrictions.AddRange(OwnedNetwork.Restrictions);
+            if (OwnedNetwork.Buildings != null) combined.Buildings.AddRange(OwnedNetwork.Buildings);
+            if (OwnedNetwork.WaterBodies != null) combined.WaterBodies.AddRange(OwnedNetwork.WaterBodies);
+            if (OwnedNetwork.LandAreas != null) combined.LandAreas.AddRange(OwnedNetwork.LandAreas);
+            if (OwnedNetwork.Trees != null) combined.Trees.AddRange(OwnedNetwork.Trees);
+
+            combined.BuildIndexes();
+            return combined;
+        }
+    }
+}
