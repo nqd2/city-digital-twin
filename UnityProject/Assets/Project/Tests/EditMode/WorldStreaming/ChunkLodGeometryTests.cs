@@ -1,0 +1,119 @@
+using System.IO;
+using NUnit.Framework;
+using Project.Geometry.Unity.Materials;
+using Project.Import.Osm;
+using Project.RoadNetwork;
+using Project.WorldStreaming.Data;
+using Project.WorldStreaming.Geometry;
+using Project.WorldStreaming.Scheduling;
+using Project.WorldStreaming.Spatial;
+using UnityEngine;
+
+namespace Project.Tests.EditMode.WorldStreaming
+{
+    [TestFixture, Category("WorldStreaming")]
+    public class ChunkLodGeometryTests
+    {
+        private sealed class SharedTestRoadMaterials : IRoadMaterialProvider
+        {
+            public readonly Material Asphalt;
+            public readonly Material Sidewalk;
+            public readonly Material Kerb;
+
+            public SharedTestRoadMaterials()
+            {
+                Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                Asphalt = new Material(s) { name = "SharedTestAsphalt" };
+                Sidewalk = new Material(s) { name = "SharedTestSidewalk" };
+                Kerb = new Material(s) { name = "SharedTestKerb" };
+            }
+
+            public Material GetAsphaltMaterial() => Asphalt;
+            public Material GetSidewalkMaterial() => Sidewalk;
+            public Material GetKerbMaterial() => Kerb;
+
+            public void Destroy()
+            {
+                Object.DestroyImmediate(Asphalt);
+                Object.DestroyImmediate(Sidewalk);
+                Object.DestroyImmediate(Kerb);
+            }
+        }
+
+        [Test]
+        public void UploadLod0AndLod1_Lod1IsLighter_AndDisposePreservesSharedMaterials()
+        {
+            string osmPath = Path.Combine(Application.dataPath, "Project/Tests/TestData/OSM/nguyen_trai_r200.osm");
+            RoadNetworkData network = OsmToRoadNetworkParser.ParseFile(osmPath);
+            var grid = new WorldChunkGrid(256f);
+            var source = new RoadNetworkPartitionSource(network, grid);
+
+            ChunkPayload densest = null;
+            foreach (ChunkCoord coord in source.AvailableChunks)
+            {
+                ChunkPayload p = source.LoadChunkAsync(coord).GetAwaiter().GetResult();
+                if (densest == null || p.OwnedNetwork.Segments.Count > densest.OwnedNetwork.Segments.Count)
+                {
+                    densest = p;
+                }
+            }
+            Assert.IsNotNull(densest);
+
+            var sharedMats = new SharedTestRoadMaterials();
+            var providers = new ChunkMaterialProviders { Roads = sharedMats };
+            var rootHost = new GameObject("TestStreamingRoot");
+
+            try
+            {
+                using (var bpBuilder = new AsyncChunkBlueprintBuilder(1))
+                {
+                    ChunkBuildArtifact lod0Art = bpBuilder.BuildAsync(densest, ChunkLodLevel.Lod0).GetAwaiter().GetResult();
+                    ChunkBuildArtifact lod1Art = bpBuilder.BuildAsync(densest, ChunkLodLevel.Lod1).GetAwaiter().GetResult();
+
+                    ChunkGeometryInstance lod0Inst;
+                    using (var job0 = new ChunkUploadJob(lod0Art, rootHost.transform, providers))
+                    {
+                        lod0Inst = job0.CompleteAll();
+                    }
+
+                    ChunkGeometryInstance lod1Inst;
+                    using (var job1 = new ChunkUploadJob(lod1Art, rootHost.transform, providers))
+                    {
+                        lod1Inst = job1.CompleteAll();
+                    }
+
+                    int lod0Renderers = lod0Inst.Root.GetComponentsInChildren<MeshRenderer>(true).Length;
+                    int lod1Renderers = lod1Inst.Root.GetComponentsInChildren<MeshRenderer>(true).Length;
+
+                    Assert.Greater(lod0Renderers, lod1Renderers, "LOD1 must use strictly fewer MeshRenderers than LOD0.");
+                    Assert.Greater(lod0Inst.OwnedMeshCount, 0);
+                    Assert.Greater(lod1Inst.OwnedMeshCount, 0);
+
+                    // Dispose both instances
+                    lod0Inst.Dispose();
+                    lod1Inst.Dispose();
+
+                    // Idempotent double-dispose
+                    lod0Inst.Dispose();
+                    lod1Inst.Dispose();
+
+                    Assert.IsTrue(lod0Inst.IsDisposed);
+                    Assert.IsTrue(lod1Inst.IsDisposed);
+                    Assert.AreEqual(0, lod0Inst.OwnedMeshCount);
+                    Assert.AreEqual(0, lod1Inst.OwnedMeshCount);
+                    Assert.AreEqual(0, rootHost.transform.childCount, "All chunk roots must be destroyed on Dispose.");
+
+                    // Shared materials MUST survive chunk disposal!
+                    Assert.IsTrue(sharedMats.Asphalt != null, "Shared asphalt material must not be destroyed.");
+                    Assert.IsTrue(sharedMats.Sidewalk != null, "Shared sidewalk material must not be destroyed.");
+                    Assert.IsTrue(sharedMats.Kerb != null, "Shared kerb material must not be destroyed.");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootHost);
+                sharedMats.Destroy();
+            }
+        }
+    }
+}
