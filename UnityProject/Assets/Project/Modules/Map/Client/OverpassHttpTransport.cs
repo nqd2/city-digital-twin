@@ -15,7 +15,7 @@ namespace Project.Map.Client
     /// Managed HTTP transport for Overpass mirror queries and recursive tiled OSM API v0.6 downloads.
     /// Falls back to <see cref="CurlFallbackTransport"/> when Unity's managed TLS/DNS fails.
     /// </summary>
-    public class OverpassHttpTransport
+    internal class OverpassHttpTransport
     {
         private readonly HttpClient _httpClient;
         private readonly bool _hasCustomHttpClient;

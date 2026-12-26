@@ -6,7 +6,7 @@ namespace Project.Geometry.Core.Common
     /// <summary>
     /// Shared pure XZ 2D geometry helpers used across Roads, Sidewalks, Buildings, and Environment builders.
     /// </summary>
-    public static class PolylineMath2D
+    internal static class PolylineMath2D
     {
         public static List<Vector3> SamplePolyline(Vector3[] polyline, float spacing)
         {

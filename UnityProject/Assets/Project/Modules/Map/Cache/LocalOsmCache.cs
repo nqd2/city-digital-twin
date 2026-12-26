@@ -8,7 +8,7 @@ using Project.Foundation.Spatial;
 namespace Project.Map.Cache
 {
     [Serializable]
-    public class CacheMetadata
+    internal class CacheMetadata
     {
         public string CacheKey;
         public double Latitude;

@@ -7,7 +7,7 @@ namespace Project.Geometry.Core.Roads
     /// <summary>
     /// Pure C# road ribbon mesh blueprint builder with smooth width taper support.
     /// </summary>
-    public static class RoadRibbonBuilder
+    internal static class RoadRibbonBuilder
     {
         public static MeshBlueprint BuildMultiRunRibbonBlueprint(
             string meshName,

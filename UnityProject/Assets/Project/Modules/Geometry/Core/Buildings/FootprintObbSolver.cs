@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Buildings
 {
-    public struct Obb2D
+    internal struct Obb2D
     {
         public Vector2 Center;
         public Vector2 AxisU;
@@ -18,7 +18,7 @@ namespace Project.Geometry.Core.Buildings
     /// <summary>
     /// Pure C# building footprint cleaning, winding normalization, minimum-area OBB, and street-facing solver.
     /// </summary>
-    public static class FootprintObbSolver
+    internal static class FootprintObbSolver
     {
         public static Vector3[] CleanFootprint(Vector3[] pts)
         {

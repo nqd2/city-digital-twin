@@ -9,7 +9,7 @@ namespace Project.Geometry.Core.Sidewalks
     /// <summary>
     /// Pure C# sidewalk run collection, obstacle/road clearance clamping, and non-vehicular path clipping.
     /// </summary>
-    public static class SidewalkLayoutSolver
+    internal static class SidewalkLayoutSolver
     {
         internal static List<VehicularRoadRef> CollectVehicularRoads(RoadNetworkData data, RoadWidthTaperSolver taperSolver)
         {

@@ -59,14 +59,14 @@ namespace Project.Geometry.Core.Sidewalks
         public float H0, H1;
     }
 
-    public sealed class SidewalkMeshSet
+    internal sealed class SidewalkMeshSet
     {
         public readonly MeshBlueprint Sidewalk = new MeshBlueprint("Street_Sidewalks_Mesh", 1024);
         public readonly MeshBlueprint Kerb = new MeshBlueprint("Street_Kerbs_Mesh", 1024);
         public readonly MeshBlueprint CornerApron = new MeshBlueprint("Street_CornerAprons_Mesh", 256);
     }
 
-    public static class SidewalkMetrics
+    internal static class SidewalkMetrics
     {
         public const float KerbHeight = 0.22f;
         public const float KerbWidth = 0.27f;

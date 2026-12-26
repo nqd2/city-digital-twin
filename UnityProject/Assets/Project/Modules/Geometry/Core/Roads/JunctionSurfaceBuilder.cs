@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Roads
 {
-    public struct JunctionLayerSurface
+    internal struct JunctionLayerSurface
     {
         public sbyte Layer;
         public string ObjectName;
@@ -15,7 +15,7 @@ namespace Project.Geometry.Core.Roads
     /// <summary>
     /// Pure C# junction polygon construction and triangulation via <see cref="IPolygonTriangulator2D"/>.
     /// </summary>
-    public static class JunctionSurfaceBuilder
+    internal static class JunctionSurfaceBuilder
     {
         public static List<JunctionLayerSurface> BuildJunctionSurfaces(
             CanonicalJunction junction,

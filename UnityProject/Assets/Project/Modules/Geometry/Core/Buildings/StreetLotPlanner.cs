@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Buildings
 {
-    public struct PlannedLot
+    internal struct PlannedLot
     {
         public Vector3 FacadePos;
         public Vector3 FacadeDir;
@@ -14,14 +14,14 @@ namespace Project.Geometry.Core.Buildings
         public int Seed;
     }
 
-    public sealed class PlannedLotRow
+    internal sealed class PlannedLotRow
     {
         public List<PlannedLot> Lots;
         public int Seed;
         public bool IsInteriorBlock;
     }
 
-    public sealed class StreetLotPlanResult
+    internal sealed class StreetLotPlanResult
     {
         public readonly List<PlannedLotRow> RoadsideRows = new List<PlannedLotRow>();
         public readonly List<PlannedLotRow> InteriorRows = new List<PlannedLotRow>();
@@ -32,7 +32,7 @@ namespace Project.Geometry.Core.Buildings
     /// Pure C# urban street-lot and interior-block planner with adaptive shallow lot fallback,
     /// dual-carriageway median rejection, and pocket green spot collection (zero Unity prefab calls).
     /// </summary>
-    public static class StreetLotPlanner
+    internal static class StreetLotPlanner
     {
         public const float DefaultLotWidth = 4.0f;
         public const float MaxLotDepth = 12.0f;

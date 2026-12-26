@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Environment
 {
-    public struct TreeInstance
+    internal struct TreeInstance
     {
         public Vector3 Position;
         public float Height;
@@ -19,7 +19,7 @@ namespace Project.Geometry.Core.Environment
     /// <summary>
     /// Pure C# urban tree placement planner (OSM trees, park/campus canopy infill, boulevard trees, pocket trees).
     /// </summary>
-    public static class TreeScatterPlanner
+    internal static class TreeScatterPlanner
     {
         private struct SpatialGrid
         {

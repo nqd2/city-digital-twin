@@ -62,6 +62,175 @@ namespace Project.Tests.EditMode
             "Assets/Project/Scenes/NguyenTrai_200.unity"
         };
 
+        private static readonly Dictionary<string, string[]> ModuleReferenceAllowlist =
+            new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["Project.Foundation"] = new[]
+                {
+                    "Unity.Mathematics"
+                },
+                ["Project.Map"] = new[]
+                {
+                    "Project.Foundation"
+                },
+                ["Project.RoadNetwork"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map" // Removed in C03 when Project.Import.Osm is introduced
+                },
+                ["Project.Configuration"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.RoadNetwork",
+                    "Unity.RenderPipelines.Universal.Runtime",
+                    "Unity.RenderPipelines.Core.Runtime"
+                },
+                ["Project.Geometry.Core"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.RoadNetwork",
+                    "Unity.Mathematics"
+                },
+                ["Project.Geometry.Unity"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.RoadNetwork",
+                    "Project.Geometry.Core",
+                    "Project.Configuration", // Removed & inverted in C05
+                    "Unity.RenderPipelines.Universal.Runtime",
+                    "Unity.RenderPipelines.Core.Runtime",
+                    "Unity.Mathematics"
+                },
+                ["Project.Traffic"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.RoadNetwork",
+                    "Unity.Burst",
+                    "Unity.Collections",
+                    "Unity.Mathematics"
+                },
+                ["Project.TrafficAI"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Traffic",
+                    "BrainFramework",
+                    "Unity.Mathematics"
+                },
+                ["Project.Visualization"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.RoadNetwork",
+                    "Project.Traffic",
+                    "UnityEngine.UI",
+                    "Unity.Collections",
+                    "Unity.Mathematics"
+                },
+                ["Project.Bootstrap"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map",
+                    "Project.RoadNetwork",
+                    "Project.Configuration",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Traffic",
+                    "Project.TrafficAI",
+                    "Project.Visualization",
+                    "BrainFramework",
+                    "Unity.Collections",
+                    "Unity.Mathematics"
+                },
+                ["Project.Geometry.Editor"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map",
+                    "Project.RoadNetwork",
+                    "Project.Configuration",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Traffic",
+                    "Project.Visualization",
+                    "Project.Bootstrap",
+                    "OSM2Unity",
+                    "OSM2Unity.Editor",
+                    "Unity.AI.Navigation",
+                    "Unity.AI.Navigation.Editor",
+                    "Unity.RenderPipelines.Universal.Runtime",
+                    "Unity.RenderPipelines.Core.Runtime",
+                    "Unity.Mathematics",
+                    "Unity.Collections"
+                },
+                ["Project.Diagnostics.Editor"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map",
+                    "Project.RoadNetwork",
+                    "Project.Configuration",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Geometry.Editor",
+                    "Project.Traffic",
+                    "Project.TrafficAI",
+                    "Project.Visualization",
+                    "Project.Bootstrap",
+                    "BrainFramework",
+                    "Unity.Collections",
+                    "Unity.Mathematics",
+                    "Unity.RenderPipelines.Universal.Runtime",
+                    "Unity.AI.Navigation"
+                },
+                ["Project.Tests.EditMode"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map",
+                    "Project.RoadNetwork",
+                    "Project.Configuration",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Geometry.Editor",
+                    "Project.Traffic",
+                    "Project.TrafficAI",
+                    "Project.Visualization",
+                    "Project.Bootstrap",
+                    "Project.Diagnostics.Editor",
+                    "BrainFramework",
+                    "OSM2Unity",
+                    "OSM2Unity.Editor",
+                    "Unity.Burst",
+                    "Unity.Collections",
+                    "Unity.Mathematics",
+                    "Unity.AI.Navigation"
+                },
+                ["Project.Tests.PlayMode"] = new[]
+                {
+                    "Project.Foundation",
+                    "Project.Map",
+                    "Project.RoadNetwork",
+                    "Project.Configuration",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Traffic",
+                    "Project.TrafficAI",
+                    "Project.Visualization",
+                    "Project.Bootstrap",
+                    "BrainFramework",
+                    "Unity.Burst",
+                    "Unity.Collections",
+                    "Unity.Mathematics",
+                    "UnityEngine.UI"
+                }
+            };
+
+        private static readonly Dictionary<string, string[]> InternalsVisibleToAllowlist =
+            new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["Project.Geometry.Core"] = new[] { "Project.Geometry.Unity", "Project.Geometry.Editor", "Project.Tests.EditMode" },
+                ["Project.Geometry.Unity"] = new[] { "Project.Geometry.Editor", "Project.Tests.EditMode" },
+                ["Project.Geometry.Editor"] = new[] { "Project.Tests.EditMode" },
+                ["Project.Traffic"] = new[] { "Project.Tests.EditMode", "Project.Tests.PlayMode" },
+                ["Project.TrafficAI"] = new[] { "Project.Tests.EditMode", "Project.Tests.PlayMode" }
+            };
+
         [Serializable]
         private class AsmdefData
         {
@@ -259,6 +428,189 @@ namespace Project.Tests.EditMode
             }
 
             Assert.IsEmpty(violations, "Project.Geometry.Core files must not import Poly2Tri or OSM2Unity:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void AsmdefDependencies_StrictlyMatchPerModuleAllowlist()
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+            var violations = new List<string>();
+
+            foreach (var kv in asmdefs)
+            {
+                string moduleName = kv.Key;
+                if (!ModuleReferenceAllowlist.TryGetValue(moduleName, out string[] allowedArray))
+                {
+                    violations.Add($"Unexpected .asmdef not present in ModuleReferenceAllowlist: '{moduleName}' ({kv.Value.FilePath})");
+                    continue;
+                }
+
+                var allowed = new HashSet<string>(allowedArray, StringComparer.Ordinal);
+                string[] actualRefs = kv.Value.Data.references ?? Array.Empty<string>();
+                foreach (string r in actualRefs)
+                {
+                    if (string.IsNullOrEmpty(r)) continue;
+                    if (!allowed.Contains(r))
+                    {
+                        violations.Add($"{moduleName}: forbidden .asmdef reference '{r}'");
+                    }
+                }
+            }
+
+            foreach (string expectedModule in ModuleReferenceAllowlist.Keys)
+            {
+                if (!asmdefs.ContainsKey(expectedModule))
+                {
+                    violations.Add($"Expected allowlisted .asmdef missing from Assets/Project: '{expectedModule}'");
+                }
+            }
+
+            Assert.IsEmpty(violations, "Per-module .asmdef allowlist violations:\n" + string.Join("\n", violations));
+        }
+
+        [Test]
+        public void TrafficModule_IsIsolatedFromAiVisualizationBootstrapAndUi()
+        {
+            AssertModuleIsolation(
+                moduleName: "Project.Traffic",
+                forbiddenAsmdefRefs: new[] { "BrainFramework", "Project.TrafficAI", "Project.Visualization", "Project.Bootstrap", "UnityEngine.UI" },
+                forbiddenSourcePatterns: new[]
+                {
+                    @"\busing\s+BrainFramework\b",
+                    @"\bBrainFramework\s*\.",
+                    @"\busing\s+Project\.TrafficAI\b",
+                    @"\busing\s+Project\.Visualization\b",
+                    @"\busing\s+Project\.Bootstrap\b",
+                    @"\busing\s+UnityEngine\.UI\b"
+                });
+        }
+
+        [Test]
+        public void TrafficAiModule_IsIsolatedFromVisualizationAndBootstrap()
+        {
+            AssertModuleIsolation(
+                moduleName: "Project.TrafficAI",
+                forbiddenAsmdefRefs: new[] { "Project.Visualization", "Project.Bootstrap", "UnityEngine.UI", "Project.Geometry.Core", "Project.Geometry.Unity", "Project.Geometry.Editor" },
+                forbiddenSourcePatterns: new[]
+                {
+                    @"\busing\s+Project\.Visualization\b",
+                    @"\busing\s+Project\.Bootstrap\b",
+                    @"\busing\s+UnityEngine\.UI\b",
+                    @"\busing\s+Project\.Geometry\b"
+                });
+        }
+
+        [Test]
+        public void VisualizationModule_IsIsolatedFromTrafficAiBrainBootstrapAndGeometry()
+        {
+            AssertModuleIsolation(
+                moduleName: "Project.Visualization",
+                forbiddenAsmdefRefs: new[]
+                {
+                    "Project.TrafficAI",
+                    "BrainFramework",
+                    "Project.Bootstrap",
+                    "Project.Geometry.Core",
+                    "Project.Geometry.Unity",
+                    "Project.Geometry.Editor",
+                    "Project.Configuration"
+                },
+                forbiddenSourcePatterns: new[]
+                {
+                    @"\busing\s+Project\.TrafficAI\b",
+                    @"\busing\s+BrainFramework\b",
+                    @"\bBrainFramework\s*\.",
+                    @"\busing\s+Project\.Bootstrap\b",
+                    @"\busing\s+Project\.Geometry\b",
+                    @"\busing\s+Project\.Configuration\b"
+                });
+        }
+
+        [Test]
+        public void InternalsVisibleTo_Declarations_MatchExplicitModuleAllowlist()
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+            List<(string Name, string DirNorm)> sortedDirs = asmdefs
+                .Select(kv => (Name: kv.Key, DirNorm: NormalizeDir(kv.Value.DirectoryPath)))
+                .OrderByDescending(x => x.DirNorm.Length)
+                .ToList();
+
+            var violations = new List<string>();
+            var ivtRegex = new Regex(@"\[\s*assembly\s*:\s*(?:System\.Runtime\.CompilerServices\.)?InternalsVisibleTo\s*\(\s*""([^""]+)""\s*\)\s*\]", RegexOptions.Compiled);
+
+            foreach (string csFile in Directory.GetFiles(ProjectAssetsRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                string stripped = StripComments(File.ReadAllText(csFile));
+                MatchCollection matches = ivtRegex.Matches(stripped);
+                if (matches.Count == 0) continue;
+
+                string fileDirNorm = NormalizeDir(Path.GetDirectoryName(csFile));
+                string owningModule = sortedDirs.FirstOrDefault(x => fileDirNorm.StartsWith(x.DirNorm, StringComparison.OrdinalIgnoreCase)).Name;
+                if (string.IsNullOrEmpty(owningModule))
+                {
+                    violations.Add($"InternalsVisibleTo found outside any module asmdef: {csFile.Replace('\\', '/')}");
+                    continue;
+                }
+
+                InternalsVisibleToAllowlist.TryGetValue(owningModule, out string[] allowedFriends);
+                var allowedSet = allowedFriends != null
+                    ? new HashSet<string>(allowedFriends, StringComparer.Ordinal)
+                    : new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (Match m in matches)
+                {
+                    string friend = m.Groups[1].Value;
+                    if (!allowedSet.Contains(friend))
+                    {
+                        violations.Add($"{owningModule}: unauthorized InternalsVisibleTo(\"{friend}\") in {csFile.Replace('\\', '/')}");
+                    }
+                }
+            }
+
+            Assert.IsEmpty(violations, "InternalsVisibleTo audit violations:\n" + string.Join("\n", violations));
+        }
+
+        private static void AssertModuleIsolation(string moduleName, string[] forbiddenAsmdefRefs, string[] forbiddenSourcePatterns)
+        {
+            Dictionary<string, AsmdefInfo> asmdefs = LoadAllProjectAsmdefs();
+            Assert.IsTrue(asmdefs.TryGetValue(moduleName, out AsmdefInfo info), $"Missing module '{moduleName}'.");
+
+            var violations = new List<string>();
+            string[] actualRefs = info.Data.references ?? Array.Empty<string>();
+            foreach (string forbidden in forbiddenAsmdefRefs)
+            {
+                if (actualRefs.Contains(forbidden, StringComparer.OrdinalIgnoreCase))
+                {
+                    violations.Add($"{moduleName}: forbidden .asmdef reference '{forbidden}'");
+                }
+            }
+
+            List<string> allAsmdefDirs = asmdefs.Values
+                .Select(a => NormalizeDir(a.DirectoryPath))
+                .OrderByDescending(d => d.Length)
+                .ToList();
+            string moduleDirNorm = NormalizeDir(info.DirectoryPath);
+
+            foreach (string csFile in Directory.GetFiles(info.DirectoryPath, "*.cs", SearchOption.AllDirectories))
+            {
+                string fileDirNorm = NormalizeDir(Path.GetDirectoryName(csFile));
+                string owningDir = allAsmdefDirs.FirstOrDefault(d => fileDirNorm.StartsWith(d, StringComparison.OrdinalIgnoreCase));
+                if (!string.Equals(owningDir, moduleDirNorm, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string stripped = StripComments(File.ReadAllText(csFile));
+                foreach (string pattern in forbiddenSourcePatterns)
+                {
+                    if (Regex.IsMatch(stripped, pattern, RegexOptions.IgnoreCase))
+                    {
+                        violations.Add($"{moduleName}: forbidden source match '{pattern}' in {csFile.Replace('\\', '/')}");
+                    }
+                }
+            }
+
+            Assert.IsEmpty(violations, $"{moduleName} isolation violations:\n" + string.Join("\n", violations));
         }
 
         [Test]

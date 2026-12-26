@@ -9,7 +9,7 @@ namespace Project.Geometry.Core.Roads
     /// Pure C# builder for QCVN 41:2019 batched road boundary markings (yellow centerlines,
     /// white dashed lane dividers, white arterial edge lines) writing into <see cref="MeshBlueprint"/>.
     /// </summary>
-    public static class RoadMarkingBuilder
+    internal static class RoadMarkingBuilder
     {
         public static void EmitSegmentBoundaryMarkings(
             CanonicalRoadSegment segment,

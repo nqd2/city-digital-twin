@@ -10,7 +10,7 @@ namespace Project.Geometry.Core.Sidewalks
     /// Pure C# sidewalk, bevelled kerb, and corner-apron blueprint builder.
     /// Produces 3 <see cref="MeshBlueprint"/>s with zero UnityEngine.GameObject/Mesh allocations.
     /// </summary>
-    public static class SidewalkMeshBuilder
+    internal static class SidewalkMeshBuilder
     {
         public static SidewalkMeshSet Build(RoadNetworkData data, IList<ObstacleFootprint> extraObstacles = null)
         {

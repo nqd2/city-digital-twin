@@ -6,7 +6,7 @@ namespace Project.Map.Client
     /// <summary>
     /// Remote OSM endpoint catalogue, tiling limits, and diagnostic formatting helpers.
     /// </summary>
-    public static class OsmEndpointPolicy
+    internal static class OsmEndpointPolicy
     {
         public const string UserAgent = "OSM2Unity-TrafficSim/1.0 (Unity Editor tool; +https://github.com/rwth-irt/osm2unity)";
 

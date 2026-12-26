@@ -7,7 +7,7 @@ namespace Project.Geometry.Core.Environment
     /// <summary>
     /// Pure C# spatial-chunked tree mesh blueprint builder (submesh 0 = bark, submesh 1 = foliage cards).
     /// </summary>
-    public static class TreeMeshBuilder
+    internal static class TreeMeshBuilder
     {
         public const float DefaultChunkSize = 150.0f;
 

@@ -7,7 +7,7 @@ namespace Project.Map.Client
     /// <summary>
     /// Constructs Overpass QL queries and WGS84 bounding boxes from a <see cref="GeoAreaRequest"/>.
     /// </summary>
-    public static class OverpassQueryBuilder
+    internal static class OverpassQueryBuilder
     {
         /// <summary>
         /// Builds the Overpass QL query string with an expanded buffer margin around the requested circle

@@ -28,7 +28,7 @@ namespace Project.Geometry.Core.Buildings
     /// <summary>
     /// Pure C# spatial occupancy grid and protected environment zoning guards for street lot infill.
     /// </summary>
-    public sealed class LotSpatialOccupancy
+    internal sealed class LotSpatialOccupancy
     {
         private const float CellSize = 12.0f;
         private const float MaxProtectedAreaSqMeters = 250000.0f;

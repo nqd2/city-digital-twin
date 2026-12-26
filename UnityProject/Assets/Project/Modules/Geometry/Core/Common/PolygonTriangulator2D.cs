@@ -24,7 +24,7 @@ namespace Project.Geometry.Core.Common
     /// Pure C# ear-clipping triangulator with rightmost-vertex bridge stitching for inner holes.
     /// Works identically in Runtime Player builds, background threads, and EditMode tests.
     /// </summary>
-    public sealed class EarClippingTriangulator2D : IPolygonTriangulator2D
+    internal sealed class EarClippingTriangulator2D : IPolygonTriangulator2D
     {
         public static readonly EarClippingTriangulator2D Instance = new EarClippingTriangulator2D();
 

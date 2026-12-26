@@ -9,7 +9,7 @@ namespace Project.Geometry.Core.Buildings
     /// Operates on <see cref="BuildingVariantSpec"/> so Project.Geometry.Core stays decoupled from
     /// Unity MonoBehaviours and city-specific Configuration assemblies.
     /// </summary>
-    public static class TubeHousePicker
+    internal static class TubeHousePicker
     {
         public struct Lot
         {

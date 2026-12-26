@@ -12,7 +12,7 @@ namespace Project.Geometry.Core.Environment
     ///   B = Building footprint contact AO halo
     ///   A = Water body suppression mask
     /// </summary>
-    public static class OsmGroundMaskRasterizer
+    internal static class OsmGroundMaskRasterizer
     {
         public const int DefaultResolution = 1024;
 

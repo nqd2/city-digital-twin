@@ -13,7 +13,7 @@ namespace Project.Map.Client
     /// <summary>
     /// Outcome of a native curl fallback request.
     /// </summary>
-    public struct CurlResult
+    internal struct CurlResult
     {
         public bool Success;
         public int StatusCode;
@@ -24,7 +24,7 @@ namespace Project.Map.Client
     /// <summary>
     /// Native <c>curl</c> + DNS-over-HTTPS fallback transport for environments where Unity's managed TLS/DNS stack fails.
     /// </summary>
-    public static class CurlFallbackTransport
+    internal static class CurlFallbackTransport
     {
         private static string _cachedOsmApiIp;
 

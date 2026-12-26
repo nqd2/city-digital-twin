@@ -9,7 +9,7 @@ namespace Project.Geometry.Core.Buildings
     /// Pure C# building extrusion entrypoints emitting 2-submesh <see cref="MeshBlueprint"/>s
     /// (submesh 0 = walls/parapets, submesh 1 = roof) for Hanoi procedural and legacy solid buildings.
     /// </summary>
-    public static class BuildingExtrusionBuilder
+    internal static class BuildingExtrusionBuilder
     {
         public static MeshBlueprint BuildHanoiProceduralBlueprint(
             CanonicalBuilding building,

@@ -9,7 +9,7 @@ namespace Project.Geometry.Unity
     /// Adapts Hanoi configuration types (<see cref="HanoiTrimRegions"/>, <see cref="BuildingVariant"/>)
     /// to pure Geometry.Core contracts (<see cref="ITrimAtlasProvider"/>, <see cref="BuildingVariantSpec"/>).
     /// </summary>
-    public sealed class HanoiTrimAtlasAdapter : ITrimAtlasProvider
+    internal sealed class HanoiTrimAtlasAdapter : ITrimAtlasProvider
     {
         public static readonly HanoiTrimAtlasAdapter Instance = new HanoiTrimAtlasAdapter();
 

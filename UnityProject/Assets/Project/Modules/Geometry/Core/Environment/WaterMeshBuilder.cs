@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Environment
 {
-    public sealed class WaterMeshSet
+    internal sealed class WaterMeshSet
     {
         public readonly MeshBlueprint Lakes = new MeshBlueprint("Water_Lakes_Mesh", 1024);
         public readonly MeshBlueprint RiversAndCanals = new MeshBlueprint("Water_RiversAndCanals_Mesh", 1024);
@@ -15,7 +15,7 @@ namespace Project.Geometry.Core.Environment
     /// <summary>
     /// Pure C# builder for lakes/ponds (with InnerHoles), linear waterways, and stone shoreline embankments.
     /// </summary>
-    public static class WaterMeshBuilder
+    internal static class WaterMeshBuilder
     {
         public const float WaterElevationY = -0.18f;
 

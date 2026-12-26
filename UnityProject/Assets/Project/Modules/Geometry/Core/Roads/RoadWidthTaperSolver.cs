@@ -10,7 +10,7 @@ namespace Project.Geometry.Core.Roads
     /// (e.g. a 21m 6-lane Primary segment narrowing into a 10.5m 3-lane Primary segment).
     /// Shared across RoadRibbonBuilder, RoadMarkingBuilder, JunctionSurfaceBuilder, and SidewalkLayoutSolver.
     /// </summary>
-    public sealed class RoadWidthTaperSolver
+    internal sealed class RoadWidthTaperSolver
     {
         public const float MinDeltaToTaper = 0.85f;
         public const float MinTaperLength = 18.0f;

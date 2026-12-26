@@ -13,7 +13,7 @@ namespace Project.Geometry.Core.Environment
         ProceduralOnly = 3
     }
 
-    public readonly struct TileChunkSpec
+    internal readonly struct TileChunkSpec
     {
         public readonly int Row;
         public readonly int Col;
@@ -40,7 +40,7 @@ namespace Project.Geometry.Core.Environment
     /// Pure Web Mercator (EPSG:3857) slippy-map tile coordinate math matching CoordinateTransform.
     /// Zero UnityEditor dependencies — usable in Runtime builds and EditMode tests.
     /// </summary>
-    public static class SlippyTileMath
+    internal static class SlippyTileMath
     {
         public static void LatLonToTile(double latDeg, double lonDeg, int zoom, out int tileX, out int tileY)
         {

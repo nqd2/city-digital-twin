@@ -7,7 +7,7 @@ namespace Project.Map.Client
     /// <summary>
     /// Merges multiple tiled OSM XML documents into a single XML document with element ID deduplication.
     /// </summary>
-    public static class OsmDocumentMerger
+    internal static class OsmDocumentMerger
     {
         /// <summary>
         /// Merges several OSM XML documents into one, de-duplicating nodes/ways/relations by ID

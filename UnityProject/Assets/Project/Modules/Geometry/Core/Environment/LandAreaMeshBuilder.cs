@@ -8,7 +8,7 @@ namespace Project.Geometry.Core.Environment
     /// <summary>
     /// Pure C# builder for batched land-area meshes (parks, grass, forests, plazas, parking, etc.).
     /// </summary>
-    public static class LandAreaMeshBuilder
+    internal static class LandAreaMeshBuilder
     {
         public static Dictionary<LandAreaKind, MeshBlueprint> Build(
             IReadOnlyList<CanonicalLandArea> landAreas,

@@ -7,7 +7,7 @@ namespace Project.Map.Osm
     /// <summary>
     /// Stitches OSM multipolygon way chains into closed polygon rings and provides 2D XZ polygon helpers.
     /// </summary>
-    public static class OsmGeometryStitcher
+    internal static class OsmGeometryStitcher
     {
         public static List<Vector3[]> StitchRoleLoops(
             RawOsmRelation rel,
