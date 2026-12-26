@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using Project.Bootstrap;
 using Project.Configuration.Hanoi;
+using Project.Diagnostics.Editor.Recording;
 using Project.Geometry.Editor;
 using Project.RoadNetwork;
 using Project.Traffic;
@@ -27,7 +28,7 @@ namespace Project.Diagnostics.Editor
     /// </summary>
     public static class LaneTopologyAuditExporter
     {
-        private const string DefaultOutputDir = @"C:\Users\ducnq\.gemini\antigravity\brain\edc0d542-2406-4dbb-87be-6acf7f333b53\scratch\lane_audit";
+        private static string DefaultOutputDir => RecordingOutputLayout.ResolveOutputDirectory("LaneTopologyAudit");
 
         private struct TransitionAudit
         {
@@ -569,11 +570,10 @@ namespace Project.Diagnostics.Editor
 
         public static void RecordAuditAnglesDemo(string roadNetworkAssetPath, bool texturedScene = false)
         {
-            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
-            string outDir = Path.Combine(repoRoot, "TestResults", "LaneAudit");
-            string framesDir = Path.Combine(outDir, texturedScene ? "frames_textured" : "frames");
-            if (Directory.Exists(framesDir)) Directory.Delete(framesDir, true);
-            Directory.CreateDirectory(framesDir);
+            var output = new RecordingOutputLayout("LaneAudit", texturedScene ? "frames_textured" : "frames");
+            output.ResetFrames();
+            string outDir = output.OutputDirectory;
+            string framesDir = output.FramesDirectory;
 
             var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(roadNetworkAssetPath);
             if (asset == null || asset.Data == null)
@@ -582,8 +582,7 @@ namespace Project.Diagnostics.Editor
                 return;
             }
 
-            Camera cam;
-            GameObject camObj;
+            Camera sceneCamera = null;
 
             if (texturedScene)
             {
@@ -633,21 +632,7 @@ namespace Project.Diagnostics.Editor
                 foreach (var viewer in UnityEngine.Object.FindObjectsOfType<MinecraftViewerController>())
                     viewer.enabled = false;
 
-                cam = Camera.main ?? UnityEngine.Object.FindObjectOfType<Camera>();
-                if (cam == null)
-                {
-                    camObj = new GameObject("AuditTexturedCamera");
-                    camObj.tag = "MainCamera";
-                    cam = camObj.AddComponent<Camera>();
-                    cam.clearFlags = CameraClearFlags.Skybox;
-                }
-                else
-                {
-                    camObj = cam.gameObject;
-                }
-                cam.fieldOfView = 52f;
-                cam.nearClipPlane = 0.5f;
-                cam.farClipPlane = 3000f;
+                sceneCamera = Camera.main ?? UnityEngine.Object.FindObjectOfType<Camera>();
             }
             else
             {
@@ -663,15 +648,25 @@ namespace Project.Diagnostics.Editor
                 RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
                 RenderSettings.ambientLight = new Color(0.45f, 0.48f, 0.54f);
 
-                camObj = new GameObject("AuditWireframeCamera");
-                camObj.tag = "MainCamera";
-                cam = camObj.AddComponent<Camera>();
+            }
+
+            using var capture = new OffscreenFrameCaptureSession(sceneCamera,
+                texturedScene ? "AuditTexturedCamera" : "AuditWireframeCamera", 1280, 720, 4);
+            Camera cam = capture.Camera;
+            GameObject camObj = cam.gameObject;
+            if (sceneCamera == null) camObj.tag = "MainCamera";
+            if (!texturedScene)
+            {
                 cam.clearFlags = CameraClearFlags.SolidColor;
                 cam.backgroundColor = new Color(0.05f, 0.07f, 0.10f, 1f);
-                cam.fieldOfView = 52f;
-                cam.nearClipPlane = 0.5f;
-                cam.farClipPlane = 2500f;
             }
+            else if (sceneCamera == null)
+            {
+                cam.clearFlags = CameraClearFlags.Skybox;
+            }
+            cam.fieldOfView = 52f;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = texturedScene ? 3000f : 2500f;
 
             TrafficMapDescriptor desc = OsmRoadNetworkMapAdapter.ToMapDescriptor(asset.Data);
             var cfg = TrafficConfig.Default;
@@ -717,59 +712,34 @@ namespace Project.Diagnostics.Editor
                 shotTargets.Add(($"Audited Junction #{jIdx} ({pos.x:F0}, {pos.z:F0})", pos, h, d));
             }
 
-            const int width = 1280;
-            const int height = 720;
-            var rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
-            rt.antiAliasing = 4;
-            rt.Create();
-            var readTex = new Texture2D(width, height, TextureFormat.RGB24, false);
-            cam.targetTexture = rt;
-
             int maxObservedActive = 0;
-            try
+            for (int frame = 0; frame < totalFrames; frame++)
             {
-                for (int frame = 0; frame < totalFrames; frame++)
+                engine.Step(dt);
+                if (engine.Metrics.ActiveVehicles > maxObservedActive)
                 {
-                    engine.Step(dt);
-                    if (engine.Metrics.ActiveVehicles > maxObservedActive)
-                    {
-                        maxObservedActive = engine.Metrics.ActiveVehicles;
-                    }
-
-                    int shotIdx = math.min(totalShots - 1, frame / framesPerShot);
-                    float u = (frame % framesPerShot) / (float)framesPerShot;
-                    var shot = shotTargets[shotIdx];
-
-                    // Gentle orbital sweep around the target junction so every turn is crystal clear
-                    float orbitDeg = shotIdx == 0
-                        ? Mathf.Lerp(-25f, 20f, u)
-                        : Mathf.Lerp(-28f, 28f, u);
-                    float rad = orbitDeg * Mathf.Deg2Rad;
-                    Vector3 offset = new Vector3(Mathf.Sin(rad) * shot.dist, shot.height, -Mathf.Cos(rad) * shot.dist);
-                    camObj.transform.position = shot.center + offset;
-                    camObj.transform.LookAt(shot.center, Vector3.up);
-
-                    if (wireframeRenderer != null)
-                    {
-                        wireframeRenderer.Render(engine, noTextureMode: true, targetCamera: cam);
-                    }
-                    vehicleRenderer.Render(engine, showSignals: true, targetCamera: cam);
-                    cam.Render();
-
-                    RenderTexture.active = rt;
-                    readTex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                    readTex.Apply(false, false);
-                    RenderTexture.active = null;
-
-                    File.WriteAllBytes(Path.Combine(framesDir, $"frame_{frame:D04}.png"), readTex.EncodeToPNG());
+                    maxObservedActive = engine.Metrics.ActiveVehicles;
                 }
-            }
-            finally
-            {
-                cam.targetTexture = null;
-                rt.Release();
-                UnityEngine.Object.DestroyImmediate(rt);
-                UnityEngine.Object.DestroyImmediate(readTex);
+
+                int shotIdx = math.min(totalShots - 1, frame / framesPerShot);
+                float u = (frame % framesPerShot) / (float)framesPerShot;
+                var shot = shotTargets[shotIdx];
+
+                // Gentle orbital sweep around the target junction so every turn is crystal clear
+                float orbitDeg = shotIdx == 0
+                    ? Mathf.Lerp(-25f, 20f, u)
+                    : Mathf.Lerp(-28f, 28f, u);
+                float rad = orbitDeg * Mathf.Deg2Rad;
+                Vector3 offset = new Vector3(Mathf.Sin(rad) * shot.dist, shot.height, -Mathf.Cos(rad) * shot.dist);
+                camObj.transform.position = shot.center + offset;
+                camObj.transform.LookAt(shot.center, Vector3.up);
+
+                if (wireframeRenderer != null)
+                {
+                    wireframeRenderer.Render(engine, noTextureMode: true, targetCamera: cam);
+                }
+                vehicleRenderer.Render(engine, showSignals: true, targetCamera: cam);
+                capture.Capture(output.FramePath(frame));
             }
 
             var metaSb = new StringBuilder();

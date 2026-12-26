@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Project.Diagnostics.Editor.Recording;
 using Project.Foundation.Spatial;
 using Project.Geometry.Core.Buildings;
 using Project.Geometry.Editor;
@@ -117,11 +118,10 @@ namespace Project.Diagnostics.Editor
 
         private static void RunAuditAndRecordInternal(bool isBatchmode, bool fetchHoanKiem500m = false)
         {
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
-            string outDir = Path.Combine(projectRoot, "TestResults", "TrafficAudit");
-            string framesDir = Path.Combine(outDir, "frames");
-            if (Directory.Exists(framesDir)) Directory.Delete(framesDir, true);
-            Directory.CreateDirectory(framesDir);
+            var output = new RecordingOutputLayout("TrafficAudit");
+            output.ResetFrames();
+            string outDir = output.OutputDirectory;
+            string framesDir = output.FramesDirectory;
 
             // 1. Load requested map
             RoadNetworkData data = null;
@@ -145,7 +145,7 @@ namespace Project.Diagnostics.Editor
                 }
                 else
                 {
-                    string osmPath = Path.Combine(projectRoot, "TestData", "OSM", "hanoi_hoankiem_r200.osm");
+                    string osmPath = Path.Combine(RecordingOutputLayout.RepositoryRoot, "TestData", "OSM", "hanoi_hoankiem_r200.osm");
                     var parser = new OsmToRoadNetworkParser();
                     data = parser.ParseFile(osmPath, new GeoAreaRequest(21.028511, 105.854444, 200f, true, true));
                     mapName = "hanoi_hoankiem_r200.osm";
@@ -176,9 +176,10 @@ namespace Project.Diagnostics.Editor
             };
             roadGen.Generate(data);
 
-            var camObj = new GameObject("AuditCamera");
+            using var capture = new OffscreenFrameCaptureSession(null, "AuditCamera", 1280, 720, 2);
+            Camera cam = capture.Camera;
+            GameObject camObj = cam.gameObject;
             camObj.tag = "MainCamera";
-            var cam = camObj.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.fieldOfView = 55f;
             cam.nearClipPlane = 0.5f;
@@ -217,18 +218,9 @@ namespace Project.Diagnostics.Editor
                 engine.Step(fixedDt);
             }
 
-            int focusJuncIdx = PickBusiestSignaledJunction(graph, engine.State, reqRadius);
+            int focusJuncIdx = TrafficCameraTargetPicker.PickBusiestSignaledJunction(graph, engine.State, reqRadius);
             Vector3 focusJuncPos = focusJuncIdx >= 0 ? (Vector3)graph.Junctions[focusJuncIdx].Position : Vector3.zero;
-            int focusStreetLane = PickBusyMultiLaneInCore(graph, engine.State, reqRadius);
-
-            // RenderTexture setup for 1280x720 capture
-            const int width = 1280;
-            const int height = 720;
-            var rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
-            rt.antiAliasing = 2;
-            rt.Create();
-            var readTex = new Texture2D(width, height, TextureFormat.RGB24, false);
-            cam.targetTexture = rt;
+            int focusStreetLane = TrafficCameraTargetPicker.PickBusyMultiLaneInCore(graph, engine.State, reqRadius);
 
             // Tracking arrays for frame-to-frame audit
             int cap = engine.State.Capacity;
@@ -271,124 +263,121 @@ namespace Project.Diagnostics.Editor
             double sumStepMs = 0.0;
             int stuckNotAtSignalCount = 0;
 
-            try
+            for (int tick = 0; tick < auditTicks; tick++)
             {
-                for (int tick = 0; tick < auditTicks; tick++)
+                engine.Step(fixedDt);
+
+                var st = engine.State;
+                float stepMs = engine.Metrics.LastStepDurationMs;
+                sumStepMs += stepMs;
+                if (stepMs > report.MaxStepMs) report.MaxStepMs = stepMs;
+
+                // Check signal phase switches
+                for (int s = 0; s < graph.SignaledJunctionCount; s++)
                 {
-                    engine.Step(fixedDt);
-
-                    var st = engine.State;
-                    float stepMs = engine.Metrics.LastStepDurationMs;
-                    sumStepMs += stepMs;
-                    if (stepMs > report.MaxStepMs) report.MaxStepMs = stepMs;
-
-                    // Check signal phase switches
-                    for (int s = 0; s < graph.SignaledJunctionCount; s++)
+                    var l = st.JunctionLights[s];
+                    if (l.CurrentColor != prevLightColor[s] || l.ActivePhase != prevLightPhase[s])
                     {
-                        var l = st.JunctionLights[s];
-                        if (l.CurrentColor != prevLightColor[s] || l.ActivePhase != prevLightPhase[s])
+                        report.SignalPhaseTransitions++;
+                    }
+                }
+
+                // Per-vehicle telemetry & anomaly checks
+                var activeIds = new List<int>(targetVehicles + 32);
+                for (int v = 0; v < cap; v++)
+                {
+                    if (st.Active[v] == 0) continue;
+                    activeIds.Add(v);
+                    totalActiveSamples++;
+
+                    var kin = st.Kinematics[v];
+                    var beh = st.Behavior[v];
+                    var hdr = st.RouteHeaders[v];
+
+                    if (hdr.RouteLength <= 1) totalSingleLaneRouteSamples++;
+                    if (kin.Position.x * kin.Position.x + kin.Position.z * kin.Position.z > outlierThreshSq)
+                        totalOutsideSamples++;
+
+                    if (beh.TransitState < 6) stateCounts[beh.TransitState]++;
+
+                    float kmh = kin.Speed * 3.6f;
+                    allSpeedsKmh.Add(kmh);
+                    if (kmh > report.MaxSpeedKmh) report.MaxSpeedKmh = kmh;
+
+                    if (beh.BlockTimer >= cfg.DeadlockTimeoutSec - 0.05f && prevBlockTimer[v] < cfg.DeadlockTimeoutSec - 0.05f)
+                    {
+                        report.DeadlockTimeoutHits++;
+                    }
+
+                    if (!stuckNotAtSignalFlagged[v] && beh.WaitTimer >= 15.0f &&
+                        beh.TransitState != (byte)VehicleTransitState.WaitingSignal)
+                    {
+                        stuckNotAtSignalFlagged[v] = true;
+                        stuckNotAtSignalCount++;
+                        if (report.SampleAnomalies.Count < 25)
                         {
-                            report.SignalPhaseTransitions++;
+                            report.SampleAnomalies.Add($"[Tick {tick}] Stuck >15s (non-signal): veh={v} type={st.Types[v]} state={(VehicleTransitState)beh.TransitState} lane={kin.LaneIndex} pos=({kin.Position.x:F1},{kin.Position.z:F1})");
                         }
                     }
 
-                    // Per-vehicle telemetry & anomaly checks
-                    var activeIds = new List<int>(targetVehicles + 32);
-                    for (int v = 0; v < cap; v++)
+                    if (prevActive[v] != 0 && prevTripId[v] == beh.TripId)
                     {
-                        if (st.Active[v] == 0) continue;
-                        activeIds.Add(v);
-                        totalActiveSamples++;
-
-                        var kin = st.Kinematics[v];
-                        var beh = st.Behavior[v];
-                        var hdr = st.RouteHeaders[v];
-
-                        if (hdr.RouteLength <= 1) totalSingleLaneRouteSamples++;
-                        if (kin.Position.x * kin.Position.x + kin.Position.z * kin.Position.z > outlierThreshSq)
-                            totalOutsideSamples++;
-
-                        if (beh.TransitState < 6) stateCounts[beh.TransitState]++;
-
-                        float kmh = kin.Speed * 3.6f;
-                        allSpeedsKmh.Add(kmh);
-                        if (kmh > report.MaxSpeedKmh) report.MaxSpeedKmh = kmh;
-
-                        if (beh.BlockTimer >= cfg.DeadlockTimeoutSec - 0.05f && prevBlockTimer[v] < cfg.DeadlockTimeoutSec - 0.05f)
+                        // Detect DLS mid-lane switch (same segment, no junction traversal)
+                        if (prevTrans[v] < 0 && kin.TransitionIndex < 0 && prevLane[v] != kin.LaneIndex &&
+                            prevLane[v] >= 0 && kin.LaneIndex >= 0 &&
+                            graph.Lanes[prevLane[v]].SegmentIndex == graph.Lanes[kin.LaneIndex].SegmentIndex)
                         {
-                            report.DeadlockTimeoutHits++;
+                            report.DlsLaneChanges++;
                         }
 
-                        if (!stuckNotAtSignalFlagged[v] && beh.WaitTimer >= 15.0f &&
-                            beh.TransitState != (byte)VehicleTransitState.WaitingSignal)
+                        // Detect teleport / position jump (> 1.5m in 1/30s = >162 km/h)
+                        float disp = math.distance(prevPos[v], kin.Position);
+                        if (disp > 1.5f)
                         {
-                            stuckNotAtSignalFlagged[v] = true;
-                            stuckNotAtSignalCount++;
+                            report.PositionJumpEvents++;
+                            if (disp > report.MaxPositionJumpMeters) report.MaxPositionJumpMeters = disp;
                             if (report.SampleAnomalies.Count < 25)
                             {
-                                report.SampleAnomalies.Add($"[Tick {tick}] Stuck >15s (non-signal): veh={v} type={st.Types[v]} state={(VehicleTransitState)beh.TransitState} lane={kin.LaneIndex} pos=({kin.Position.x:F1},{kin.Position.z:F1})");
+                                report.SampleAnomalies.Add($"[Tick {tick}] Position jump {disp:F2}m: veh={v} prevLane={prevLane[v]}(tr={prevTrans[v]}) -> lane={kin.LaneIndex}(tr={kin.TransitionIndex})");
                             }
                         }
 
-                        if (prevActive[v] != 0 && prevTripId[v] == beh.TripId)
+                        // Detect sudden heading snap (> 35 deg in 1/30s)
+                        float dot = math.clamp(math.dot(math.normalizesafe(prevFwd[v]), math.normalizesafe(kin.Forward)), -1f, 1f);
+                        float angleDeg = math.degrees(math.acos(dot));
+                        if (angleDeg > 35f && disp < 1.5f)
                         {
-                            // Detect DLS mid-lane switch (same segment, no junction traversal)
-                            if (prevTrans[v] < 0 && kin.TransitionIndex < 0 && prevLane[v] != kin.LaneIndex &&
-                                prevLane[v] >= 0 && kin.LaneIndex >= 0 &&
-                                graph.Lanes[prevLane[v]].SegmentIndex == graph.Lanes[kin.LaneIndex].SegmentIndex)
+                            report.HeadingSnapEvents++;
+                            if (angleDeg > report.MaxHeadingSnapDeg) report.MaxHeadingSnapDeg = angleDeg;
+                            if (report.SampleAnomalies.Count < 25)
                             {
-                                report.DlsLaneChanges++;
+                                report.SampleAnomalies.Add($"[Tick {tick}] Heading snap {angleDeg:F1}deg: veh={v} lane={kin.LaneIndex}(tr={kin.TransitionIndex})");
                             }
+                        }
 
-                            // Detect teleport / position jump (> 1.5m in 1/30s = >162 km/h)
-                            float disp = math.distance(prevPos[v], kin.Position);
-                            if (disp > 1.5f)
+                        // Detect junction entry & audit Traffic Signal compliance
+                        if (prevTrans[v] < 0 && kin.TransitionIndex >= 0 && kin.TransitionIndex < graph.Transitions.Length)
+                        {
+                            var tr = graph.Transitions[kin.TransitionIndex];
+                            if (tr.JunctionIndex >= 0 && tr.JunctionIndex < graph.Junctions.Length)
                             {
-                                report.PositionJumpEvents++;
-                                if (disp > report.MaxPositionJumpMeters) report.MaxPositionJumpMeters = disp;
-                                if (report.SampleAnomalies.Count < 25)
+                                var jd = graph.Junctions[tr.JunctionIndex];
+                                if (jd.ControlKind == TrafficControlKind.TrafficSignal &&
+                                    jd.SignalIndex >= 0 && jd.SignalIndex < st.JunctionLights.Length)
                                 {
-                                    report.SampleAnomalies.Add($"[Tick {tick}] Position jump {disp:F2}m: veh={v} prevLane={prevLane[v]}(tr={prevTrans[v]}) -> lane={kin.LaneIndex}(tr={kin.TransitionIndex})");
-                                }
-                            }
-
-                            // Detect sudden heading snap (> 35 deg in 1/30s)
-                            float dot = math.clamp(math.dot(math.normalizesafe(prevFwd[v]), math.normalizesafe(kin.Forward)), -1f, 1f);
-                            float angleDeg = math.degrees(math.acos(dot));
-                            if (angleDeg > 35f && disp < 1.5f)
-                            {
-                                report.HeadingSnapEvents++;
-                                if (angleDeg > report.MaxHeadingSnapDeg) report.MaxHeadingSnapDeg = angleDeg;
-                                if (report.SampleAnomalies.Count < 25)
-                                {
-                                    report.SampleAnomalies.Add($"[Tick {tick}] Heading snap {angleDeg:F1}deg: veh={v} lane={kin.LaneIndex}(tr={kin.TransitionIndex})");
-                                }
-                            }
-
-                            // Detect junction entry & audit Traffic Signal compliance
-                            if (prevTrans[v] < 0 && kin.TransitionIndex >= 0 && kin.TransitionIndex < graph.Transitions.Length)
-                            {
-                                var tr = graph.Transitions[kin.TransitionIndex];
-                                if (tr.JunctionIndex >= 0 && tr.JunctionIndex < graph.Junctions.Length)
-                                {
-                                    var jd = graph.Junctions[tr.JunctionIndex];
-                                    if (jd.ControlKind == TrafficControlKind.TrafficSignal &&
-                                        jd.SignalIndex >= 0 && jd.SignalIndex < st.JunctionLights.Length)
+                                    SignalColor sig = TrafficGraphQueries.GetSignalColorForApproach(st.JunctionLights[jd.SignalIndex], tr.ApproachGroup);
+                                    if (sig == SignalColor.Green) report.JunctionEntriesGreen++;
+                                    else if (sig == SignalColor.Yellow) report.JunctionEntriesYellow++;
+                                    else if (sig == SignalColor.AllRed) report.AllRedViolations++;
+                                    else
                                     {
-                                        SignalColor sig = TrafficGraphQueries.GetSignalColorForApproach(st.JunctionLights[jd.SignalIndex], tr.ApproachGroup);
-                                        if (sig == SignalColor.Green) report.JunctionEntriesGreen++;
-                                        else if (sig == SignalColor.Yellow) report.JunctionEntriesYellow++;
-                                        else if (sig == SignalColor.AllRed) report.AllRedViolations++;
+                                        if (beh.RecklessFlag != 0) report.RedLightViolationsReckless++;
                                         else
                                         {
-                                            if (beh.RecklessFlag != 0) report.RedLightViolationsReckless++;
-                                            else
+                                            report.RedLightViolationsNormal++;
+                                            if (report.SampleAnomalies.Count < 25)
                                             {
-                                                report.RedLightViolationsNormal++;
-                                                if (report.SampleAnomalies.Count < 25)
-                                                {
-                                                    report.SampleAnomalies.Add($"[Tick {tick}] Red-light entry: veh={v} junc={tr.JunctionIndex} speed={kin.Speed:F1}m/s");
-                                                }
+                                                report.SampleAnomalies.Add($"[Tick {tick}] Red-light entry: veh={v} junc={tr.JunctionIndex} speed={kin.Speed:F1}m/s");
                                             }
                                         }
                                     }
@@ -396,97 +385,82 @@ namespace Project.Diagnostics.Editor
                             }
                         }
                     }
-
-                    // Same-lane rear-end overlap & parallel motorbike sub-lane audit
-                    for (int l = 0; l < graph.Lanes.Length; l++)
-                    {
-                        int count = st.LaneVehicleCount[l];
-                        if (count < 2) continue;
-                        int start = st.LaneVehicleStart[l];
-                        for (int a = 0; a < count - 1; a++)
-                        {
-                            var ea = st.SortedLaneVehicles[start + a];
-                            for (int b = a + 1; b < count; b++)
-                            {
-                                var eb = st.SortedLaneVehicles[start + b];
-                                float centerDiff = eb.DistanceAlongLane - ea.DistanceAlongLane;
-                                if (centerDiff > 14f) break;
-
-                                if ((ea.SubLaneMask & eb.SubLaneMask) != 0)
-                                {
-                                    float bumperGap = centerDiff - 0.5f * (ea.Length + eb.Length);
-                                    if (bumperGap < -0.15f)
-                                    {
-                                        report.SameLaneRearEndOverlapTicks++;
-                                        if (-bumperGap > report.WorstSameLanePenetrationMeters)
-                                            report.WorstSameLanePenetrationMeters = -bumperGap;
-                                    }
-                                    break;
-                                }
-                                else if (centerDiff < 2.2f)
-                                {
-                                    report.ParallelMotorbikeSubLaneEvents++;
-                                }
-                            }
-                        }
-                    }
-
-                    // Cross-vehicle 3D proximity overlap audit (inside junctions + adjacent/opposing lanes)
-                    int actN = activeIds.Count;
-                    for (int ia = 0; ia < actN; ia++)
-                    {
-                        int va = activeIds[ia];
-                        var ka = st.Kinematics[va];
-                        var sa = VehicleSpec.Get(st.Types[va], engine.Config.Profile);
-                        for (int ib = ia + 1; ib < actN; ib++)
-                        {
-                            int vb = activeIds[ib];
-                            var kb = st.Kinematics[vb];
-                            if (math.abs(ka.Position.y - kb.Position.y) > 2.5f) continue;
-
-                            float dx = ka.Position.x - kb.Position.x;
-                            float dz = ka.Position.z - kb.Position.z;
-                            float dSq = dx * dx + dz * dz;
-                            if (dSq > 16f) continue;
-
-                            var sb = VehicleSpec.Get(st.Types[vb], engine.Config.Profile);
-                            float minRadius = 0.42f * (math.min(sa.Width, sa.Length) + math.min(sb.Width, sb.Length));
-                            if (dSq < minRadius * minRadius)
-                            {
-                                if (ka.TransitionIndex >= 0 || kb.TransitionIndex >= 0)
-                                {
-                                    report.JunctionCrossOverlapTicks++;
-                                }
-                                else if (ka.LaneIndex != kb.LaneIndex)
-                                {
-                                    report.CrossLaneProximityOverlapTicks++;
-                                }
-                            }
-                        }
-                    }
-
-                    SnapshotPrevState(engine, prevActive, prevTripId, prevLane, prevTrans, prevPos, prevFwd, prevLightColor, prevLightPhase, prevBlockTimer);
-
-                    // Position camera for 3 cinematic audit shots & render frame to PNG
-                    PositionAuditCamera(camObj.transform, tick, auditTicks, overviewStartPos, overviewStartRot, focusJuncPos, focusStreetLane, graph, engine.State);
-                    renderer.Render(engine, showSignals: true, targetCamera: cam);
-                    cam.Render();
-
-                    RenderTexture.active = rt;
-                    readTex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                    readTex.Apply(false, false);
-                    RenderTexture.active = null;
-
-                    byte[] pngBytes = readTex.EncodeToPNG();
-                    File.WriteAllBytes(Path.Combine(framesDir, $"frame_{tick:D04}.png"), pngBytes);
                 }
-            }
-            finally
-            {
-                cam.targetTexture = null;
-                rt.Release();
-                UnityEngine.Object.DestroyImmediate(rt);
-                UnityEngine.Object.DestroyImmediate(readTex);
+
+                // Same-lane rear-end overlap & parallel motorbike sub-lane audit
+                for (int l = 0; l < graph.Lanes.Length; l++)
+                {
+                    int count = st.LaneVehicleCount[l];
+                    if (count < 2) continue;
+                    int start = st.LaneVehicleStart[l];
+                    for (int a = 0; a < count - 1; a++)
+                    {
+                        var ea = st.SortedLaneVehicles[start + a];
+                        for (int b = a + 1; b < count; b++)
+                        {
+                            var eb = st.SortedLaneVehicles[start + b];
+                            float centerDiff = eb.DistanceAlongLane - ea.DistanceAlongLane;
+                            if (centerDiff > 14f) break;
+
+                            if ((ea.SubLaneMask & eb.SubLaneMask) != 0)
+                            {
+                                float bumperGap = centerDiff - 0.5f * (ea.Length + eb.Length);
+                                if (bumperGap < -0.15f)
+                                {
+                                    report.SameLaneRearEndOverlapTicks++;
+                                    if (-bumperGap > report.WorstSameLanePenetrationMeters)
+                                        report.WorstSameLanePenetrationMeters = -bumperGap;
+                                }
+                                break;
+                            }
+                            else if (centerDiff < 2.2f)
+                            {
+                                report.ParallelMotorbikeSubLaneEvents++;
+                            }
+                        }
+                    }
+                }
+
+                // Cross-vehicle 3D proximity overlap audit (inside junctions + adjacent/opposing lanes)
+                int actN = activeIds.Count;
+                for (int ia = 0; ia < actN; ia++)
+                {
+                    int va = activeIds[ia];
+                    var ka = st.Kinematics[va];
+                    var sa = VehicleSpec.Get(st.Types[va], engine.Config.Profile);
+                    for (int ib = ia + 1; ib < actN; ib++)
+                    {
+                        int vb = activeIds[ib];
+                        var kb = st.Kinematics[vb];
+                        if (math.abs(ka.Position.y - kb.Position.y) > 2.5f) continue;
+
+                        float dx = ka.Position.x - kb.Position.x;
+                        float dz = ka.Position.z - kb.Position.z;
+                        float dSq = dx * dx + dz * dz;
+                        if (dSq > 16f) continue;
+
+                        var sb = VehicleSpec.Get(st.Types[vb], engine.Config.Profile);
+                        float minRadius = 0.42f * (math.min(sa.Width, sa.Length) + math.min(sb.Width, sb.Length));
+                        if (dSq < minRadius * minRadius)
+                        {
+                            if (ka.TransitionIndex >= 0 || kb.TransitionIndex >= 0)
+                            {
+                                report.JunctionCrossOverlapTicks++;
+                            }
+                            else if (ka.LaneIndex != kb.LaneIndex)
+                            {
+                                report.CrossLaneProximityOverlapTicks++;
+                            }
+                        }
+                    }
+                }
+
+                SnapshotPrevState(engine, prevActive, prevTripId, prevLane, prevTrans, prevPos, prevFwd, prevLightColor, prevLightPhase, prevBlockTimer);
+
+                // Position camera for 3 cinematic audit shots & render frame to PNG
+                PositionAuditCamera(camObj.transform, tick, auditTicks, overviewStartPos, overviewStartRot, focusJuncPos, focusStreetLane, graph, engine.State);
+                renderer.Render(engine, showSignals: true, targetCamera: cam);
+                capture.Capture(output.FramePath(tick));
             }
 
             // Finalize aggregate audit stats
@@ -582,78 +556,6 @@ namespace Project.Diagnostics.Editor
                     camTransform.rotation = overviewRot;
                 }
             }
-        }
-
-        private static int PickBusiestSignaledJunction(TrafficGraphData graph, TrafficSimulationState state, float reqRadius)
-        {
-            int best = -1;
-            float bestScore = -1f;
-            float coreRSq = (reqRadius * 0.85f) * (reqRadius * 0.85f);
-
-            for (int j = 0; j < graph.Junctions.Length; j++)
-            {
-                var jd = graph.Junctions[j];
-                if (jd.SignalIndex < 0) continue;
-                float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-                if (dSq > coreRSq) continue;
-
-                // Score by number of incoming lanes + nearby vehicles + multi-phase signals
-                int nearbyVeh = 0;
-                int incEnd = jd.IncomingLaneStart + jd.IncomingLaneCount;
-                for (int k = jd.IncomingLaneStart; k < incEnd; k++)
-                {
-                    nearbyVeh += state.LaneVehicleCount[graph.JunctionIncomingLanes[k]];
-                }
-
-                float score = jd.PhaseCount * 10f + jd.IncomingLaneCount * 3f + nearbyVeh * 5f - Mathf.Sqrt(dSq) * 0.02f;
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    best = j;
-                }
-            }
-
-            // Fallback: busiest junction of any type near center
-            if (best < 0 && graph.Junctions.Length > 0)
-            {
-                for (int j = 0; j < graph.Junctions.Length; j++)
-                {
-                    var jd = graph.Junctions[j];
-                    float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-                    float score = jd.IncomingLaneCount * 4f + jd.TransitionCount - Mathf.Sqrt(dSq) * 0.02f;
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = j;
-                    }
-                }
-            }
-            return best;
-        }
-
-        private static int PickBusyMultiLaneInCore(TrafficGraphData graph, TrafficSimulationState state, float reqRadius)
-        {
-            int best = -1;
-            float bestScore = -1f;
-            float coreRSq = (reqRadius * 0.85f) * (reqRadius * 0.85f);
-
-            for (int l = 0; l < graph.Lanes.Length; l++)
-            {
-                var lane = graph.Lanes[l];
-                if (lane.Length < 30f) continue;
-                float3 mid = (lane.EntryPosition + lane.ExitPosition) * 0.5f;
-                float dSq = mid.x * mid.x + mid.z * mid.z;
-                if (dSq > coreRSq) continue;
-
-                bool multiLane = lane.AdjacentLeftLaneIndex >= 0 || lane.AdjacentRightLaneIndex >= 0;
-                float score = (multiLane ? 25f : 0f) + state.LaneVehicleCount[l] * 8f + Mathf.Min(lane.Length, 120f) * 0.2f;
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    best = l;
-                }
-            }
-            return best;
         }
 
         private static void SnapshotPrevState(

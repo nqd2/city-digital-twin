@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using BrainFrameWork;
 using Project.Bootstrap;
+using Project.Diagnostics.Editor.Recording;
 using Project.Geometry.Editor;
 using Project.RoadNetwork;
 using Project.RoadNetwork.Unity;
@@ -214,15 +215,10 @@ namespace Project.Diagnostics.Editor
             bool fullHd60 = false)
         {
             string folderName = string.IsNullOrWhiteSpace(outputFolderName) ? "BrainDemo" : outputFolderName;
-            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
-            string outDir = Path.Combine(repoRoot, "TestResults", folderName);
-            string framesDir = Path.Combine(outDir, "frames");
-
-            if (Directory.Exists(framesDir))
-            {
-                Directory.Delete(framesDir, true);
-            }
-            Directory.CreateDirectory(framesDir);
+            var output = new RecordingOutputLayout(folderName);
+            output.ResetFrames();
+            string outDir = output.OutputDirectory;
+            string framesDir = output.FramesDirectory;
 
             // 1. Open target scene read-only (NEVER save or overwrite any scene)
             string activeScenePath = string.IsNullOrWhiteSpace(scenePathOverride) ? BrainDemoScenePath : scenePathOverride;
@@ -271,38 +267,6 @@ namespace Project.Diagnostics.Editor
                 data.Metadata == null || !Mathf.Approximately(data.Metadata.RadiusMeters, focusRadiusMeters)))
                 throw new InvalidOperationException("Rebuild the Nguyen Trai boulevard scene before recording this preset.");
 
-            // 3. Configure recording camera (reuse Main Camera cleanly without saving scene, or create temporary RecordCamera)
-            Camera cam = Camera.main ?? UnityEngine.Object.FindObjectOfType<Camera>();
-            GameObject tempCamObj = null;
-            bool reusedSceneCam = cam != null;
-
-            Vector3 savedCamPos = Vector3.zero;
-            Quaternion savedCamRot = Quaternion.identity;
-            CameraClearFlags savedClearFlags = CameraClearFlags.Skybox;
-            float savedFov = 55f;
-            float savedNear = 0.5f;
-            float savedFar = 2500f;
-
-            if (reusedSceneCam)
-            {
-                savedCamPos = cam.transform.position;
-                savedCamRot = cam.transform.rotation;
-                savedClearFlags = cam.clearFlags;
-                savedFov = cam.fieldOfView;
-                savedNear = cam.nearClipPlane;
-                savedFar = cam.farClipPlane;
-            }
-            else
-            {
-                tempCamObj = new GameObject("RecordCamera");
-                cam = tempCamObj.AddComponent<Camera>();
-            }
-
-            cam.clearFlags = CameraClearFlags.Skybox;
-            cam.fieldOfView = 55f;
-            cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 2500f;
-
             int width = fullHd60 ? 1920 : 1280;
             int height = fullHd60 ? 1080 : 720;
             const float globalMaxSpeedMps = 13.9f;
@@ -312,8 +276,14 @@ namespace Project.Diagnostics.Editor
             int hudInterval = fps / 5;
             int initialCapacity = math.max(1024, targetVehicles + 256);
 
-            RenderTexture rt = null;
-            Texture2D readTex = null;
+            // Reuse a scene camera or create one owned by the capture session.
+            using var capture = new OffscreenFrameCaptureSession(
+                Camera.main ?? UnityEngine.Object.FindObjectOfType<Camera>(), "RecordCamera", width, height, 2);
+            Camera cam = capture.Camera;
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.fieldOfView = 55f;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = 2500f;
             TrafficSimulationEngine engine = null;
             TrafficVisualRenderer renderer = null;
             var coveredFootways = new List<MeshRenderer>();
@@ -336,11 +306,6 @@ namespace Project.Diagnostics.Editor
                     }
                     Debug.Log($"[TrafficBrainVideoRecorder] Covered footway strips: {coveredFootways.Count}");
                 }
-                rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
-                rt.antiAliasing = 2;
-                rt.Create();
-                readTex = new Texture2D(width, height, TextureFormat.RGB24, false);
-                cam.targetTexture = rt;
 
                 // 4. Create TrafficSimulationEngine + BrainFramework 3-scope provider + Brain-color TrafficVisualRenderer
                 TrafficMapDescriptor descriptor = OsmRoadNetworkMapAdapter.ToMapDescriptor(data);
@@ -409,11 +374,11 @@ namespace Project.Diagnostics.Editor
                     : (data.Metadata != null && data.Metadata.RadiusMeters > 1f ? data.Metadata.RadiusMeters : 250f);
 
                 ComputeOverviewCenter(data, out Vector3 overviewCenter, out float overviewRadius);
-                int focusJuncIdx = PickBusiestSignaledJunction(graph, engine.State, reqRadius);
+                int focusJuncIdx = TrafficCameraTargetPicker.PickBusiestSignaledJunction(graph, engine.State, reqRadius);
                 Vector3 focusJuncPos = focusJuncIdx >= 0 && focusJuncIdx < graph.Junctions.Length
                     ? (Vector3)graph.Junctions[focusJuncIdx].Position
                     : overviewCenter;
-                int focusStreetLane = PickBusyMultiLaneInCore(graph, engine.State, reqRadius);
+                int focusStreetLane = TrafficCameraTargetPicker.PickBusyMultiLaneInCore(graph, engine.State, reqRadius);
 
                 Vector3 boulevardCenter = overviewCenter;
                 Vector3 boulevardForward = Vector3.forward;
@@ -460,7 +425,6 @@ namespace Project.Diagnostics.Editor
                 string rawDir = fullHd60 ? Environment.GetEnvironmentVariable("TRAFFIC_RAW_DIR") : null;
                 using var raw = string.IsNullOrWhiteSpace(rawDir) ? null :
                     new FileStream(Path.Combine(rawDir, $"{targetVehicles}.rgb"), FileMode.CreateNew, FileAccess.Write);
-                byte[] pixels = raw == null ? null : new byte[width * height * 3];
                 // 7. Three six-second shots, one simulation sample per output frame.
                 for (int tick = 0; tick < recordTicks; tick++)
                 {
@@ -567,21 +531,10 @@ namespace Project.Diagnostics.Editor
 
                     // Render frame with Brain colors & traffic light beacons
                     renderer.Render(engine, showSignals: true, targetCamera: cam);
-                    cam.Render();
-
-                    RenderTexture prevActive = RenderTexture.active;
-                    RenderTexture.active = rt;
-                    readTex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                    readTex.Apply(false, false);
-                    RenderTexture.active = prevActive;
-
-                    if (raw != null)
-                    {
-                        readTex.GetRawTextureData<byte>().CopyTo(pixels);
-                        raw.Write(pixels, 0, pixels.Length);
-                    }
-                    if (raw == null || tick % shotLength == shotLength / 2)
-                        File.WriteAllBytes(Path.Combine(framesDir, $"frame_{tick:D04}.png"), readTex.EncodeToPNG());
+                    string pngPath = raw == null || tick % shotLength == shotLength / 2
+                        ? output.FramePath(tick)
+                        : null;
+                    capture.Capture(pngPath, raw);
 
                     // Emit an ASS HUD event every 0.2 seconds.
                     if (tick % hudInterval == 0)
@@ -613,11 +566,7 @@ namespace Project.Diagnostics.Editor
 
                 // 9. Copy the midpoint of each shot, independent of frame rate.
                 for (int shot = 0; shot < 3; shot++)
-                {
-                    int middle = shot * shotLength + shotLength / 2;
-                    CopyPreviewIfExists(Path.Combine(framesDir, $"frame_{middle:D04}.png"),
-                        Path.Combine(outDir, $"preview_shot{shot + 1}.png"));
-                }
+                    output.CopyMidShotPreview(shot, shotLength);
 
                 // 10. Save brain_demo_report.json
                 BrainDecisionTelemetry telemetry = provider.Telemetry;
@@ -673,36 +622,6 @@ namespace Project.Diagnostics.Editor
             {
                 foreach (var mesh in coveredFootways)
                     if (mesh != null) mesh.enabled = true;
-                if (cam != null)
-                {
-                    cam.targetTexture = null;
-                    if (reusedSceneCam)
-                    {
-                        cam.transform.position = savedCamPos;
-                        cam.transform.rotation = savedCamRot;
-                        cam.clearFlags = savedClearFlags;
-                        cam.fieldOfView = savedFov;
-                        cam.nearClipPlane = savedNear;
-                        cam.farClipPlane = savedFar;
-                    }
-                }
-
-                if (tempCamObj != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(tempCamObj);
-                }
-
-                if (rt != null)
-                {
-                    rt.Release();
-                    UnityEngine.Object.DestroyImmediate(rt);
-                }
-
-                if (readTex != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(readTex);
-                }
-
                 renderer?.Dispose();
                 engine?.Dispose();
             }
@@ -732,277 +651,6 @@ namespace Project.Diagnostics.Editor
             }
 
             return ColorNormalGreen;
-        }
-
-        private static TrafficMapDescriptor FilterBoulevardDescriptor(TrafficMapDescriptor source, float focusRadiusMeters)
-        {
-            if (source == null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            float maxR = Mathf.Max(40f, focusRadiusMeters) * 1.15f;
-            float maxRSq = maxR * maxR;
-
-            // Index lanes by ParentSegmentId for fast spatial check
-            var lanesBySegment = new Dictionary<long, List<TrafficLaneDescriptor>>(source.Segments != null ? source.Segments.Count : 0);
-            if (source.Lanes != null)
-            {
-                for (int i = 0; i < source.Lanes.Count; i++)
-                {
-                    var lane = source.Lanes[i];
-                    if (lane == null) continue;
-                    if (!lanesBySegment.TryGetValue(lane.ParentSegmentId, out var segLanes))
-                    {
-                        segLanes = new List<TrafficLaneDescriptor>(4);
-                        lanesBySegment[lane.ParentSegmentId] = segLanes;
-                    }
-                    segLanes.Add(lane);
-                }
-            }
-
-            HashSet<long> keptSegmentIds = null;
-            HashSet<ulong> keptOsmWayIds = null;
-            HashSet<string> keptLaneIds = null;
-
-            // Pass 0: Main arterials & multi-lane roads; Pass 1 fallback: include Tertiary if < 20 lanes kept
-            for (int pass = 0; pass < 2; pass++)
-            {
-                bool includeTertiary = pass == 1;
-                keptSegmentIds = new HashSet<long>();
-                keptOsmWayIds = new HashSet<ulong>();
-                keptLaneIds = new HashSet<string>(StringComparer.Ordinal);
-
-                if (source.Segments != null)
-                {
-                    for (int i = 0; i < source.Segments.Count; i++)
-                    {
-                        var seg = source.Segments[i];
-                        if (seg == null) continue;
-
-                        if (seg.RoadClass == TrafficRoadClass.Footway ||
-                            seg.RoadClass == TrafficRoadClass.Pedestrian ||
-                            seg.RoadClass == TrafficRoadClass.Cycleway)
-                        {
-                            continue;
-                        }
-
-                        bool isMajorArterial =
-                            seg.RoadClass == TrafficRoadClass.Motorway ||
-                            seg.RoadClass == TrafficRoadClass.Trunk ||
-                            seg.RoadClass == TrafficRoadClass.Primary ||
-                            seg.RoadClass == TrafficRoadClass.Secondary ||
-                            seg.ForwardLaneCount >= 2 ||
-                            seg.BackwardLaneCount >= 2 ||
-                            (includeTertiary && seg.RoadClass == TrafficRoadClass.Tertiary);
-
-                        if (!isMajorArterial) continue;
-
-                        if (!lanesBySegment.TryGetValue(seg.SegmentId, out var segLanes) || segLanes.Count == 0)
-                            continue;
-
-                        bool withinRadius = false;
-                        for (int k = 0; k < segLanes.Count; k++)
-                        {
-                            var l = segLanes[k];
-                            Vector3 mid = (l.EntryPosition + l.ExitPosition) * 0.5f;
-                            if (mid.x * mid.x + mid.z * mid.z <= maxRSq)
-                            {
-                                withinRadius = true;
-                                break;
-                            }
-                        }
-
-                        if (!withinRadius) continue;
-
-                        keptSegmentIds.Add(seg.SegmentId);
-                        if (seg.OsmWayId != 0UL) keptOsmWayIds.Add(seg.OsmWayId);
-                        for (int k = 0; k < segLanes.Count; k++)
-                        {
-                            if (!string.IsNullOrEmpty(segLanes[k].LaneId))
-                            {
-                                keptLaneIds.Add(segLanes[k].LaneId);
-                            }
-                        }
-                    }
-                }
-
-                if (keptLaneIds.Count >= 20)
-                {
-                    break;
-                }
-            }
-
-            // If still empty (degenerate tiny synthetic map), return original descriptor intact
-            if (keptLaneIds == null || keptLaneIds.Count == 0)
-            {
-                return source;
-            }
-
-            var filtered = new TrafficMapDescriptor
-            {
-                Metadata = new TrafficMapMetadata
-                {
-                    OriginLatitude = source.Metadata != null ? source.Metadata.OriginLatitude : 0.0,
-                    OriginLongitude = source.Metadata != null ? source.Metadata.OriginLongitude : 0.0,
-                    OriginElevation = source.Metadata != null ? source.Metadata.OriginElevation : 0.0,
-                    RadiusMeters = focusRadiusMeters,
-                    ScaleCorrection = source.Metadata != null ? source.Metadata.ScaleCorrection : 1.0f,
-                    BoundingBoxLocal = source.Metadata != null ? source.Metadata.BoundingBoxLocal : default(Bounds)
-                },
-                Segments = new List<TrafficSegmentDescriptor>(keptSegmentIds.Count),
-                Lanes = new List<TrafficLaneDescriptor>(keptLaneIds.Count),
-                Junctions = new List<TrafficJunctionDescriptor>(),
-                Restrictions = new List<TrafficTurnRestrictionDescriptor>()
-            };
-
-            if (source.Segments != null)
-            {
-                for (int i = 0; i < source.Segments.Count; i++)
-                {
-                    var seg = source.Segments[i];
-                    if (seg != null && keptSegmentIds.Contains(seg.SegmentId))
-                    {
-                        filtered.Segments.Add(seg);
-                    }
-                }
-            }
-
-            if (source.Lanes != null)
-            {
-                for (int i = 0; i < source.Lanes.Count; i++)
-                {
-                    var lane = source.Lanes[i];
-                    if (lane == null || !keptLaneIds.Contains(lane.LaneId)) continue;
-
-                    var keptSuccs = new List<string>();
-                    if (lane.SuccessorLaneIds != null)
-                    {
-                        for (int s = 0; s < lane.SuccessorLaneIds.Count; s++)
-                        {
-                            string id = lane.SuccessorLaneIds[s];
-                            if (keptLaneIds.Contains(id)) keptSuccs.Add(id);
-                        }
-                    }
-
-                    var keptPreds = new List<string>();
-                    if (lane.PredecessorLaneIds != null)
-                    {
-                        for (int p = 0; p < lane.PredecessorLaneIds.Count; p++)
-                        {
-                            string id = lane.PredecessorLaneIds[p];
-                            if (keptLaneIds.Contains(id)) keptPreds.Add(id);
-                        }
-                    }
-
-                    filtered.Lanes.Add(new TrafficLaneDescriptor
-                    {
-                        LaneId = lane.LaneId,
-                        ParentSegmentId = lane.ParentSegmentId,
-                        OsmWayId = lane.OsmWayId,
-                        RelativeLaneIndex = lane.RelativeLaneIndex,
-                        TravelDirection = lane.TravelDirection,
-                        Width = lane.Width,
-                        SpeedLimitMps = lane.SpeedLimitMps,
-                        AllowedTurnMask = lane.AllowedTurnMask,
-                        CenterlinePoints = lane.CenterlinePoints != null ? new List<Vector3>(lane.CenterlinePoints) : new List<Vector3>(),
-                        EntryPosition = lane.EntryPosition,
-                        ExitPosition = lane.ExitPosition,
-                        EntryForward = lane.EntryForward,
-                        ExitForward = lane.ExitForward,
-                        IsBoundaryEntry = keptPreds.Count == 0 && keptSuccs.Count > 0,
-                        IsBoundaryExit = keptSuccs.Count == 0 && keptPreds.Count > 0,
-                        IsRoundabout = lane.IsRoundabout,
-                        Layer = lane.Layer,
-                        IsMinorService = lane.IsMinorService,
-                        SuccessorLaneIds = keptSuccs,
-                        PredecessorLaneIds = keptPreds
-                    });
-                }
-            }
-
-            var keptJunctionIds = new HashSet<ulong>();
-            if (source.Junctions != null)
-            {
-                for (int j = 0; j < source.Junctions.Count; j++)
-                {
-                    var junc = source.Junctions[j];
-                    if (junc == null) continue;
-
-                    var keptInc = new List<string>();
-                    if (junc.IncomingLaneIds != null)
-                    {
-                        for (int k = 0; k < junc.IncomingLaneIds.Count; k++)
-                        {
-                            string id = junc.IncomingLaneIds[k];
-                            if (keptLaneIds.Contains(id)) keptInc.Add(id);
-                        }
-                    }
-
-                    var keptOut = new List<string>();
-                    if (junc.OutgoingLaneIds != null)
-                    {
-                        for (int k = 0; k < junc.OutgoingLaneIds.Count; k++)
-                        {
-                            string id = junc.OutgoingLaneIds[k];
-                            if (keptLaneIds.Contains(id)) keptOut.Add(id);
-                        }
-                    }
-
-                    var keptConns = new List<TrafficTurnConnectionDescriptor>();
-                    if (junc.TurnConnections != null)
-                    {
-                        for (int c = 0; c < junc.TurnConnections.Count; c++)
-                        {
-                            var conn = junc.TurnConnections[c];
-                            if (conn != null && keptLaneIds.Contains(conn.FromLaneId) && keptLaneIds.Contains(conn.ToLaneId))
-                            {
-                                keptConns.Add(conn);
-                            }
-                        }
-                    }
-
-                    if (keptInc.Count == 0 && keptOut.Count == 0 && keptConns.Count == 0)
-                        continue;
-
-                    keptJunctionIds.Add(junc.JunctionId);
-                    filtered.Junctions.Add(new TrafficJunctionDescriptor
-                    {
-                        JunctionId = junc.JunctionId,
-                        OsmNodeId = junc.OsmNodeId,
-                        Position = junc.Position,
-                        Layer = junc.Layer,
-                        ControlKind = junc.ControlKind,
-                        SignalCycleTime = junc.SignalCycleTime,
-                        IncomingLaneIds = keptInc,
-                        OutgoingLaneIds = keptOut,
-                        TurnConnections = keptConns
-                    });
-                }
-            }
-
-            if (source.Restrictions != null)
-            {
-                for (int r = 0; r < source.Restrictions.Count; r++)
-                {
-                    var rest = source.Restrictions[r];
-                    if (rest == null) continue;
-
-                    bool segMatch = (rest.FromSegmentId == 0L || keptSegmentIds.Contains(rest.FromSegmentId)) &&
-                                    (rest.ToSegmentId == 0L || keptSegmentIds.Contains(rest.ToSegmentId));
-                    bool osmMatch = (rest.FromOsmWayId == 0UL || keptOsmWayIds.Contains(rest.FromOsmWayId)) &&
-                                    (rest.ToOsmWayId == 0UL || keptOsmWayIds.Contains(rest.ToOsmWayId));
-                    bool viaMatch = rest.ViaJunctionId == 0UL || keptJunctionIds.Contains(rest.ViaJunctionId);
-
-                    if (segMatch && osmMatch && viaMatch)
-                    {
-                        filtered.Restrictions.Add(rest);
-                    }
-                }
-            }
-
-            filtered.BuildIndexes();
-            return filtered;
         }
 
         private static void PositionBoulevardShotCamera(
@@ -1194,174 +842,6 @@ namespace Project.Diagnostics.Editor
             radius = 120f;
         }
 
-        private static int PickBusiestSignaledJunction(TrafficGraphData graph, TrafficSimulationState state, float reqRadius)
-        {
-            int best = -1;
-            float bestScore = -1f;
-            float coreRSq = (reqRadius * 0.85f) * (reqRadius * 0.85f);
-
-            // Pass 1: Prefer a true multi-way signaled intersection in the core area
-            // (SignalIndex >= 0, PhaseCount >= 2, IncomingLaneCount >= 3) with highest live traffic.
-            for (int j = 0; j < graph.Junctions.Length; j++)
-            {
-                JunctionData jd = graph.Junctions[j];
-                if (jd.SignalIndex < 0 || jd.PhaseCount < 2 || jd.IncomingLaneCount < 3) continue;
-                float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-                if (dSq > coreRSq) continue;
-
-                float score = ScoreSignaledJunction(graph, state, j, jd, dSq);
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    best = j;
-                }
-            }
-
-            // Pass 2: Any multi-way signaled intersection anywhere on the map if none in core
-            if (best < 0)
-            {
-                for (int j = 0; j < graph.Junctions.Length; j++)
-                {
-                    JunctionData jd = graph.Junctions[j];
-                    if (jd.SignalIndex < 0 || jd.PhaseCount < 2 || jd.IncomingLaneCount < 3) continue;
-                    float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-
-                    float score = ScoreSignaledJunction(graph, state, j, jd, dSq);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = j;
-                    }
-                }
-            }
-
-            // Pass 3: Any signaled junction in core
-            if (best < 0)
-            {
-                for (int j = 0; j < graph.Junctions.Length; j++)
-                {
-                    JunctionData jd = graph.Junctions[j];
-                    if (jd.SignalIndex < 0) continue;
-                    float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-                    if (dSq > coreRSq) continue;
-
-                    float score = ScoreSignaledJunction(graph, state, j, jd, dSq);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = j;
-                    }
-                }
-            }
-
-            // Pass 4: Fallback to busiest multi-lane junction of any type by live vehicle count
-            if (best < 0 && graph.Junctions.Length > 0)
-            {
-                for (int j = 0; j < graph.Junctions.Length; j++)
-                {
-                    JunctionData jd = graph.Junctions[j];
-                    float dSq = jd.Position.x * jd.Position.x + jd.Position.z * jd.Position.z;
-                    float score = ScoreSignaledJunction(graph, state, j, jd, dSq);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = j;
-                    }
-                }
-            }
-
-            return best;
-        }
-
-        private static float ScoreSignaledJunction(
-            TrafficGraphData graph,
-            TrafficSimulationState state,
-            int junctionIndex,
-            in JunctionData jd,
-            float distSqFromOrigin)
-        {
-            int incomingVeh = 0;
-            int incEnd = jd.IncomingLaneStart + jd.IncomingLaneCount;
-            for (int k = jd.IncomingLaneStart; k < incEnd; k++)
-            {
-                incomingVeh += state.LaneVehicleCount[graph.JunctionIncomingLanes[k]];
-            }
-
-            int traversingVeh = (junctionIndex >= 0 && junctionIndex < state.JunctionVehicleCount.Length)
-                ? state.JunctionVehicleCount[junctionIndex]
-                : 0;
-
-            return (incomingVeh + traversingVeh * 2) * 12f
-                + jd.PhaseCount * 12f
-                + jd.IncomingLaneCount * 4f
-                + jd.TransitionCount * 1.5f
-                - Mathf.Sqrt(distSqFromOrigin) * 0.02f;
-        }
-
-        private static int PickBusyMultiLaneInCore(TrafficGraphData graph, TrafficSimulationState state, float reqRadius)
-        {
-            int best = -1;
-            float bestScore = -1f;
-            float coreRSq = (reqRadius * 0.85f) * (reqRadius * 0.85f);
-
-            for (int pass = 0; pass < 2 && best < 0; pass++)
-            {
-                float minLen = pass == 0 ? 35f : 15f;
-                for (int l = 0; l < graph.Lanes.Length; l++)
-                {
-                    LaneData lane = graph.Lanes[l];
-                    if (lane.AllowedVehicleMask == 0) continue;
-                    if (pass == 0 && (lane.Layer != 0 || (lane.Flags & (byte)LaneFlags.MinorService) != 0)) continue;
-                    if (lane.Length < minLen) continue;
-
-                    float3 mid = (lane.EntryPosition + lane.ExitPosition) * 0.5f;
-                    float dSq = mid.x * mid.x + mid.z * mid.z;
-                    if (pass == 0 && dSq > coreRSq) continue;
-
-                    int parallelLanes = 1;
-                    int corridorVehicles = state.LaneVehicleCount[l];
-
-                    int leftIdx = lane.AdjacentLeftLaneIndex;
-                    int guard = 0;
-                    while (leftIdx >= 0 && leftIdx < graph.Lanes.Length && guard < 8)
-                    {
-                        parallelLanes++;
-                        corridorVehicles += state.LaneVehicleCount[leftIdx];
-                        leftIdx = graph.Lanes[leftIdx].AdjacentLeftLaneIndex;
-                        guard++;
-                    }
-
-                    int rightIdx = lane.AdjacentRightLaneIndex;
-                    guard = 0;
-                    while (rightIdx >= 0 && rightIdx < graph.Lanes.Length && guard < 8)
-                    {
-                        parallelLanes++;
-                        corridorVehicles += state.LaneVehicleCount[rightIdx];
-                        rightIdx = graph.Lanes[rightIdx].AdjacentRightLaneIndex;
-                        guard++;
-                    }
-
-                    bool isMiddleWideLane = lane.AdjacentLeftLaneIndex >= 0 && lane.AdjacentRightLaneIndex >= 0;
-                    float widthBonus = isMiddleWideLane
-                        ? 140f
-                        : (parallelLanes >= 3 ? 90f : (parallelLanes == 2 ? 30f : 0f));
-
-                    float score = widthBonus
-                        + corridorVehicles * 12f
-                        + Mathf.Min(lane.Length, 140f) * 0.35f
-                        - Mathf.Sqrt(dSq) * 0.02f;
-
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = l;
-                    }
-                }
-            }
-
-            return best;
-        }
-
         private static void AppendAssHeader(StringBuilder sb, int width, int height)
         {
             sb.AppendLine("[Script Info]");
@@ -1459,14 +939,6 @@ namespace Project.Diagnostics.Editor
             int min = (totalSec / 60) % 60;
             int hr = totalSec / 3600;
             return string.Format(CultureInfo.InvariantCulture, "{0}:{1:D2}:{2:D2}.{3:D2}", hr, min, sec, cs);
-        }
-
-        private static void CopyPreviewIfExists(string sourcePath, string destPath)
-        {
-            if (File.Exists(sourcePath))
-            {
-                File.Copy(sourcePath, destPath, overwrite: true);
-            }
         }
 
         private static List<NamedCount> ConvertSortedNamedCounts(IReadOnlyDictionary<string, long> source)
