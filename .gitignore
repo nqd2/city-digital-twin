@@ -1,11 +1,11 @@
-﻿[Ll]ibrary/
-[Tt]emp/
-[Oo]bj/
-[Bb]uild/
-[Bb]uilds/
-[Ll]ogs/
-[Uu]ser[Ss]ettings/
-[Mm]emoryCaptures/
+﻿/UnityProject/[Ll]ibrary/
+/UnityProject/[Tt]emp/
+/UnityProject/[Oo]bj/
+/UnityProject/[Bb]uild/
+/UnityProject/[Bb]uilds/
+/UnityProject/[Ll]ogs/
+/UnityProject/[Uu]ser[Ss]ettings/
+/UnityProject/[Mm]emoryCaptures/
 *.log
 .vs/
 .idea/
@@ -29,4 +29,4 @@ CrashReports/
 /ThirdParty/
 TestResults/
 *.pptx
-UnityProject/Assets/Project/Cache/
+/UnityProject/Assets/Project/Cache/
