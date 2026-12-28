@@ -31,6 +31,13 @@ namespace Project.Geometry.Editor.Hanoi
             return HanoiLightingConfig.GetHorizonBackdropColor(preset);
         }
 
+        [MenuItem("OSM2Unity/Hanoi Sky & Lighting/Apply Golden Hour Wet (Default)", false, 59)]
+        public static void ApplyGoldenHourWetMenu()
+        {
+            Apply(updateReflectionEnvironment: true, preset: HanoiLightingPreset.GoldenHourWet);
+            EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+        }
+
         [MenuItem("OSM2Unity/Hanoi Sky & Lighting/Apply Soft Daylight (Default)", false, 60)]
         public static void ApplyMenu()
         {
@@ -52,7 +59,10 @@ namespace Project.Geometry.Editor.Hanoi
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
         }
 
-        public static Light Apply(bool updateReflectionEnvironment = true, HanoiLightingPreset preset = HanoiLightingPreset.HanoiSoftDaylight)
+        public static Light Apply(
+            bool updateReflectionEnvironment = true,
+            HanoiLightingPreset preset = HanoiLightingPreset.HanoiSoftDaylight,
+            Camera targetCamera = null)
         {
             HanoiMaterialManager.EnsureUrpPipelineActive();
             HanoiMaterialManager.RefreshMaterialsForColorSpace();
@@ -68,7 +78,15 @@ namespace Project.Geometry.Editor.Hanoi
             RenderSettings.ambientGroundColor = isLinear ? spec.AmbientGround : spec.AmbientGround.gamma;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.defaultReflectionResolution = 256;
-            RenderSettings.reflectionIntensity = isLinear ? 0.85f : 0.60f;
+            RenderSettings.reflectionIntensity = isLinear ? (preset == HanoiLightingPreset.GoldenHourWet ? 1.15f : 0.90f) : 0.65f;
+
+            // Synchronize wet-asphalt material wetness with the active lighting preset
+            var wetAsphalt = AssetDatabase.LoadAssetAtPath<Material>($"{HanoiAssetPaths.MaterialsDir}/M_Asphalt.mat");
+            if (wetAsphalt != null && wetAsphalt.HasProperty("_Wetness"))
+            {
+                wetAsphalt.SetFloat("_Wetness", spec.AsphaltWetness);
+                EditorUtility.SetDirty(wetAsphalt);
+            }
 
             Color fogCol = isLinear ? spec.FogTint : spec.FogTint.gamma;
             RenderSettings.fog = true;
@@ -107,7 +125,7 @@ namespace Project.Geometry.Editor.Hanoi
             fill.shadowStrength = 0f;
 
             ConfigurePipeline();
-            ApplyPostProcessing(isLinear, spec);
+            ApplyPostProcessing(isLinear, spec, targetCamera);
 
             if (updateReflectionEnvironment)
             {
@@ -119,10 +137,10 @@ namespace Project.Geometry.Editor.Hanoi
 
         public static void ApplyPostProcessing(bool isLinear)
         {
-            ApplyPostProcessing(isLinear, HanoiLightingConfig.GetSpec(HanoiLightingPreset.HanoiSoftDaylight));
+            ApplyPostProcessing(isLinear, HanoiLightingConfig.GetSpec(HanoiLightingPreset.HanoiSoftDaylight), null);
         }
 
-        private static void ApplyPostProcessing(bool isLinear, LightingPresetSpec spec)
+        private static void ApplyPostProcessing(bool isLinear, LightingPresetSpec spec, Camera explicitCamera)
         {
             var vol = Object.FindObjectOfType<Volume>();
             if (vol == null)
@@ -133,9 +151,10 @@ namespace Project.Geometry.Editor.Hanoi
             vol.priority = 0;
             vol.sharedProfile = GetOrCreateDayProfile(isLinear, spec);
 
-            var cam = Camera.main;
+            var cam = explicitCamera != null ? explicitCamera : Camera.main;
             if (cam != null)
             {
+                cam.clearFlags = CameraClearFlags.Skybox;
                 var data = cam.GetUniversalAdditionalCameraData();
                 if (data != null)
                 {
@@ -240,7 +259,12 @@ namespace Project.Geometry.Editor.Hanoi
         private static Material GetOrCreateSkyMaterial(bool isLinear, LightingPresetSpec spec)
         {
             EnsureDir();
-            string hdrPath = $"{LightingDir}/{HdriFileName}";
+            string requestedFile = !string.IsNullOrEmpty(spec.HdriFileName) ? spec.HdriFileName : HdriFileName;
+            string hdrPath = $"{LightingDir}/{requestedFile}";
+            if (!File.Exists(Path.Combine(Application.dataPath, hdrPath.Substring("Assets/".Length))))
+            {
+                hdrPath = $"{LightingDir}/{HdriFileName}";
+            }
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(hdrPath);
             if (tex == null)
             {
@@ -269,12 +293,14 @@ namespace Project.Geometry.Editor.Hanoi
 
             tex = AssetDatabase.LoadAssetAtPath<Texture2D>(hdrPath);
 
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(SkyMatPath);
+            bool isGolden = requestedFile.IndexOf("Golden", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            string matPath = isGolden ? HanoiAssetPaths.SkyGoldenMatPath : SkyMatPath;
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             if (mat == null)
             {
                 var shader = Shader.Find("Skybox/Panoramic");
-                mat = new Material(shader) { name = "M_SkyHanoiDay" };
-                AssetDatabase.CreateAsset(mat, SkyMatPath);
+                mat = new Material(shader) { name = isGolden ? "M_SkyHanoiGolden" : "M_SkyHanoiDay" };
+                AssetDatabase.CreateAsset(mat, matPath);
             }
 
             mat.SetTexture("_MainTex", tex);

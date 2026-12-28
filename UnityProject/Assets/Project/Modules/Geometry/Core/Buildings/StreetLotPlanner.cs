@@ -35,10 +35,11 @@ namespace Project.Geometry.Core.Buildings
     internal static class StreetLotPlanner
     {
         public const float DefaultLotWidth = 4.0f;
-        public const float MaxLotDepth = 12.0f;
-        public const float MinLotDepth = 5.0f;
-        public const float AlleyMinLotDepth = 4.5f;
-        public const float AlleyMaxLotDepth = 8.0f;
+        public const float MaxLotDepth = 15.0f;
+        public const float MinLotDepth = 4.0f;
+        public const float MaxExpandedLotDepth = 28.0f;
+        public const float AlleyMinLotDepth = 3.8f;
+        public const float AlleyMaxLotDepth = 9.5f;
         public const float PocketGreenMinDepth = 2.2f;
 
         private struct RoadAnchorSample
@@ -66,9 +67,14 @@ namespace Project.Geometry.Core.Buildings
                 PlanRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, envBounds, majorOneways, result.RoadsideRows, result.PocketGreenSpots);
             }
 
+            // Expand all roadside tube houses inward simultaneously in lockstep waves so opposing streets
+            // meet cleanly back-to-back along their medial axis and hug OSM buildings without empty voids.
+            ExpandRoadsideLotsInward(result.RoadsideRows, occ, envBounds);
+
             if (enableInteriorBlockInfill && data.Segments.Count >= 4)
             {
                 PlanInteriorBlockInfill(data, occ, envBounds, majorOneways, result.InteriorRows);
+                ExpandRoadsideLotsInward(result.InteriorRows, occ, envBounds, maxDepthCap: 18.0f);
             }
 
             return result;
@@ -102,7 +108,7 @@ namespace Project.Geometry.Core.Buildings
         {
             if (majorOneways == null || majorOneways.Count < 2) return false;
 
-            float[] probeDists = { 6f, 14f, 24f };
+            float[] probeDists = { 6f, 14f, 24f, 34f, 44f };
             for (int p = 0; p < probeDists.Length; p++)
             {
                 Vector2 probe = facadePt + outDir2D * probeDists[p];
@@ -140,10 +146,8 @@ namespace Project.Geometry.Core.Buildings
         {
             if (majorOneways == null || majorOneways.Count < 2) return false;
 
-            int nearbyCount = 0;
-            Vector2 firstDir = Vector2.zero;
-            Vector2 firstSide = Vector2.zero;
-            const float searchRadius = 26.0f;
+            const float searchRadius = 36.0f;
+            var hits = new List<(Vector2 dir, Vector2 side)>(6);
 
             for (int s = 0; s < majorOneways.Count; s++)
             {
@@ -166,16 +170,18 @@ namespace Project.Geometry.Core.Buildings
                     if (offset.sqrMagnitude > threshSq) continue;
 
                     Vector2 dir = ab / Mathf.Sqrt(lSq);
-                    if (nearbyCount == 0)
+                    Vector2 side = offset.sqrMagnitude > 1e-6f ? offset.normalized : new Vector2(dir.y, -dir.x);
+
+                    for (int h = 0; h < hits.Count; h++)
                     {
-                        firstDir = dir;
-                        firstSide = offset.normalized;
-                        nearbyCount = 1;
+                        if (Mathf.Abs(Vector2.Dot(hits[h].dir, dir)) > 0.65f &&
+                            Vector2.Dot(hits[h].side, side) < -0.25f)
+                        {
+                            return true;
+                        }
                     }
-                    else if (Mathf.Abs(Vector2.Dot(firstDir, dir)) > 0.65f && Vector2.Dot(firstSide, offset.normalized) < -0.25f)
-                    {
-                        return true;
-                    }
+
+                    hits.Add((dir, side));
                     break;
                 }
             }
@@ -208,7 +214,7 @@ namespace Project.Geometry.Core.Buildings
                     if (!IsMainInfillRoadClass(seg.RoadClass)) continue;
                 }
 
-                float walkW = hasSidewalks ? SidewalkMetrics.GetSidewalkWidth(seg.RoadClass) : 0f;
+                float walkW = hasSidewalks ? SidewalkMetrics.GetSidewalkWidth(seg) : 0f;
                 float halfW = seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f;
                 float rightOff = (seg.Oneway == OnewayType.TwoWay && seg.ForwardWidth > 0f) ? seg.ForwardWidth : halfW;
                 float leftOff = (seg.Oneway == OnewayType.TwoWay && seg.BackwardWidth > 0f) ? seg.BackwardWidth : halfW;
@@ -216,18 +222,17 @@ namespace Project.Geometry.Core.Buildings
                 float edgePad = isAlley ? 0.25f : 0.12f;
 
                 float minDepth = isAlley ? AlleyMinLotDepth : MinLotDepth;
-                float maxDepth = isAlley ? AlleyMaxLotDepth : MaxLotDepth;
-                float cornerMargin = isAlley ? 0.7f : 1.1f;
+                float cornerMargin = isAlley ? 0.45f : 0.65f;
                 bool checkMedian = seg.Oneway != OnewayType.TwoWay &&
                     (seg.RoadClass == RoadClass.Primary || seg.RoadClass == RoadClass.Trunk || seg.RoadClass == RoadClass.Motorway || seg.RoadClass == RoadClass.Secondary);
 
                 PlanAlongPolylineContinuous(
                     seg.Polyline, leftOff + kerbOffset + walkW + edgePad, +1f,
-                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, seg.SegmentId, outRows, pocketGreenSpots);
+                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, seg.SegmentId, outRows, pocketGreenSpots);
 
                 PlanAlongPolylineContinuous(
                     seg.Polyline, rightOff + kerbOffset + walkW + edgePad, -1f,
-                    minDepth, maxDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, seg.SegmentId + 99991L, outRows, pocketGreenSpots);
+                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, envBounds, majorOneways, seg.SegmentId + 99991L, outRows, pocketGreenSpots);
             }
         }
 
@@ -252,7 +257,6 @@ namespace Project.Geometry.Core.Buildings
             float facadeOffset,
             float sideSign,
             float minDepth,
-            float maxDepth,
             float cornerMargin,
             bool checkDualCarriagewayMedian,
             long selfSegmentId,
@@ -331,29 +335,18 @@ namespace Project.Geometry.Core.Buildings
                 Vector3 facadePt = roadPt + outDir * facadeOffset;
                 Vector2 f2 = new Vector2(facadePt.x, facadePt.z);
 
-                if (checkDualCarriagewayMedian && IsInsideDualCarriagewayMedian(f2, out2D, tangent2D, selfSegmentId, majorOneways))
+                if ((checkDualCarriagewayMedian && IsInsideDualCarriagewayMedian(f2, out2D, tangent2D, selfSegmentId, majorOneways)) ||
+                    IsPointBetweenDualCarriageways(f2, majorOneways))
                 {
                     FlushCurrentRow();
                     continue;
                 }
 
                 int lotHash = HashPos(facadePt.x, facadePt.z);
-                float chosenDepth = minDepth + (maxDepth - minDepth) * ((lotHash & 255) / 255f);
-
-                float[] candidateDepths = { chosenDepth, 7.5f, 6.2f, minDepth };
-                bool placed = false;
-                for (int dIdx = 0; dIdx < candidateDepths.Length; dIdx++)
-                {
-                    float tryDepth = candidateDepths[dIdx];
-                    if (tryDepth < minDepth - 0.01f || tryDepth > maxDepth + 0.01f) continue;
-                    if (!occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, tryDepth) &&
-                        !LotSpatialOccupancy.IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, tryDepth))
-                    {
-                        chosenDepth = tryDepth;
-                        placed = true;
-                        break;
-                    }
-                }
+                // Claim frontage at base depth first; ExpandRoadsideLotsInward grows all lots back-to-back fairly.
+                float chosenDepth = minDepth;
+                bool placed = !occ.IsLotOccupied(f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth) &&
+                              !LotSpatialOccupancy.IsLotInsideEnvironment(envGuards, f2, tangent2D, facade2D, DefaultLotWidth, chosenDepth);
 
                 if (placed)
                 {
@@ -390,6 +383,59 @@ namespace Project.Geometry.Core.Buildings
             FlushCurrentRow();
         }
 
+        private static void ExpandRoadsideLotsInward(
+            List<PlannedLotRow> roadsideRows,
+            LotSpatialOccupancy occ,
+            List<EnvPolygonGuard> envGuards,
+            float maxDepthCap = MaxExpandedLotDepth)
+        {
+            if (roadsideRows == null || roadsideRows.Count == 0) return;
+
+            const float step = 1.5f;
+            const int maxWaves = 20;
+
+            for (int wave = 0; wave < maxWaves; wave++)
+            {
+                bool anyExpanded = false;
+                for (int r = 0; r < roadsideRows.Count; r++)
+                {
+                    var lots = roadsideRows[r].Lots;
+                    if (lots == null) continue;
+
+                    for (int i = 0; i < lots.Count; i++)
+                    {
+                        PlannedLot lot = lots[i];
+                        float maxCap = maxDepthCap - ((lot.Seed & 3) * 0.75f);
+                        if (lot.Depth + step > maxCap) continue;
+
+                        Vector2 f2 = new Vector2(lot.FacadePos.x, lot.FacadePos.z);
+                        Vector2 facade2D = new Vector2(lot.FacadeDir.x, lot.FacadeDir.z).normalized;
+                        Vector2 back2D = -facade2D;
+                        Vector2 tangent2D = new Vector2(-back2D.y, back2D.x);
+
+                        // Probe only the newly added rear strip [lot.Depth, lot.Depth + step]
+                        Vector2 stripStart = f2 + back2D * (lot.Depth + 0.05f);
+                        float probeWidth = Mathf.Max(1.0f, lot.Width - 0.24f);
+                        if (occ.IsLotOccupied(stripStart, tangent2D, facade2D, probeWidth, step))
+                            continue;
+                        if (LotSpatialOccupancy.IsLotInsideEnvironment(envGuards, stripStart, tangent2D, facade2D, probeWidth, step))
+                            continue;
+
+                        occ.AddRect(
+                            stripStart + back2D * (step * 0.5f),
+                            tangent2D, lot.Width * 0.5f + 0.04f,
+                            back2D, step * 0.5f + 0.06f);
+
+                        lot.Depth += step;
+                        lots[i] = lot;
+                        anyExpanded = true;
+                    }
+                }
+
+                if (!anyExpanded) break;
+            }
+        }
+
         private static void PlanInteriorBlockInfill(
             RoadNetworkData data,
             LotSpatialOccupancy occ,
@@ -416,27 +462,40 @@ namespace Project.Geometry.Core.Buildings
 
             if (anchors.Count == 0) return;
 
-            float radius = (data.Metadata != null && data.Metadata.RadiusMeters > 50f) ? data.Metadata.RadiusMeters : 350f;
-            float bound = radius * 0.98f;
-            float maxDistToRoadSq = 55.0f * 55.0f;
-            const float cellStep = 9.0f;
-            const float interiorWidth = 4.4f;
-            const float interiorDepth = 6.8f;
+            float minX = float.MaxValue, maxX = float.MinValue;
+            float minZ = float.MaxValue, maxZ = float.MinValue;
+            for (int a = 0; a < anchors.Count; a++)
+            {
+                Vector2 p = anchors[a].Pos;
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minZ) minZ = p.y;
+                if (p.y > maxZ) maxZ = p.y;
+            }
+
+            float maxDistToRoadSq = 72.0f * 72.0f;
+            const float cellStep = 6.2f;
+            const float interiorWidth = 4.6f;
+            const float interiorDepth = 7.2f;
+
+            // Snap scan grid to world cellStep so adjacent streamed chunks share identical deterministic sites
+            float startX = Mathf.Floor((minX - 24f) / cellStep) * cellStep;
+            float endX = Mathf.Ceil((maxX + 24f) / cellStep) * cellStep;
+            float startZ = Mathf.Floor((minZ - 24f) / cellStep) * cellStep;
+            float endZ = Mathf.Ceil((maxZ + 24f) / cellStep) * cellStep;
 
             int placedCount = 0;
-            const int maxInteriorHouses = 700;
+            const int maxInteriorHouses = 1600;
 
-            for (float z = -bound; z <= bound && placedCount < maxInteriorHouses; z += cellStep)
+            for (float z = startZ; z <= endZ && placedCount < maxInteriorHouses; z += cellStep)
             {
-                for (float x = -bound; x <= bound && placedCount < maxInteriorHouses; x += cellStep)
+                for (float x = startX; x <= endX && placedCount < maxInteriorHouses; x += cellStep)
                 {
-                    if (x * x + z * z > bound * bound) continue;
-
                     int hash = HashPos(x, z);
-                    if ((Mathf.Abs(hash) % 100) < 10) continue;
+                    if ((Mathf.Abs(hash) % 100) < 4) continue;
 
-                    float jx = x + (((hash >> 4) & 31) / 31f - 0.5f) * 2.4f;
-                    float jz = z + (((hash >> 9) & 31) / 31f - 0.5f) * 2.4f;
+                    float jx = x + (((hash >> 4) & 31) / 31f - 0.5f) * 1.4f;
+                    float jz = z + (((hash >> 9) & 31) / 31f - 0.5f) * 1.4f;
                     Vector2 pt = new Vector2(jx, jz);
 
                     if (occ.IsPointOccupied(pt)) continue;
@@ -467,7 +526,7 @@ namespace Project.Geometry.Core.Buildings
                     if (occ.IsLotOccupied(facadeCenter, tangent, facadeDir, interiorWidth, interiorDepth)) continue;
                     if (LotSpatialOccupancy.IsLotInsideEnvironment(envGuards, facadeCenter, tangent, facadeDir, interiorWidth, interiorDepth)) continue;
 
-                    occ.AddRect(pt, tangent, interiorWidth * 0.5f + 0.4f, facadeDir, interiorDepth * 0.5f + 0.4f);
+                    occ.AddRect(pt, tangent, interiorWidth * 0.5f + 0.12f, facadeDir, interiorDepth * 0.5f + 0.12f);
 
                     outInteriorRows.Add(new PlannedLotRow
                     {

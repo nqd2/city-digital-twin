@@ -13,6 +13,7 @@ namespace Project.RoadNetwork.Topology
         public ulong WayId;
         public string RoadName = "";
         public RoadClass RoadClass;
+        public ServiceAlleyKind AlleyKind;
         public OnewayType Oneway;
         public sbyte Layer;
         public bool IsBridge;

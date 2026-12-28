@@ -3,7 +3,6 @@ using System.Collections;
 using System.Linq;
 using NUnit.Framework;
 using Project.Bootstrap;
-using Project.TrafficAI.BrainAdapter;
 using Project.Visualization.UI;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -24,30 +23,27 @@ namespace Project.Tests.PlayMode
                 yield return SceneManager.UnloadSceneAsync(_loaded);
         }
 
-        [UnityTest] public IEnumerator Fleet200() => CheckScene(200);
-        [UnityTest] public IEnumerator Fleet500() => CheckScene(500);
-        [UnityTest] public IEnumerator Fleet1000() => CheckScene(1000);
-        [UnityTest] public IEnumerator Fleet2000() => CheckScene(2000);
+        [UnityTest] public IEnumerator Fleet200() => CheckScene(200, 500);
+        [UnityTest] public IEnumerator Fleet500() => CheckScene(500, 1000);
+        [UnityTest] public IEnumerator Fleet1000() => CheckScene(1000, 2000);
+        [UnityTest] public IEnumerator Fleet2000() => CheckScene(2000, 200);
 
-        private IEnumerator CheckScene(int count)
+        private IEnumerator CheckScene(int count, int next)
         {
-            string path = $"Assets/Project/Scenes/NguyenTrai_{count}.unity";
+            const string path = "Assets/Project/Scenes/NguyenTrai.unity";
             TrafficSimulationManager sim = null;
-            int initial = -1, stopped = -1;
-            float speed = -1;
+            WorldStreamingManager streaming = null;
+            ThirdPersonModeSwitcher switcher = null;
 
-            // sceneLoaded runs before Start; observe the real fleet before Update moves it.
             void OnLoaded(Scene scene, LoadSceneMode mode)
             {
                 if (scene.path != path) return;
                 _loaded = scene;
                 sim = scene.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<TrafficSimulationManager>()).Single();
-                sim.OnSimulationInitialized += engine =>
-                {
-                    initial = engine.Metrics.ActiveVehicles;
-                    stopped = engine.Metrics.StoppedVehicles;
-                    speed = engine.Metrics.AverageSpeedKmh;
-                };
+                streaming = scene.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<WorldStreamingManager>()).Single();
+                switcher = scene.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<ThirdPersonModeSwitcher>()).Single();
+                streaming.OfflineTargetVehicles = count;
+                sim.SetTargetVehicleCount(count);
             }
 
             SceneManager.sceneLoaded += OnLoaded;
@@ -59,33 +55,44 @@ namespace Project.Tests.PlayMode
             finally { SceneManager.sceneLoaded -= OnLoaded; }
 
             Assert.IsNotNull(sim);
-            Assert.IsTrue(sim.IsInitialized && sim.AutoStart && !sim.IsPaused && sim.RenderVehicles);
+            Assert.IsNotNull(streaming);
+            Assert.IsNotNull(switcher);
+            Assert.IsTrue(streaming.IsRunning, "WorldStreamingManager must open StreamingAssets/HanoiMap.");
+            Assert.IsTrue(streaming.GenerateColliders, "WorldStreamingManager must generate colliders for third-person walking.");
+            Assert.IsNotNull(streaming.MaterialCatalog);
+            Assert.GreaterOrEqual(streaming.MaterialCatalog.BuildingLibrary.Count, 30, "NguyenTrai must load the canonical Hanoi building library.");
+            Assert.IsTrue(switcher.IsThirdPersonActive, "NguyenTrai must start in third-person HUST mode.");
+            Assert.IsNotNull(switcher.ActiveWalker);
+
+            float deadline = Time.realtimeSinceStartup + 30f;
+            while ((!sim.IsInitialized || streaming.IsWaitingForSimulationData) && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+
+            Assert.IsTrue(sim.IsInitialized, "TrafficSimulationManager must bootstrap from streamed offline chunks.");
+            Assert.IsFalse(streaming.IsWaitingForSimulationData, "Initial simulation chunks must finish loading.");
             Assert.AreEqual(count, sim.VehicleCount);
-            Assert.AreEqual(count, initial);
-            Assert.AreEqual(count, stopped);
-            Assert.AreEqual(0f, speed);
+            Assert.Greater(sim.ActiveVehicleCount, 0);
             Assert.AreEqual(1f / 60f, sim.FixedStepSec, 1e-7f);
-            Assert.IsTrue(sim.Config.RandomizeInitialFleet && sim.Config.StrictBoundaryToBoundaryFlow);
-            Assert.AreEqual(20261119u, sim.Config.RandomSeed);
-            Assert.AreEqual("Assets/Project/Scenes/NguyenTrai200mRoadNetwork.asset", AssetDatabase.GetAssetPath(sim.NetworkAsset));
-            Assert.AreEqual(200f, sim.NetworkAsset.Data.Metadata.RadiusMeters);
-            Assert.AreEqual(214, sim.Engine.Graph.Lanes.Length);
-            Assert.AreEqual(11, sim.Engine.Graph.BoundaryEntryLanes.Length);
-            Assert.AreEqual(12, sim.Engine.Graph.BoundaryExitLanes.Length);
-            var brain = _loaded.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<TrafficBrainHost>()).Single();
-            Assert.IsTrue(brain.IsBound && brain.TintVehiclesByBrain && sim.ColorVehiclesByBrain);
-            Assert.AreSame(sim, brain.SimulationManager);
-            Assert.AreSame(brain.Provider, sim.AttachedDecisionProvider);
+            Assert.Greater(sim.Engine.Graph.Lanes.Length, 100);
             var hud = sim.GetComponent<TrafficSimulationHud>();
             Assert.AreSame(sim, hud.Manager);
             Assert.IsTrue(hud.Viewer.GetComponent<Camera>().isActiveAndEnabled);
 
             yield return new WaitForSecondsRealtime(0.5f);
             Assert.Greater(sim.Metrics.AverageSpeedKmh, 0f);
-            Assert.Greater(brain.Telemetry.TotalSteps, 0);
-            Assert.AreEqual(0, brain.Telemetry.TotalErrors);
-            Assert.AreEqual(0, brain.Telemetry.TotalFallbacks);
-            Debug.Log($"[DensityPlay] {path}: {initial} at rest, speed now {sim.Metrics.AverageSpeedKmh:F2} km/h, {brain.Telemetry.TotalSteps} decisions, errors=0");
+            Debug.Log($"[DensityPlay] {path}: target={count}, active={sim.ActiveVehicleCount}, speed={sim.Metrics.AverageSpeedKmh:F2} km/h, lanes={sim.Engine.Graph.Lanes.Length}");
+
+            var previous = SceneManager.GetActiveScene();
+            try
+            {
+                Assert.IsTrue(SceneManager.SetActiveScene(_loaded));
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem($"TrafficFramework/Nguyen Trai/Fleet/{next}"));
+                Assert.AreEqual(next, sim.VehicleCount);
+                Assert.Greater(sim.Metrics.ActiveVehicles, 0);
+            }
+            finally { SceneManager.SetActiveScene(previous); }
         }
     }
 }

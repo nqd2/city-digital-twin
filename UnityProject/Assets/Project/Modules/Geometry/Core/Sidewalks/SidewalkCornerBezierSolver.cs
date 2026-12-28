@@ -25,6 +25,8 @@ namespace Project.Geometry.Core.Sidewalks
             var candidates = new List<EndpointPair>();
             int count = endpoints.Count;
 
+            var sharedJunctions = BuildSharedJunctionMap(data);
+
             var grid = new Dictionary<long, List<int>>();
             long PackKey(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
 
@@ -86,9 +88,21 @@ namespace Project.Geometry.Core.Sidewalks
                                     out Vector3 p0, out Vector3 p1, out Vector3 p2, out Vector3 p3, out float h0, out float h1))
                                 continue;
 
-                            bool isWidthStep = turnDot > 0.82f && dist < 9.5f;
+                            bool sameSegment = eA.SegmentId == eB.SegmentId;
+                            bool sharesJunction = sameSegment || SegmentsShareJunction(sharedJunctions, eA.SegmentId, eB.SegmentId);
+                            bool isWidthStep = turnDot > 0.82f && dist < 9.5f && sharesJunction;
                             long exclA = isWidthStep ? eA.SegmentId : -1L;
                             long exclB = isWidthStep ? eB.SegmentId : -1L;
+
+                            // Never bridge sidewalks collinearly across an unlinked bare-ground gap
+                            // between two disjoint OSM ways (e.g., dead-end gap between way endpoints).
+                            if (!sharesJunction && turnDot > 0.75f && dist > 1.0f)
+                            {
+                                Vector2 mid2 = new Vector2((p0.x + p3.x) * 0.5f, (p0.z + p3.z) * 0.5f);
+                                if (!SidewalkLayoutSolver.IsPointOnVehicularRef(mid2, -1L, vehicularRoads, 1.5f))
+                                    continue;
+                            }
+
                             if (CornerBezierHitsRoadOrWater(p0, p1, p2, p3, dist, data, vehicularRoads, exclA, exclB))
                                 continue;
 
@@ -242,6 +256,38 @@ namespace Project.Geometry.Core.Sidewalks
             arcLen += Vector3.Distance(prev, p3);
             if (chord > 0.25f && arcLen > chord * 2.1f) return true;
             return false;
+        }
+
+        private static Dictionary<long, HashSet<long>> BuildSharedJunctionMap(RoadNetworkData data)
+        {
+            var map = new Dictionary<long, HashSet<long>>();
+            if (data?.Junctions == null) return map;
+
+            for (int j = 0; j < data.Junctions.Count; j++)
+            {
+                var junc = data.Junctions[j];
+                if (junc?.ConnectedSegmentIds == null || junc.ConnectedSegmentIds.Count < 2) continue;
+                var segs = junc.ConnectedSegmentIds;
+                for (int a = 0; a < segs.Count; a++)
+                {
+                    long segA = segs[a];
+                    if (!map.TryGetValue(segA, out var set))
+                    {
+                        set = new HashSet<long>();
+                        map[segA] = set;
+                    }
+                    for (int b = 0; b < segs.Count; b++)
+                    {
+                        if (a != b) set.Add(segs[b]);
+                    }
+                }
+            }
+            return map;
+        }
+
+        private static bool SegmentsShareJunction(Dictionary<long, HashSet<long>> sharedMap, long segA, long segB)
+        {
+            return sharedMap != null && sharedMap.TryGetValue(segA, out var neighbors) && neighbors.Contains(segB);
         }
     }
 }

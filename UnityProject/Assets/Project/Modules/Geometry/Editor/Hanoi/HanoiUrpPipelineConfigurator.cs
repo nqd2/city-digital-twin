@@ -8,7 +8,7 @@ using UnityEngine.Rendering.Universal;
 namespace Project.Geometry.Editor.Hanoi
 {
     /// <summary>
-    /// Configures URP 14 soft realistic rendering pipeline (4096px 4-cascade soft shadows,
+    /// Configures URP 14 soft realistic rendering pipeline (2048px 2-cascade soft shadows,
     /// PostProcessData wiring, SSAO renderer feature, HDR ACES) in the Unity Editor.
     /// </summary>
     public static class HanoiUrpPipelineConfigurator
@@ -86,24 +86,18 @@ namespace Project.Geometry.Editor.Hanoi
                 changed |= SetBoolProp(so, "m_SupportsHDR", true);
                 changed |= SetBoolProp(so, "m_MainLightShadowsSupported", true);
                 changed |= SetBoolProp(so, "m_SoftShadowsSupported", true);
-                changed |= SetIntProp(so, "m_SoftShadowQuality", 2);
-                changed |= SetIntProp(so, "m_MainLightShadowmapResolution", 4096);
-                changed |= SetIntProp(so, "m_ShadowCascadeCount", 4);
+                changed |= SetIntProp(so, "m_SoftShadowQuality", 1);
+                changed |= SetIntProp(so, "m_MainLightShadowmapResolution", 2048);
+                changed |= SetIntProp(so, "m_ShadowCascadeCount", 2);
                 changed |= SetFloatProp(so, "m_ShadowDistance", HanoiLightingConfig.ShadowDistance);
                 changed |= SetFloatProp(so, "m_CascadeBorder", 0.25f);
                 changed |= SetFloatProp(so, "m_ShadowDepthBias", 1.0f);
                 changed |= SetFloatProp(so, "m_ShadowNormalBias", 1.2f);
-                changed |= SetIntProp(so, "m_MSAA", 4);
+                changed |= SetIntProp(so, "m_MSAA", 1);
                 changed |= SetIntProp(so, "m_ColorGradingMode", (int)ColorGradingMode.HighDynamicRange);
                 changed |= SetIntProp(so, "m_ColorGradingLutSize", 32);
 
-                var c4Prop = so.FindProperty("m_Cascade4Split");
-                Vector3 targetSplits = new Vector3(14f, 45f, 120f) / HanoiLightingConfig.ShadowDistance;
-                if (c4Prop != null && (c4Prop.vector3Value - targetSplits).sqrMagnitude > 1e-5f)
-                {
-                    c4Prop.vector3Value = targetSplits;
-                    changed = true;
-                }
+                changed |= SetFloatProp(so, "m_Cascade2Split", 0.28f);
 
                 if (changed)
                 {

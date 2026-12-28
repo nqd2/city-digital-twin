@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Unity;
 using Project.Geometry.Unity.Materials;
@@ -23,9 +24,12 @@ namespace Project.WorldStreaming.Geometry
         private readonly ChunkMaterialProviders _providers;
         private readonly BuildingSceneBuilder _buildingBuilder;
         private readonly bool _generateColliders;
+        private readonly bool _showTechnicalOverlay;
 
         private GeometryResourceOwner _owner;
         private ChunkGeometryInstance _instance;
+        private StreetLotBuildCursor _lotBuildCursor;
+        private StreetDressingBuildCursor _dressingCursor;
         private Transform _roadsParent;
         private Transform _junctionsParent;
         private Transform _envParent;
@@ -45,6 +49,9 @@ namespace Project.WorldStreaming.Geometry
         private Material _waterMat;
         private Material _landMat;
         private Material _lod1BuildingMat;
+        private Material _technicalOverlayMat;
+        private readonly Dictionary<FeatureVisualCategory, Material> _featureMatCache =
+            new Dictionary<FeatureVisualCategory, Material>();
 
         public ChunkBuildArtifact Artifact => _artifact;
         public bool IsCompleted => _completed;
@@ -55,13 +62,15 @@ namespace Project.WorldStreaming.Geometry
             Transform parent,
             ChunkMaterialProviders providers = null,
             BuildingSceneBuilder sharedBuildingBuilder = null,
-            bool generateColliders = false)
+            bool generateColliders = false,
+            bool? showTechnicalOverlay = null)
         {
             _artifact = artifact ?? throw new ArgumentNullException(nameof(artifact));
             _parent = parent;
             _providers = providers ?? new ChunkMaterialProviders();
             _buildingBuilder = sharedBuildingBuilder;
             _generateColliders = generateColliders;
+            _showTechnicalOverlay = showTechnicalOverlay ?? _providers.ShowTechnicalOverlay;
         }
 
         /// <summary>
@@ -100,6 +109,10 @@ namespace Project.WorldStreaming.Geometry
         {
             if (_cancelledOrDisposed) return;
             _cancelledOrDisposed = true;
+            _lotBuildCursor?.Dispose();
+            _lotBuildCursor = null;
+            _dressingCursor?.Dispose();
+            _dressingCursor = null;
             if (!_completed)
             {
                 _instance?.Dispose();
@@ -142,6 +155,7 @@ namespace Project.WorldStreaming.Geometry
                             "Buildings_LOD1", _instance.Root.transform, bp.Lod1BuildingProxy,
                             GetLod1BuildingMaterial(), addCollider: false, castShadows: true, receiveShadows: true, owner: _owner);
                     }
+                    UploadFeatures(bp, _instance.Root.transform);
                     _completed = true;
                     return true;
 
@@ -239,7 +253,7 @@ namespace Project.WorldStreaming.Geometry
                     {
                         UnityMeshFactory.CreateMeshObject(
                             "GroundPlane", _envParent, bp.GroundPlane,
-                            GetGroundMaterial(), addCollider: false, castShadows: false, receiveShadows: true, owner: _owner);
+                            GetGroundMaterial(), addCollider: _generateColliders, castShadows: false, receiveShadows: true, owner: _owner);
                     }
                     UploadWater(bp, _envParent);
                     foreach (var kv in bp.LandAreas)
@@ -264,7 +278,10 @@ namespace Project.WorldStreaming.Geometry
                         try
                         {
                             bBuilder.GenerateColliders = _generateColliders;
-                            bBuilder.RoadSegments = owned.Segments;
+                            var haloContext = _artifact.Payload.BuildHaloContextNetwork();
+                            bBuilder.RoadSegments = haloContext != null && haloContext.Segments != null && haloContext.Segments.Count > 0
+                                ? haloContext.Segments
+                                : owned.Segments;
                             IBuildingGeometryInstance bInst = bBuilder.BuildInstance(
                                 owned.Buildings, _instance.Root.transform, _providers.IsPersistentAsset);
                             if (bInst != null)
@@ -277,6 +294,79 @@ namespace Project.WorldStreaming.Geometry
                             if (ownsTempBuilder) bBuilder.Dispose();
                         }
                     }
+
+                    // Prepare frame-sliced Hanoi roadside & interior-block tube-house infill owned strictly by chunk bounds
+                    if (_providers.BuildingPrefabs != null && _providers.BuildingVariants != null &&
+                        owned.Segments != null && owned.Segments.Count > 0)
+                    {
+                        var cb = _artifact.Payload.Bounds;
+                        var lotBuilder = new StreetLotSceneBuilder(_providers.BuildingVariants, _providers.BuildingPrefabs)
+                        {
+                            EnableServiceAlleyInfill = true,
+                            EnableInteriorBlockInfill = true,
+                            GenerateColliders = _generateColliders
+                        };
+                        RoadNetworkData lotContext = _providers.LotPlanningContext ?? _artifact.Payload.BuildHaloContextNetwork() ?? owned;
+                        _lotBuildCursor = lotBuilder.BeginIncrementalBuild(
+                            lotContext,
+                            baseElevationY: 0f,
+                            hasSidewalks: true,
+                            parent: _instance.Root.transform,
+                            isPersistentAsset: _providers.IsPersistentAsset,
+                            acceptFacadePos: p => p.x >= cb.MinX && p.x < cb.MaxX && p.z >= cb.MinZ && p.z < cb.MaxZ);
+                    }
+                    _stage = 5;
+                    return false;
+
+                case 5:
+                    if (_lotBuildCursor != null)
+                    {
+                        if (!_lotBuildCursor.Step(maxPrefabsPerStep: 4))
+                        {
+                            return false;
+                        }
+                        IBuildingGeometryInstance lotInst = _lotBuildCursor.Finish();
+                        _lotBuildCursor = null;
+                        if (lotInst != null)
+                        {
+                            _instance.AddChildInstance(lotInst);
+                        }
+                    }
+
+                    if (_providers.StreetDressing != null && bp.StreetDressing != null &&
+                        (bp.StreetDressing.Items.Count > 0 || (bp.StreetDressing.Powerlines != null && !bp.StreetDressing.Powerlines.IsEmpty)))
+                    {
+                        _dressingCursor = new StreetDressingBuildCursor(
+                            bp.StreetDressing,
+                            _providers.StreetDressing,
+                            _instance.Root.transform,
+                            _providers.IsPersistentAsset,
+                            generateColliders: _generateColliders);
+                        _stage = 6;
+                        return false;
+                    }
+
+                    UploadFeatures(bp, _instance.Root.transform);
+                    UploadTechnicalOverlay(bp, _instance.Root.transform);
+                    _completed = true;
+                    return true;
+
+                case 6:
+                    if (_dressingCursor != null)
+                    {
+                        if (!_dressingCursor.Step(maxPropsPerStep: 6))
+                        {
+                            return false;
+                        }
+                        IEnvironmentGeometryInstance dressInst = _dressingCursor.Finish();
+                        _dressingCursor = null;
+                        if (dressInst != null)
+                        {
+                            _instance.AddChildInstance(dressInst);
+                        }
+                    }
+                    UploadFeatures(bp, _instance.Root.transform);
+                    UploadTechnicalOverlay(bp, _instance.Root.transform);
                     _completed = true;
                     return true;
 
@@ -303,6 +393,63 @@ namespace Project.WorldStreaming.Geometry
             return go.transform;
         }
 
+        private void UploadFeatures(ChunkBlueprintSet bp, Transform root)
+        {
+            if (_providers.Features == null && !_providers.ShowTechnicalOverlay) return;
+            if (bp.FeatureMeshes == null || bp.FeatureMeshes.Count == 0) return;
+
+            Transform featuresFolder = null;
+            foreach (var kv in bp.FeatureMeshes)
+            {
+                if (kv.Value == null || kv.Value.IsEmpty) continue;
+                if (featuresFolder == null)
+                {
+                    featuresFolder = CreateSubFolder("Features", root);
+                }
+                UnityMeshFactory.CreateMeshObject(
+                    $"Feature_{kv.Key}", featuresFolder, kv.Value,
+                    GetFeatureMaterial(kv.Key), addCollider: false, castShadows: true, receiveShadows: true, owner: _owner);
+            }
+        }
+
+        private void UploadTechnicalOverlay(ChunkBlueprintSet bp, Transform root)
+        {
+            if (bp.TechnicalOverlayMesh == null || bp.TechnicalOverlayMesh.IsEmpty) return;
+
+            Transform techFolder = CreateSubFolder("TechnicalLayer", root);
+            GameObject overlayGo = UnityMeshFactory.CreateMeshObject(
+                "TechnicalOverlay", techFolder, bp.TechnicalOverlayMesh,
+                GetTechnicalOverlayMaterial(), addCollider: false, castShadows: false, receiveShadows: false, owner: _owner);
+            if (overlayGo != null)
+            {
+                techFolder.gameObject.SetActive(_showTechnicalOverlay);
+            }
+        }
+
+        private Material GetFeatureMaterial(FeatureVisualCategory category)
+        {
+            Material provided = _providers.Features?.GetFeatureMaterial(category);
+            if (provided != null)
+            {
+                _owner.RegisterSharedMaterialIfUntracked(provided);
+                return provided;
+            }
+            if (!_featureMatCache.TryGetValue(category, out Material cached) || cached == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit")
+                                ?? Shader.Find("Standard")
+                                ?? Shader.Find("Diffuse");
+                cached = new Material(shader) { name = $"Streaming_Feature_{category}", color = new Color(0.62f, 0.62f, 0.62f) };
+                _owner.RegisterOwnedMaterial(cached);
+                _featureMatCache[category] = cached;
+            }
+            return cached;
+        }
+
+        private Material GetTechnicalOverlayMaterial() =>
+            GetOrFallback(ref _technicalOverlayMat, _providers.Features?.GetTechnicalOverlayMaterial(),
+                "Streaming_TechnicalOverlay", new Color(0.95f, 0.25f, 0.85f));
+
         private void UploadWater(ChunkBlueprintSet bp, Transform parent)
         {
             Material waterMat = GetWaterMaterial();
@@ -325,7 +472,8 @@ namespace Project.WorldStreaming.Geometry
             return new BuildingSceneBuilder(
                 _providers.Buildings,
                 _providers.BuildingVariants,
-                _providers.BuildingVariantMeshes);
+                _providers.BuildingVariantMeshes,
+                prefabProvider: _providers.BuildingPrefabs);
         }
 
         private Material GetAsphaltMaterial() =>

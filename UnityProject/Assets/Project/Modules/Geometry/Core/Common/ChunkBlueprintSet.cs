@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Project.Geometry.Core.Environment;
 using Project.RoadNetwork;
 
 namespace Project.Geometry.Core.Common
@@ -29,7 +30,11 @@ namespace Project.Geometry.Core.Common
         public MeshBlueprint WaterRivers;
         public MeshBlueprint WaterEmbankments;
         public readonly Dictionary<LandAreaKind, MeshBlueprint> LandAreas = new Dictionary<LandAreaKind, MeshBlueprint>();
+        public readonly Dictionary<FeatureVisualCategory, MeshBlueprint> FeatureMeshes = new Dictionary<FeatureVisualCategory, MeshBlueprint>();
+        public MeshBlueprint TechnicalOverlayMesh;
+        public readonly List<FeatureTraceEntry> FeatureTraces = new List<FeatureTraceEntry>();
         public MeshBlueprint GroundPlane;
+        public StreetDressingPlan StreetDressing;
 
         public int TotalVertexCount { get; private set; }
         public int TotalTriangleCount { get; private set; }
@@ -64,7 +69,10 @@ namespace Project.Geometry.Core.Common
             Accum(WaterRivers);
             Accum(WaterEmbankments);
             foreach (var kv in LandAreas) Accum(kv.Value);
+            foreach (var kv in FeatureMeshes) Accum(kv.Value);
+            Accum(TechnicalOverlayMesh);
             Accum(GroundPlane);
+            if (StreetDressing != null) Accum(StreetDressing.Powerlines);
 
             TotalVertexCount = verts;
             TotalTriangleCount = tris;

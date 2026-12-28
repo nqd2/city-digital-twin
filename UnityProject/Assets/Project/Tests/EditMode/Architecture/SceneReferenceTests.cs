@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Project.Diagnostics.Editor;
+using Project.TrafficAI.BrainAdapter;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -54,25 +56,48 @@ namespace Project.Tests.EditMode.Architecture
         {
             "Assets/Project/Scenes/TrafficSimulationDemo.unity",
             "Assets/NgaTuSo500.unity",
-            "Assets/Project/Scenes/TrafficBrainDemo.unity",
-            "Assets/Project/Scenes/NguyenTrai_200.unity"
+            "Assets/Project/Scenes/NguyenTrai.unity",
+            TrafficBrainDemoSetup.BrainDemoScenePath,
+            TrafficBrainDemoSetup.BoulevardBrainDemoScenePath
         };
 
         internal static void AuditedScenes_HaveZeroMissingScripts()
         {
             var missingScriptErrors = new List<string>();
+            var generated = new List<string>();
+            var buildScenes = EditorBuildSettings.scenes.Select(s => s.path).ToArray();
 
             try
             {
                 foreach (string scenePath in AuditedScenes)
                 {
                     string fullPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", scenePath));
+                    bool boulevard = scenePath == TrafficBrainDemoSetup.BoulevardBrainDemoScenePath;
+                    bool demo = boulevard || scenePath == TrafficBrainDemoSetup.BrainDemoScenePath;
+                    if (demo && !File.Exists(fullPath))
+                    {
+                        Assert.IsFalse(File.Exists(fullPath + ".meta"), $"Orphan demo metadata: {scenePath}");
+                        generated.Add(scenePath);
+                        if (boulevard) TrafficBrainDemoSetup.BuildBoulevardBrainDemoSceneBatchmode();
+                        else TrafficBrainDemoSetup.BuildBrainDemoSceneBatchmode();
+                        CollectionAssert.AreEqual(buildScenes, EditorBuildSettings.scenes.Select(s => s.path));
+                    }
                     Assert.IsTrue(File.Exists(fullPath), $"Required scene does not exist: {scenePath}");
 
                     Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
                     Assert.IsTrue(scene.IsValid() && scene.isLoaded, $"Failed to open scene: {scenePath}");
 
                     GameObject[] roots = scene.GetRootGameObjects();
+                    if (demo)
+                    {
+                        var brain = roots.SelectMany(root => root.GetComponentsInChildren<TrafficBrainHost>()).Single();
+                        var manager = brain.SimulationManager;
+                        Assert.IsNotNull(manager, scenePath);
+                        Assert.AreEqual(boulevard ? 3000 : 120, manager.VehicleCount, scenePath);
+                        Assert.AreEqual(1f / 30f, manager.FixedStepSec, 1e-7f, scenePath);
+                        Assert.AreEqual(boulevard, manager.Config.StrictBoundaryToBoundaryFlow, scenePath);
+                        Assert.AreEqual(boulevard, manager.Config.RandomizeInitialFleet, scenePath);
+                    }
                     foreach (GameObject root in roots)
                     {
                         Transform[] transforms = root.GetComponentsInChildren<Transform>(includeInactive: true);
@@ -93,6 +118,8 @@ namespace Project.Tests.EditMode.Architecture
             finally
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                foreach (string path in generated)
+                    if (File.Exists(path)) Assert.IsTrue(AssetDatabase.DeleteAsset(path), path);
             }
 
             Assert.IsEmpty(
@@ -108,7 +135,7 @@ namespace Project.Tests.EditMode.Architecture
             Assert.IsTrue(Directory.Exists(prefabsDiskDir), $"Required Hanoi prefabs directory not found: {prefabsAssetDir}");
 
             string[] prefabFiles = Directory.GetFiles(prefabsDiskDir, "*.prefab", SearchOption.AllDirectories);
-            Assert.GreaterOrEqual(prefabFiles.Length, 83, $"Expected all 83 Hanoi building prefabs under {prefabsAssetDir}.");
+            Assert.GreaterOrEqual(prefabFiles.Length, 30, $"Expected all 30 Hanoi building prefabs under {prefabsAssetDir}.");
 
             var missing = new List<string>();
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));

@@ -155,10 +155,10 @@ def check_gitignore_and_assets(errors):
         errors.append('UnityProject/Assets/Project/Hanoi/Library/library.json: missing tracked asset manifest')
     models = list((hanoi_lib / 'Models').glob('*.fbx')) if (hanoi_lib / 'Models').is_dir() else []
     prefabs = list((hanoi_lib / 'Prefabs').glob('*.prefab')) if (hanoi_lib / 'Prefabs').is_dir() else []
-    if len(models) < 83:
-        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Models: expected >= 83 .fbx models, found {len(models)}')
-    if len(prefabs) < 83:
-        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Prefabs: expected >= 83 .prefab assets, found {len(prefabs)}')
+    if len(models) < 30:
+        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Models: expected >= 30 .fbx models, found {len(models)}')
+    if len(prefabs) < 30:
+        errors.append(f'UnityProject/Assets/Project/Hanoi/Library/Prefabs: expected >= 30 .prefab assets, found {len(prefabs)}')
     for prefab in prefabs:
         if not prefab.with_suffix('.prefab.meta').is_file():
             errors.append(f'{prefab.relative_to(ROOT)}: missing .prefab.meta')

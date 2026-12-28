@@ -23,7 +23,7 @@ namespace Project.Diagnostics.Editor
         internal int HudInterval => Fps / 5;
 
         private BrainVideoPresetConfig(int targetVehicles, string outputFolder, int warmupTicks, float decisionIntervalSec,
-            string scenePath = TrafficBrainVideoRecorder.BrainDemoScenePath, bool boulevardFocus = false, float focusRadiusMeters = 220f,
+            string scenePath = TrafficBrainDemoSetup.BrainDemoScenePath, bool boulevardFocus = false, float focusRadiusMeters = 220f,
             bool strictBoundaryFlow = false, uint? randomSeedOverride = null, bool useMedianShot = false, bool fullHd60 = false)
         {
             TargetVehicles = targetVehicles;

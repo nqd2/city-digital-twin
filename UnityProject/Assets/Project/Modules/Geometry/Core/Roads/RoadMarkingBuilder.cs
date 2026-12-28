@@ -18,10 +18,17 @@ namespace Project.Geometry.Core.Roads
             MeshBlueprint yellowBuilder,
             MeshBlueprint whiteBuilder,
             MeshBlueprint edgeBuilder,
-            RoadWidthTaperSolver taperSolver = null)
+            RoadWidthTaperSolver taperSolver = null,
+            bool trimStart = true,
+            bool trimEnd = true,
+            float dashPhaseOffset = 0f,
+            bool highVisibilityWidths = false,
+            float extraStartTrim = 0f,
+            float extraEndTrim = 0f)
         {
             if (sampledPoints == null || sampledPoints.Count < 2) return;
-            if (segment.RoadClass == RoadClass.Pedestrian ||
+            if (segment.IsNarrowAlley ||
+                segment.RoadClass == RoadClass.Pedestrian ||
                 segment.RoadClass == RoadClass.Footway ||
                 segment.RoadClass == RoadClass.Cycleway ||
                 segment.RoadClass == RoadClass.Track ||
@@ -30,7 +37,12 @@ namespace Project.Geometry.Core.Roads
                 return;
             }
 
-            float y = layerElevation + 0.025f;
+            float y = layerElevation + (highVisibilityWidths ? 0.035f : 0.025f);
+            float doubleYellowOff = highVisibilityWidths ? 0.12f : 0.11f;
+            float doubleYellowW = highVisibilityWidths ? 0.12f : 0.10f;
+            float singleYellowW = highVisibilityWidths ? 0.20f : 0.14f;
+            float whiteDashW = highVisibilityWidths ? 0.14f : 0.12f;
+            float edgeLineW = highVisibilityWidths ? 0.15f : 0.12f;
             float totalWidth = segment.TotalWidth > 0f ? segment.TotalWidth : 7.0f;
             float halfWidth = totalWidth * 0.5f;
             RoadWidthTaperSolver.GetBaseOffsets(segment, out float baseLeftOff, out float baseRightOff);
@@ -41,8 +53,8 @@ namespace Project.Geometry.Core.Roads
                 totalLen += Vector3.Distance(sampledPoints[i - 1], sampledPoints[i]);
 
             float endTrim = totalLen > 6.0f ? 1.2f : 0f;
-            float minDist = endTrim;
-            float maxDist = totalLen - endTrim;
+            float minDist = Mathf.Max(trimStart ? endTrim : 0f, extraStartTrim);
+            float maxDist = totalLen - Mathf.Max(trimEnd ? endTrim : 0f, extraEndTrim);
             if (maxDist <= minDist + 0.5f) return;
 
             if (segment.Oneway == OnewayType.TwoWay)
@@ -51,12 +63,12 @@ namespace Project.Geometry.Core.Roads
                 {
                     if (segment.TotalLaneCount >= 4)
                     {
-                        EmitRibbonLine(yellowBuilder, sampledPoints, y, -0.11f, 0.10f, minDist, maxDist, dashed: false);
-                        EmitRibbonLine(yellowBuilder, sampledPoints, y, +0.11f, 0.10f, minDist, maxDist, dashed: false);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, -doubleYellowOff, doubleYellowW, minDist, maxDist, dashed: false, phaseOffset: dashPhaseOffset);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, +doubleYellowOff, doubleYellowW, minDist, maxDist, dashed: false, phaseOffset: dashPhaseOffset);
                     }
                     else
                     {
-                        EmitRibbonLine(yellowBuilder, sampledPoints, y, 0.0f, 0.14f, minDist, maxDist, dashed: false);
+                        EmitRibbonLine(yellowBuilder, sampledPoints, y, 0.0f, singleYellowW, minDist, maxDist, dashed: false, phaseOffset: dashPhaseOffset);
                     }
 
                     float fwdWidth = segment.ForwardWidth > 0f ? segment.ForwardWidth : halfWidth;
@@ -64,8 +76,9 @@ namespace Project.Geometry.Core.Roads
                     for (int k = 1; k < segment.ForwardLaneCount; k++)
                     {
                         float frac = k / (float)segment.ForwardLaneCount;
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, 0.12f, minDist, maxDist, dashed: true,
-                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +frac, edgeInset: 0f);
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, +k * fwdLaneW, whiteDashW, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +frac, edgeInset: 0f,
+                            phaseOffset: dashPhaseOffset, anchorAtMinDist: dashPhaseOffset == 0f && !highVisibilityWidths);
                     }
 
                     float bwdWidth = segment.BackwardWidth > 0f ? segment.BackwardWidth : halfWidth;
@@ -73,8 +86,9 @@ namespace Project.Geometry.Core.Roads
                     for (int k = 1; k < segment.BackwardLaneCount; k++)
                     {
                         float frac = k / (float)segment.BackwardLaneCount;
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, 0.12f, minDist, maxDist, dashed: true,
-                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -frac, edgeInset: 0f);
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, -k * bwdLaneW, whiteDashW, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -frac, edgeInset: 0f,
+                            phaseOffset: dashPhaseOffset, anchorAtMinDist: dashPhaseOffset == 0f && !highVisibilityWidths);
                     }
                 }
             }
@@ -90,8 +104,9 @@ namespace Project.Geometry.Core.Roads
                     {
                         float offset = -halfWidth + k * laneW;
                         float normFrac = -1f + 2f * (k / (float)laneCount);
-                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, 0.12f, minDist, maxDist, dashed: true,
-                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, normFrac, edgeInset: 0f);
+                        EmitRibbonLine(whiteBuilder, sampledPoints, y, offset, whiteDashW, minDist, maxDist, dashed: true,
+                            useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, normFrac, edgeInset: 0f,
+                            phaseOffset: dashPhaseOffset, anchorAtMinDist: dashPhaseOffset == 0f && !highVisibilityWidths);
                     }
                 }
             }
@@ -100,10 +115,10 @@ namespace Project.Geometry.Core.Roads
             {
                 float posEdge = (segment.Oneway == OnewayType.TwoWay && segment.ForwardWidth > 0f) ? segment.ForwardWidth : halfWidth;
                 float negEdge = (segment.Oneway == OnewayType.TwoWay && segment.BackwardWidth > 0f) ? segment.BackwardWidth : halfWidth;
-                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, 0.12f, minDist, maxDist, dashed: false,
-                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +1f, edgeInset: 0.15f);
-                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, 0.12f, minDist, maxDist, dashed: false,
-                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -1f, edgeInset: 0.15f);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, +posEdge - 0.15f, edgeLineW, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, +1f, edgeInset: 0.15f, phaseOffset: dashPhaseOffset);
+                EmitRibbonLine(edgeBuilder, sampledPoints, y, -negEdge + 0.15f, edgeLineW, minDist, maxDist, dashed: false,
+                    useTaper ? taperSolver : null, segment.SegmentId, baseLeftOff, baseRightOff, totalLen, -1f, edgeInset: 0.15f, phaseOffset: dashPhaseOffset);
             }
         }
 
@@ -140,7 +155,9 @@ namespace Project.Geometry.Core.Roads
             float baseRightOff = 0f,
             float totalLen = 0f,
             float normalizedSideFrac = 0f,
-            float edgeInset = 0f)
+            float edgeInset = 0f,
+            float phaseOffset = 0f,
+            bool anchorAtMinDist = false)
         {
             const float dashLen = 3.0f;
             const float gapLen = 4.0f;
@@ -186,6 +203,9 @@ namespace Project.Geometry.Core.Roads
                 centers[i] = pt + right * curLat;
             }
 
+            float cycleAnchor = anchorAtMinDist
+                ? minDist
+                : -Mathf.Repeat(phaseOffset, cycleLen);
             for (int i = 0; i < count - 1; i++)
             {
                 float d0 = cumDist[i];
@@ -204,11 +224,11 @@ namespace Project.Geometry.Core.Roads
                 }
                 else
                 {
-                    int firstCycle = Mathf.Max(0, Mathf.FloorToInt((clipStart - minDist) / cycleLen));
-                    int lastCycle = Mathf.FloorToInt((clipEnd - minDist) / cycleLen) + 1;
+                    int firstCycle = Mathf.FloorToInt((clipStart - cycleAnchor) / cycleLen);
+                    int lastCycle = Mathf.FloorToInt((clipEnd - cycleAnchor) / cycleLen);
                     for (int c = firstCycle; c <= lastCycle; c++)
                     {
-                        float cycleStart = minDist + c * cycleLen;
+                        float cycleStart = cycleAnchor + c * cycleLen;
                         float dashS = Mathf.Max(clipStart, cycleStart);
                         float dashE = Mathf.Min(clipEnd, cycleStart + dashLen);
                         if (dashE > dashS + 0.05f)

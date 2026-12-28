@@ -1,0 +1,93 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a5d87cd8c97be4cbfeaa7d30182c6b, type: 3}
+  m_Name: HanoiMaterialCatalog_V2
+  m_EditorClassIdentifier:
+  KitMaterial: {fileID: 2100000, guid: d0629ed089923604d842a207aaf4af8d, type: 2}
+  GlassMaterial: {fileID: 2100000, guid: 7d034cbcfa4011d45bbd547b65a5f214, type: 2}
+  AsphaltMaterial: {fileID: 2100000, guid: 637af033cde851342b36638d80f0f83f, type: 2}
+  SidewalkMaterial: {fileID: 2100000, guid: e7fdf7ddaf715154198897365fa08184, type: 2}
+  KerbMaterial: {fileID: 2100000, guid: e426c4505b16122418e0bc4c57f6c831, type: 2}
+  WaterLakeMaterial: {fileID: 0}
+  WaterRiverMaterial: {fileID: 0}
+  GrassMaterial: {fileID: 2100000, guid: 42906becba7d4014e9913271f5963f0f, type: 2}
+  ParkMaterial: {fileID: 2100000, guid: 7a65aafa516f41f419f2d6a23e51f76f, type: 2}
+  FlowerbedMaterial: {fileID: 0}
+  PlazaMaterial: {fileID: 2100000, guid: 8fee39a776281d348979ca8af2783411, type: 2}
+  ParkingMaterial: {fileID: 2100000, guid: 43b5516610192f943ad0d5ff7582973a, type: 2}
+  GroundPlaneMaterial: {fileID: 2100000, guid: 9f722d36f2e27804395b7c85ae77a42a, type: 2}
+  ShoreKerbMaterial: {fileID: 0}
+  TreeBarkMaterial: {fileID: 0}
+  TreeFoliageMaterial: {fileID: 0}
+  BuildingLibrary:
+  - {fileID: 3122576514332398039, guid: 6b575d34c2e6a274fa11903f72ad61fe, type: 3}
+  - {fileID: 8159008224300117924, guid: 357c2aac5cb6927499b4d1a4345ec1df, type: 3}
+  - {fileID: 1205542571015668931, guid: 9ae28c6ce15f3b14f91e921e8c248b4b, type: 3}
+  - {fileID: 4516857726960913866, guid: 4328ed913800a7d478eb386c09bb22aa, type: 3}
+  - {fileID: 8320995628933831570, guid: c978a0962efc4ec4eb56b2c4de37e637, type: 3}
+  - {fileID: 8166969650965749018, guid: 4c6212d7fcf7a764b843cd994adaf5f5, type: 3}
+  - {fileID: 1320337247936003849, guid: babdb35ab6721be4b8fcb7480a519d15, type: 3}
+  - {fileID: 1343418672706913073, guid: c6567ad7f9b4f1740a36d28f3f2707b6, type: 3}
+  - {fileID: 1304213630488267036, guid: 16adfd858db6637408d9ec4a45b4b53c, type: 3}
+  - {fileID: 2810401513838365548, guid: 62704ea434f8e5b45a499e17ae4802e3, type: 3}
+  - {fileID: 5317798906593102272, guid: dff54feff0d0a6a439f68cfa9bbcf8fe, type: 3}
+  - {fileID: 8389594869211658495, guid: 4754bdede0735b14a83df0e3d82ffcb1, type: 3}
+  - {fileID: 7084571966345791133, guid: dc71d1c604c238345af293d2a0da0100, type: 3}
+  - {fileID: 8271477218268951475, guid: 1c73e86173f929e4eaa85384b806c6a3, type: 3}
+  - {fileID: 5206719058798516264, guid: a778aad8f110f594993403562d331d6a, type: 3}
+  - {fileID: 8171234445160324070, guid: c15d197a278aafc4eb1f441008f2c50f, type: 3}
+  - {fileID: 6602091700922715972, guid: 5a08ab5a38dd9624f94aea8b6ed2d1e8, type: 3}
+  - {fileID: 1514455627986328629, guid: d7266166cbe1ce3448b3c6382cf528ea, type: 3}
+  - {fileID: 2606168301851574679, guid: 3a8a857ce5182ec4788cfe274fce20b3, type: 3}
+  - {fileID: 288457417538517393, guid: 2f650f8bae732e04ca6a053a82d1e45a, type: 3}
+  - {fileID: 6821167545807066309, guid: 752d082185998114ba5195b94518fc97, type: 3}
+  - {fileID: 532480279793404660, guid: 60745611c782f7a409a4dc8a35a6bb1c, type: 3}
+  - {fileID: 6576294511130083495, guid: c1e9f17691cb4094fb17e8ed3ee4fccc, type: 3}
+  - {fileID: 2326965675101665494, guid: 7a630a2385eb71642bc245d7eaec5d06, type: 3}
+  - {fileID: 2869996190034973974, guid: d7907fd25c1f94f4c984d96954dd9466, type: 3}
+  - {fileID: 2729947750701706688, guid: aeacdd40438d79b43b4e7fb48e953ef4, type: 3}
+  - {fileID: 9062096623970619810, guid: c8d7b4290936ded459880e632aae9fd1, type: 3}
+  - {fileID: 4769278208625930878, guid: 22f7497bf3f353d419aaa3c48d065f90, type: 3}
+  - {fileID: 2821426411570641181, guid: 943ae18a7a07a53479ec345549555fd8, type: 3}
+  - {fileID: 7918571872943376452, guid: 331a054d1e868b04888973f2c1fd2817, type: 3}
+  TreePrefabs:
+  - {fileID: 8981312672261035887, guid: 4b2c490048d3c93418ba797a9c6fb666, type: 3}
+  - {fileID: 650146587241945345, guid: ad42ea8ad069a9141a9ead76918853bd, type: 3}
+  - {fileID: 8326338754155537275, guid: 33b8c879567c8ae4e82f656e23c3962f, type: 3}
+  - {fileID: 2944661482048004862, guid: 2f340829897fa854ba341d18054c4be2, type: 3}
+  StreetLampArterialPrefab: {fileID: 5839440939530891083, guid: 2fe941ac8427c6b48839843305add5ea, type: 3}
+  UtilityPoleAlleyPrefab: {fileID: 3938783741526116651, guid: 07374783a85ebb746bc7148d2973ffb3, type: 3}
+  PlanterBoxPrefab: {fileID: 180853317262521614, guid: fe28162eb0acd6444880017a4519c035, type: 3}
+  SidewalkClutterPrefabs:
+  - {fileID: 8143293118903379647, guid: 8ff23b94983c2f1458a887de5d6c5caa, type: 3}
+  - {fileID: 612000366582952913, guid: 3025b78312919494aa17c73806db6e8e, type: 3}
+  - {fileID: 6881598494955454242, guid: daca215965b8b244a91174a492b6fa51, type: 3}
+  - {fileID: 8195370979215672425, guid: 1bade23a62f5f21408b3d2f84fc0a026, type: 3}
+  ScooterPrefabs:
+  - {fileID: 6552296706887676341, guid: f07e09b86c72ec04fb836258afeb2961, type: 3}
+  - {fileID: 7386453677027696879, guid: d0eddd0c1d4477a4fb9a92393944186a, type: 3}
+  PowerlineMaterial: {fileID: 2100000, guid: 06d9b74ff31fdf54e920fdae21bdde46, type: 2}
+  CharacterPrefabsPS2:
+  - {fileID: 5500417240722883303, guid: f12bd96c99dd48d448410d1b3dfc44f3, type: 3}
+  - {fileID: 3869261739293574850, guid: 1178432b42d07db45a2d6626c2ae9254, type: 3}
+  - {fileID: 6566472379889755180, guid: bf147fe396d0f944cbe712383cb2c16a, type: 3}
+  - {fileID: 7475629703335504267, guid: f3fab9ca6c36ae04b842b12dd5c0d019, type: 3}
+  - {fileID: 6010417913520356733, guid: fe420dedd02b1b1458fe96c446f2ec2e, type: 3}
+  - {fileID: 6510237495862403349, guid: 0569f6e798df0df4ab3046369bc0d060, type: 3}
+  - {fileID: 97596452492117808, guid: 5f4bb8e339688b94fad9207cbaa8df80, type: 3}
+  - {fileID: 3802376417609842234, guid: aa6ae38ef91264e4f94c94b33bceffe4, type: 3}
+  TrafficPolicePrefabPS2: {fileID: 5939671271912523534, guid: 900771e92765749419bd91779345efa1, type: 3}
+  ProtagonistPrefab: {fileID: 2200193328470870440, guid: 4149b8050f903c54980c34b4f9ab82d1, type: 3}
+  MotorbikeMesh: {fileID: -1710151280397412330, guid: d52348ccc136a3f469dcb77928612851, type: 3}
+  SedanMesh: {fileID: -1740347696251770215, guid: 9210658be2ff91440b7eed771c2a1de4, type: 3}
+  TruckMesh: {fileID: -8468354728279541545, guid: ae93f85502734ec4fa4de0d2ae9619bb, type: 3}
+  BusMesh: {fileID: -472219460287631780, guid: 9c92f8bf6b537194caab77f30d4e54fa, type: 3}

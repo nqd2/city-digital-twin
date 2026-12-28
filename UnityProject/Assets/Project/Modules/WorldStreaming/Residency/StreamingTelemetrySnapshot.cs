@@ -2,6 +2,7 @@ namespace Project.WorldStreaming.Residency
 {
     /// <summary>
     /// Lightweight read-only telemetry snapshot exposed to HUD panels and diagnostics.
+    /// Separates genuine new chunk loads from in-place LOD switches.
     /// </summary>
     public readonly struct StreamingTelemetrySnapshot
     {
@@ -12,6 +13,8 @@ namespace Project.WorldStreaming.Residency
         public readonly long EstimatedResidentBytes;
         public readonly float LastFrameUploadMs;
         public readonly int TotalLoadsCompleted;
+        public readonly int TotalNewChunkLoads;
+        public readonly int TotalLodSwitches;
         public readonly int TotalEvictionsCompleted;
         public readonly int TopologyRevision;
 
@@ -26,7 +29,9 @@ namespace Project.WorldStreaming.Residency
             float lastFrameUploadMs,
             int totalLoadsCompleted,
             int totalEvictionsCompleted,
-            int topologyRevision)
+            int topologyRevision,
+            int totalNewChunkLoads = -1,
+            int totalLodSwitches = 0)
         {
             ResidentLod0Count = residentLod0Count;
             ResidentLod1Count = residentLod1Count;
@@ -35,6 +40,8 @@ namespace Project.WorldStreaming.Residency
             EstimatedResidentBytes = estimatedResidentBytes;
             LastFrameUploadMs = lastFrameUploadMs;
             TotalLoadsCompleted = totalLoadsCompleted;
+            TotalNewChunkLoads = totalNewChunkLoads >= 0 ? totalNewChunkLoads : totalLoadsCompleted;
+            TotalLodSwitches = totalLodSwitches;
             TotalEvictionsCompleted = totalEvictionsCompleted;
             TopologyRevision = topologyRevision;
         }

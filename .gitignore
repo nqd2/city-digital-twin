@@ -7,6 +7,9 @@
 /UnityProject/[Uu]ser[Ss]ettings/
 /UnityProject/[Mm]emoryCaptures/
 *.log
+__pycache__/
+*.py[cod]
+.ruff_cache/
 .vs/
 .idea/
 .vscode/
@@ -30,3 +33,11 @@ CrashReports/
 TestResults/
 *.pptx
 /UnityProject/Assets/Project/Cache/
+/UnityProject/Assets/StreamingAssets/HanoiMap/
+/UnityProject/Assets/StreamingAssets/HanoiMap.meta
+
+# Local variants built from the two canonical traffic scenes.
+/UnityProject/Assets/Project/Scenes/TrafficBrainDemo.unity
+/UnityProject/Assets/Project/Scenes/TrafficBrainDemo.unity.meta
+/UnityProject/Assets/Project/Scenes/TrafficBrainBoulevardDemo.unity
+/UnityProject/Assets/Project/Scenes/TrafficBrainBoulevardDemo.unity.meta

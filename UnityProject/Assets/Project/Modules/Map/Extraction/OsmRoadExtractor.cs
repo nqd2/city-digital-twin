@@ -13,6 +13,9 @@ namespace Project.Map.Extraction
     {
         public ulong WayId;
         public string HighwayTag = "";
+        public string ServiceTag;
+        public string MotorcarTag;
+        public string MotorcycleTag;
         public string RoadName = "";
         public string OnewayTag;
         public string JunctionTag;
@@ -92,6 +95,9 @@ namespace Project.Map.Extraction
                 }
 
                 rawWay.Tags.TryGetValue("highway", out string highwayTag);
+                rawWay.Tags.TryGetValue("service", out string serviceTag);
+                rawWay.Tags.TryGetValue("motorcar", out string motorcarTag);
+                rawWay.Tags.TryGetValue("motorcycle", out string motorcycleTag);
                 rawWay.Tags.TryGetValue("name", out string roadName);
                 rawWay.Tags.TryGetValue("oneway", out string onewayTag);
                 rawWay.Tags.TryGetValue("junction", out string junctionTag);
@@ -108,6 +114,9 @@ namespace Project.Map.Extraction
                 {
                     WayId = rawWay.Id,
                     HighwayTag = highwayTag ?? "",
+                    ServiceTag = serviceTag,
+                    MotorcarTag = motorcarTag,
+                    MotorcycleTag = motorcycleTag,
                     RoadName = roadName ?? "",
                     OnewayTag = onewayTag,
                     JunctionTag = junctionTag,

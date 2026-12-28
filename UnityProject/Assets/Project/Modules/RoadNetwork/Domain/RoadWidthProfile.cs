@@ -23,6 +23,8 @@ namespace Project.RoadNetwork
     {
         public const string ProfileIdStrict = "Default";
         public const string ProfileIdVietnamRealistic = "VN_Realistic";
+        internal const float SharedAlleyWidthMeters = 2.8f;
+        private const float MotorbikeAlleyWidthMeters = 2.0f;
 
         public static RoadWidthCalibrationMode ResolveMode(string profileId)
         {
@@ -82,7 +84,8 @@ namespace Project.RoadNetwork
             int totalLanes,
             bool hasExplicitLanes,
             RoadWidthCalibrationMode mode,
-            float widthScaleMultiplier = 1.0f)
+            float widthScaleMultiplier = 1.0f,
+            ServiceAlleyKind alleyKind = ServiceAlleyKind.None)
         {
             float clampedScale = Mathf.Clamp(widthScaleMultiplier, 0.7f, 1.8f);
 
@@ -125,10 +128,14 @@ namespace Project.RoadNetwork
                 case RoadClass.Residential:
                     minFloor = isTwoWay ? 8.0f : 5.2f;
                     break;
+                // Estimates for the entire shared surface, not a width per travel direction.
+                case RoadClass.Service when alleyKind == ServiceAlleyKind.MotorbikeOnly:
+                    return MotorbikeAlleyWidthMeters * clampedScale;
+                case RoadClass.Service when alleyKind == ServiceAlleyKind.Shared:
+                    return SharedAlleyWidthMeters * clampedScale;
                 case RoadClass.LivingStreet:
                 case RoadClass.Service:
-                    // Service alleys in Hanoi/urban areas: 4.0m (one-way) to 4.6m (two-way)
-                    // Avoid bloating 2-lane inferred service alleys above realistic alley width
+                    // Ordinary service roads and living streets keep the urban defaults.
                     if (!hasExplicitLanes)
                     {
                         float alleyW = isTwoWay ? 4.6f : 4.0f;

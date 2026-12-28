@@ -125,7 +125,7 @@ namespace Project.Geometry.Editor
             cam.farClipPlane = 6000f;
             camObj.AddComponent<AudioListener>();
 
-            HanoiLighting.Apply(updateReflectionEnvironment: true, preset: HanoiLightingPreset.HanoiSoftDaylight);
+            HanoiLighting.Apply(updateReflectionEnvironment: true, preset: HanoiLightingPreset.GoldenHourWet);
 
             // 5. Generate full 3D urban scene (Roads + Markings + Balanced Sidewalks + Hanoi Buildings + Smart Infill + z19 Esri Masked Ground + Trees)
             var roadGenerator = new RoadGeometryGenerator
@@ -143,7 +143,7 @@ namespace Project.Geometry.Editor
                 GenerateTrees = true,
                 GenerateGroundPlane = true,
                 GroundImagery = GroundImageryProvider.EsriWorldImagery,
-                LightingPreset = HanoiLightingPreset.HanoiSoftDaylight,
+                LightingPreset = HanoiLightingPreset.GoldenHourWet,
                 PersistGroundImageryAsset = true,
                 BuildingStyle = BuildingStyleMode.HanoiHybrid,
                 MeshSpacing = 5.0f

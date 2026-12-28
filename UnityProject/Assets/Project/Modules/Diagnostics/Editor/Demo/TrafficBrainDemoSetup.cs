@@ -1,14 +1,12 @@
 using System;
 using System.IO;
-using BrainFrameWork;
+using System.Linq;
 using Project.Bootstrap;
 using Project.Configuration.Hanoi;
-using Project.Foundation.Spatial;
 using Project.Geometry.Core.Buildings;
 using Project.Geometry.Core.Environment;
 using Project.Geometry.Editor;
 using Project.Geometry.Editor.Hanoi;
-using Project.Import.Osm;
 using Project.RoadNetwork;
 using Project.Traffic;
 using Project.Traffic.Adapters;
@@ -22,297 +20,155 @@ using UnityEngine.SceneManagement;
 
 namespace Project.Diagnostics.Editor
 {
-    /// <summary>
-    /// Programmatically builds and saves Assets/Project/Scenes/TrafficBrainDemo.unity showcasing
-    /// Project.Traffic.Framework + OsmRoadNetworkMapAdapter + BrainFramework (TrafficBrainHost)
-    /// without modifying TrafficSimulationDemo.unity.
-    /// </summary>
+    /// <summary>Build local Brain variants from the same maps, lighting and HUD used for Play.</summary>
     public static class TrafficBrainDemoSetup
     {
         public const string BrainDemoScenePath = "Assets/Project/Scenes/TrafficBrainDemo.unity";
         public const string BoulevardBrainDemoScenePath = "Assets/Project/Scenes/TrafficBrainBoulevardDemo.unity";
-        public const string SharedDemoNetworkAssetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
         public const string NguyenTrai200mNetworkAssetPath = "Assets/Project/Scenes/NguyenTrai200mRoadNetwork.asset";
-        public const string FallbackNetworkAssetPath = "Assets/Project/Scenes/TrafficBrainDemoRoadNetwork.asset";
-
-        // Center directly on Đường Nguyễn Trãi (in front of 334 Nguyễn Trãi, Hà Nội)
-        public const double NguyenTraiLat = 20.995620;
-        public const double NguyenTraiLon = 105.809100;
-        public const float NguyenTraiRadiusMeters = 200.0f;
+        public const float NguyenTraiRadiusMeters = 200f;
         public const int NguyenTraiVehicleTarget = 3000;
 
         [MenuItem("TrafficFramework/Build Brain Demo Scene")]
         public static void BuildBrainDemoScene()
         {
-            BuildBrainDemoSceneInternal(isBatchmode: false, boulevardRushHour: false);
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildBrainDemoSceneBatchmode();
         }
 
-        public static void BuildBrainDemoSceneBatchmode()
-        {
-            BuildBrainDemoSceneInternal(isBatchmode: true, boulevardRushHour: false);
-        }
+        public static void BuildBrainDemoSceneBatchmode() => Build(BrainDemoScenePath);
 
         [MenuItem("TrafficFramework/Build Boulevard Rush Hour Brain Demo Scene")]
         public static void BuildBoulevardBrainDemoScene()
         {
-            BuildBrainDemoSceneInternal(isBatchmode: false, boulevardRushHour: true);
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) BuildBoulevardBrainDemoSceneBatchmode();
         }
 
-        public static void BuildBoulevardBrainDemoSceneBatchmode()
+        public static void BuildBoulevardBrainDemoSceneBatchmode() => Build(BoulevardBrainDemoScenePath);
+
+        internal static TrafficSimulationManager OpenForRecording(string path)
         {
-            BuildBrainDemoSceneInternal(isBatchmode: true, boulevardRushHour: true);
+            bool boulevard = IsBoulevard(path);
+            if (!File.Exists(path)) Build(path);
+            // Reload the serialized variant, not an unsaved change to the source scene.
+            return GetManager(EditorSceneManager.OpenScene(path, OpenSceneMode.Single), boulevard);
         }
 
-        private static void BuildBrainDemoSceneInternal(bool isBatchmode, bool boulevardRushHour)
+        private static bool IsBoulevard(string path) => path switch
         {
-            string targetScenePath = boulevardRushHour ? BoulevardBrainDemoScenePath : BrainDemoScenePath;
-            Debug.Log($"[TrafficBrainDemoSetup] Building {targetScenePath}...");
+            BrainDemoScenePath => false,
+            BoulevardBrainDemoScenePath => true,
+            _ => throw new ArgumentException("Unknown Brain demo scene.", nameof(path))
+        };
 
-            // 1. Acquire OSM RoadNetworkData (clipped R=200m on Nguyễn Trãi for boulevardRushHour; shared asset for default)
-            RoadNetworkAsset networkAsset = null;
-            RoadNetworkData networkData = null;
-            string sourceDesc = SharedDemoNetworkAssetPath;
+        private static TrafficSimulationManager GetManager(Scene scene, bool boulevard)
+        {
+            var manager = scene.GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<TrafficSimulationManager>()).Single();
+            string expected = boulevard ? NguyenTrai200mNetworkAssetPath : DemoSceneSetup.DemoNetworkAssetPath;
+            if (AssetDatabase.GetAssetPath(manager.NetworkAsset) != expected ||
+                !(manager.NetworkAsset.Data?.Lanes?.Count > 0))
+                throw new InvalidDataException($"{scene.path} needs a populated network at {expected}.");
+            return manager;
+        }
 
-            if (boulevardRushHour)
+        private static void Build(string path)
+        {
+            bool boulevard = IsBoulevard(path);
+            Scene scene;
+            TrafficSimulationManager manager;
+            MinecraftViewerController viewer;
+            string sourceLabel;
+
+            if (boulevard)
             {
-                var ntReq = new GeoAreaRequest(
-                    NguyenTraiLat,
-                    NguyenTraiLon,
-                    NguyenTraiRadiusMeters,
-                    includeBuildings: true,
-                    includeVegetation: true,
-                    profileId: RoadWidthProfile.ProfileIdVietnamRealistic,
-                    forceRefresh: false,
-                    roadWidthScale: 1.0f);
+                var networkAsset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(NguyenTrai200mNetworkAssetPath);
+                if (networkAsset == null || !(networkAsset.Data?.Lanes?.Count > 0))
+                    throw new InvalidDataException($"Missing populated network at {NguyenTrai200mNetworkAssetPath}.");
 
-                // The saved extract clips highway centerlines to the 200 m circle before
-                // parsing. A raw OSM bbox can include complete ways several km long.
-                const string extract = "TestData/OSM/nguyen_trai_r200.osm";
-                string path = Path.GetFullPath(Path.Combine(Application.dataPath, "../..", extract));
-                networkData = new OsmToRoadNetworkParser().ParseFile(path, ntReq);
-                if (networkData?.Lanes == null || networkData.Lanes.Count == 0)
-                    throw new InvalidDataException($"No lanes in {extract}; refusing to build a different map.");
-                sourceDesc = $"{extract} ({NguyenTraiLat:F5}, {NguyenTraiLon:F5}, R={NguyenTraiRadiusMeters:F0}m)";
+                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                var camObj = new GameObject("Main Camera");
+                camObj.tag = "MainCamera";
+                var cam = camObj.AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.Skybox;
+                cam.fieldOfView = 58f;
+                cam.nearClipPlane = 0.4f;
+                cam.farClipPlane = 6000f;
+                camObj.AddComponent<AudioListener>();
 
-                string assetDir = Path.GetDirectoryName(NguyenTrai200mNetworkAssetPath);
-                if (!string.IsNullOrEmpty(assetDir) && !Directory.Exists(assetDir))
+                HanoiLighting.Apply(updateReflectionEnvironment: true, preset: HanoiLightingPreset.GoldenHourWet, targetCamera: cam);
+
+                var roadGenerator = new RoadGeometryGenerator
                 {
-                    Directory.CreateDirectory(assetDir);
-                }
+                    GenerateColliders = true,
+                    GenerateMarkings = true,
+                    GenerateJunctions = true,
+                    GenerateSidewalks = true,
+                    GenerateBuildings = true,
+                    AutoFillStreetBuildings = true,
+                    EnableServiceAlleyInfill = true,
+                    EnableInteriorBlockInfill = true,
+                    GenerateWater = true,
+                    GenerateLandAreas = true,
+                    GenerateTrees = true,
+                    GenerateGroundPlane = true,
+                    GroundImagery = GroundImageryProvider.ProceduralOnly,
+                    LightingPreset = HanoiLightingPreset.GoldenHourWet,
+                    PersistGroundImageryAsset = false,
+                    BuildingStyle = BuildingStyleMode.HanoiHybrid,
+                    MeshSpacing = 5.0f
+                };
+                roadGenerator.Generate(networkAsset.Data);
 
-                networkAsset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(NguyenTrai200mNetworkAssetPath);
-                if (networkAsset != null)
-                {
-                    networkAsset.Data = networkData;
-                    EditorUtility.SetDirty(networkAsset);
-                }
-                else
-                {
-                    networkAsset = ScriptableObject.CreateInstance<RoadNetworkAsset>();
-                    networkAsset.Data = networkData;
-                    AssetDatabase.CreateAsset(networkAsset, NguyenTrai200mNetworkAssetPath);
-                }
-                AssetDatabase.SaveAssets();
-            }
+                var simObj = new GameObject("TrafficSimulationManager");
+                manager = simObj.AddComponent<TrafficSimulationManager>();
+                manager.NetworkAsset = networkAsset;
+                manager.MaterialCatalog = AssetDatabase.LoadAssetAtPath<HanoiMaterialCatalog>(HanoiSceneTools.CatalogAssetPath);
+                manager.TargetSpeedMps = 13.9f;
+                manager.AutoStart = true;
 
-            if (networkData == null || networkData.Lanes == null || networkData.Lanes.Count == 0)
-            {
-                networkAsset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(SharedDemoNetworkAssetPath);
-                networkData = networkAsset != null ? networkAsset.Data : null;
-                sourceDesc = SharedDemoNetworkAssetPath;
-            }
-
-            if (networkData == null || networkData.Lanes == null || networkData.Lanes.Count == 0)
-            {
-                string fallbackPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../TestData/OSM/hanoi_hoankiem_r200.osm"));
-                if (!File.Exists(fallbackPath))
-                {
-                    fallbackPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../TestData/Synthetic/simple_crossroad.osm"));
-                }
-
-                if (!File.Exists(fallbackPath))
-                {
-                    throw new FileNotFoundException(
-                        $"[TrafficBrainDemoSetup] Neither {SharedDemoNetworkAssetPath} nor offline OSM fallback could be found.",
-                        fallbackPath);
-                }
-
-                var parser = new OsmToRoadNetworkParser();
-                var fallbackReq = new GeoAreaRequest(
-                    21.028511,
-                    105.854444,
-                    200f,
-                    includeBuildings: true,
-                    includeVegetation: true,
-                    profileId: RoadWidthProfile.ProfileIdVietnamRealistic);
-                networkData = parser.ParseFile(fallbackPath, fallbackReq);
-                sourceDesc = $"Offline Fallback ({Path.GetFileName(fallbackPath)})";
-
-                string assetDir = Path.GetDirectoryName(FallbackNetworkAssetPath);
-                if (!string.IsNullOrEmpty(assetDir) && !Directory.Exists(assetDir))
-                {
-                    Directory.CreateDirectory(assetDir);
-                }
-
-                networkAsset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(FallbackNetworkAssetPath);
-                if (networkAsset != null)
-                {
-                    networkAsset.Data = networkData;
-                    EditorUtility.SetDirty(networkAsset);
-                }
-                else
-                {
-                    networkAsset = ScriptableObject.CreateInstance<RoadNetworkAsset>();
-                    networkAsset.Data = networkData;
-                    AssetDatabase.CreateAsset(networkAsset, FallbackNetworkAssetPath);
-                }
-                AssetDatabase.SaveAssets();
-            }
-
-            Debug.Log($"[TrafficBrainDemoSetup] Loaded {sourceDesc}: {networkData.Segments.Count} segments, " +
-                      $"{networkData.Lanes.Count} lanes, {networkData.Junctions.Count} junctions.");
-
-            // 2. Create clean empty scene + Main Camera first so HanoiLighting configures URP PostProcessing & SMAA
-            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var camObj = new GameObject("Main Camera");
-            camObj.tag = "MainCamera";
-            var cam = camObj.AddComponent<Camera>();
-            cam.clearFlags = CameraClearFlags.Skybox;
-            cam.fieldOfView = 58f;
-            cam.nearClipPlane = 0.4f;
-            cam.farClipPlane = 6000f;
-            camObj.AddComponent<AudioListener>();
-
-            HanoiLighting.Apply(updateReflectionEnvironment: true, preset: HanoiLightingPreset.HanoiSoftDaylight);
-
-            // 3. Generate 3D road/urban geometry + NavMeshSurface
-            var roadGenerator = new RoadGeometryGenerator
-            {
-                GenerateColliders = true,
-                GenerateMarkings = true,
-                GenerateJunctions = true,
-                GenerateSidewalks = true,
-                GenerateBuildings = true,
-                AutoFillStreetBuildings = true,
-                EnableServiceAlleyInfill = true,
-                EnableInteriorBlockInfill = true,
-                GenerateWater = true,
-                GenerateLandAreas = true,
-                GenerateTrees = true,
-                GenerateGroundPlane = true,
-                GroundImagery = GroundImageryProvider.EsriWorldImagery,
-                LightingPreset = HanoiLightingPreset.HanoiSoftDaylight,
-                PersistGroundImageryAsset = true,
-                BuildingStyle = BuildingStyleMode.HanoiHybrid,
-                MeshSpacing = 5.0f
-            };
-            var roadRoot = roadGenerator.Generate(networkData);
-            var navSurface = NavMeshRoadBaker.AddNavMeshSurfaceComponent(roadRoot);
-            Debug.Log($"[TrafficBrainDemoSetup] Generated 3D road/urban geometry; NavMeshSurface baked: {navSurface != null}");
-
-            // 4. Attach TrafficSimulationManager + BrainRuntime + TrafficBrainHost
-            var simManagerObj = new GameObject("TrafficSimulationManager");
-            var simManager = simManagerObj.AddComponent<TrafficSimulationManager>();
-            simManager.NetworkAsset = networkAsset;
-            simManager.VehicleCount = boulevardRushHour ? NguyenTraiVehicleTarget : 120;
-            simManager.TargetSpeedMps = 13.9f;
-            simManager.AutoStart = true;
-            simManager.UseBoulevardFocusFilter = false;
-            simManager.BoulevardFocusCenter = Vector3.zero;
-            simManager.BoulevardFocusRadiusMeters = NguyenTraiRadiusMeters;
-            simManager.ColorVehiclesByBrain = boulevardRushHour;
-            if (boulevardRushHour)
-            {
-                var cfg = TrafficConfig.Default;
-                cfg.StrictBoundaryToBoundaryFlow = true;
-                cfg.RandomizeInitialFleet = true;
-                simManager.Config = cfg;
-            }
-
-            var brainHostObj = new GameObject("TrafficBrainHost");
-            var brainRuntime = brainHostObj.AddComponent<BrainRuntime>();
-            var brainHost = brainHostObj.AddComponent<TrafficBrainHost>();
-            brainHost.SimulationManager = simManager;
-            brainHost.UseBuiltInDemoPreset = true;
-            brainHost.ControlledVehicleTypes = VehicleTypeMask.All;
-            brainHost.MaxControlledVehicles = -1;
-            brainHost.DecisionIntervalSec = boulevardRushHour ? 0.066f : 0.1f;
-            brainHost.EnableStaggeredUpdates = true;
-            brainHost.NeighborScanRangeMeters = 25f;
-            brainHost.EnableLongitudinalScope = true;
-            brainHost.EnableLateralScope = true;
-            brainHost.EnableRoutingScope = true;
-            brainHost.TintVehiclesByBrain = boulevardRushHour;
-
-            // 5. Attach MinecraftViewerController & TrafficSimulationHud
-            var viewer = camObj.AddComponent<MinecraftViewerController>();
-            viewer.TrafficManager = simManager;
-            if (boulevardRushHour)
-            {
+                viewer = camObj.AddComponent<MinecraftViewerController>();
+                viewer.TrafficManager = manager;
                 viewer.AutoFrameOnStart = false;
-                PositionBoulevardOverviewCamera(camObj.transform, networkData, NguyenTraiRadiusMeters, Vector3.zero);
+
+                var hud = simObj.AddComponent<TrafficSimulationHud>();
+                hud.Manager = manager;
+                hud.Viewer = viewer;
+                hud.StartDrawerExpanded = false;
+                sourceLabel = NguyenTrai200mNetworkAssetPath;
             }
             else
             {
-                viewer.FrameNetworkData(networkData, ViewerPreset.Overview);
+                scene = EditorSceneManager.OpenScene(DemoSceneSetup.DemoScenePath, OpenSceneMode.Single);
+                manager = GetManager(scene, boulevard: false);
+                viewer = manager.GetComponent<TrafficSimulationHud>().Viewer;
+                sourceLabel = DemoSceneSetup.DemoScenePath;
             }
 
-            var hud = simManagerObj.AddComponent<TrafficSimulationHud>();
-            hud.Manager = simManager;
-            hud.Viewer = viewer;
-            hud.StartDrawerExpanded = false;
-
-            // Keep references marked dirty for clean scene serialization
-            EditorUtility.SetDirty(simManager);
-            EditorUtility.SetDirty(brainRuntime);
-            EditorUtility.SetDirty(brainHost);
-            EditorUtility.SetDirty(viewer);
-            EditorUtility.SetDirty(hud);
-
-            // 6. Save scene & ensure it is in EditorBuildSettings
-            string sceneDir = Path.GetDirectoryName(targetScenePath);
-            if (!string.IsNullOrEmpty(sceneDir) && !Directory.Exists(sceneDir))
+            var brain = scene.GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<TrafficBrainHost>()).SingleOrDefault();
+            if (brain == null) brain = new GameObject("TrafficBrainHost").AddComponent<TrafficBrainHost>();
+            brain.SimulationManager = manager;
+            brain.UseBuiltInDemoPreset = true;
+            brain.DecisionIntervalSec = boulevard ? 0.066f : 0.1f;
+            brain.TintVehiclesByBrain = boulevard;
+            manager.ColorVehiclesByBrain = boulevard;
+            manager.VehicleCount = boulevard ? NguyenTraiVehicleTarget : 120;
+            manager.FixedStepSec = 1f / 30f;
+            manager.UseBoulevardFocusFilter = false;
+            manager.BoulevardFocusRadiusMeters = NguyenTraiRadiusMeters;
+            manager.Config = TrafficConfig.Default;
+            if (boulevard)
             {
-                Directory.CreateDirectory(sceneDir);
+                manager.Config.StrictBoundaryToBoundaryFlow = true;
+                manager.Config.RandomizeInitialFleet = true;
+                viewer.AutoFrameOnStart = false;
+                PositionBoulevardOverviewCamera(viewer.transform, manager.NetworkAsset.Data, NguyenTraiRadiusMeters, Vector3.zero);
             }
 
-            bool saved = EditorSceneManager.SaveScene(scene, targetScenePath);
-            Debug.Log($"[TrafficBrainDemoSetup] Scene saved to {targetScenePath}: {saved}");
-
-            var scenes = EditorBuildSettings.scenes;
-            bool alreadyInBuild = false;
-            for (int i = 0; i < scenes.Length; i++)
-            {
-                if (scenes[i].path == targetScenePath)
-                {
-                    alreadyInBuild = true;
-                    break;
-                }
-            }
-
-            if (!alreadyInBuild)
-            {
-                var newScenes = new EditorBuildSettingsScene[scenes.Length + 1];
-                scenes.CopyTo(newScenes, 0);
-                newScenes[scenes.Length] = new EditorBuildSettingsScene(targetScenePath, true);
-                EditorBuildSettings.scenes = newScenes;
-            }
-
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
-
-            if (!isBatchmode)
-            {
-                EditorUtility.DisplayDialog(
-                    boulevardRushHour ? "Build Boulevard Rush Hour Brain Demo Scene" : "Build Brain Demo Scene",
-                    $"Successfully built {targetScenePath}!\n\n" +
-                    $"- Map Source: {sourceDesc}\n" +
-                    $"- Vehicles: {simManager.VehicleCount}\n" +
-                    $"- Boulevard Focus: {(boulevardRushHour ? "Nguyễn Trãi (R=200m, Full Network, Strict Outer-Rim Boundary-to-Boundary)" : "Full Network")}\n" +
-                    $"- BrainFramework Scopes: Longitudinal, Lateral, Routing (Built-In Demo Preset)",
-                    "OK");
-            }
+            // Save As only. Generated demos are editor outputs, not player build dependencies.
+            if (!EditorSceneManager.SaveScene(scene, path))
+                throw new IOException($"Could not save {path} from {sourceLabel}.");
+            Debug.Log($"[TrafficBrainDemoSetup] Built {path} from {sourceLabel}: {manager.VehicleCount} vehicles.");
         }
 
         private static void PositionBoulevardOverviewCamera(

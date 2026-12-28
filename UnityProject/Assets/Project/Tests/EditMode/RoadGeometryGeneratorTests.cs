@@ -354,7 +354,7 @@ namespace Project.Tests.EditMode
             Assert.IsNotNull(asphaltMat.GetTexture("_BaseMap"), "M_Asphalt must bind road texture.");
 
             var lib = HanoiMaterialManager.LoadBuildingLibrary(ensureImported: true);
-            Assert.GreaterOrEqual(lib.Count, 72, "Hanoi building library must load at least 72 tube-house variants.");
+            Assert.GreaterOrEqual(lib.Count, 30, "Hanoi building library must load at least 30 shophouse variants.");
 
             Assert.IsNotNull(HanoiMaterialManager.GetWaterLakeMaterial(), "M_WaterLake must initialize.");
             Assert.IsNotNull(HanoiMaterialManager.GetGrassMaterial(), "M_Grass must initialize.");

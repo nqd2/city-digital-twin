@@ -13,12 +13,13 @@ Use [architecture-policy.json](../../scripts/architecture-policy.json) for exact
 | Configuration | Foundation, RoadNetwork, Geometry.Core, Geometry.Unity | URP, RP |
 | Traffic | Foundation, RoadNetwork | Burst, Collections, Math |
 | TrafficAI | Foundation, Traffic | BrainFramework, Math |
-| Visualization | Foundation, RoadNetwork, Traffic | UI, Collections, Math |
-| Bootstrap | Foundation, Map, RoadNetwork, Configuration, Geometry.Core, Geometry.Unity, Traffic, TrafficAI, Visualization | BrainFramework, Collections, Math |
-| Geometry.Editor | Foundation, Map, RoadNetwork, Import.Osm, Configuration, Geometry.Core, Geometry.Unity, Traffic, Visualization, Bootstrap | OSM2Unity, OSM2Unity.Editor, Nav, Unity.AI.Navigation.Editor, URP, RP, Math, Collections |
-| Diagnostics.Editor | All 11 runtime assemblies, Geometry.Editor | BrainFramework, Collections, Math, URP, Nav |
-| Tests.EditMode | All 13 production assemblies | BrainFramework, OSM2Unity, OSM2Unity.Editor, Burst, Collections, Math, Nav |
-| Tests.PlayMode | All 11 runtime assemblies | BrainFramework, Burst, Collections, Math, UI |
+| Visualization | Foundation, RoadNetwork, Traffic | UI, InputSystem, Collections, Math |
+| Bootstrap | Foundation, Map, RoadNetwork, Configuration, Geometry.Core, Geometry.Unity, Traffic, TrafficAI, Visualization, WorldStreaming | BrainFramework, Collections, Math |
+| WorldStreaming | Foundation, Map, RoadNetwork, Import.Osm, Geometry.Core, Geometry.Unity, Traffic | Collections, Math |
+| Geometry.Editor | Foundation, Map, RoadNetwork, Import.Osm, Configuration, Geometry.Core, Geometry.Unity, Traffic, Visualization, WorldStreaming, Bootstrap | OSM2Unity, OSM2Unity.Editor, Nav, Unity.AI.Navigation.Editor, URP, RP, Math, Collections |
+| Diagnostics.Editor | All 12 runtime assemblies, Geometry.Editor | BrainFramework, Collections, Math, URP, Nav |
+| Tests.EditMode | All 14 production assemblies | BrainFramework, OSM2Unity, OSM2Unity.Editor, Burst, Collections, Math, Nav |
+| Tests.PlayMode | All 12 runtime assemblies | BrainFramework, Burst, Collections, Math, UI |
 
 ## Internal access
 

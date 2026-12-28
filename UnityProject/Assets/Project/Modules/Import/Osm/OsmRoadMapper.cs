@@ -41,6 +41,7 @@ namespace Project.Import.Osm
                     WayId = road.WayId,
                     RoadName = road.RoadName ?? "",
                     RoadClass = roadClass,
+                    AlleyKind = ClassifyAlley(road, roadClass),
                     Oneway = oneway,
                     Layer = road.Layer,
                     IsBridge = road.IsBridge,
@@ -60,6 +61,19 @@ namespace Project.Import.Osm
             }
 
             return ways;
+        }
+
+        private static ServiceAlleyKind ClassifyAlley(OsmRoadFeature road, RoadClass roadClass)
+        {
+            if (roadClass != RoadClass.Service) return ServiceAlleyKind.None;
+
+            bool alley = string.Equals(road.ServiceTag, "alley", StringComparison.OrdinalIgnoreCase);
+            bool excludesCars = string.Equals(road.MotorcarTag, "no", StringComparison.OrdinalIgnoreCase);
+            bool destinationCars = string.Equals(road.MotorcarTag, "destination", StringComparison.OrdinalIgnoreCase);
+            bool allowsBikes = string.Equals(road.MotorcycleTag, "yes", StringComparison.OrdinalIgnoreCase);
+            if (excludesCars && (alley || allowsBikes)) return ServiceAlleyKind.MotorbikeOnly;
+            if (destinationCars && (alley || allowsBikes)) return ServiceAlleyKind.Shared;
+            return alley ? ServiceAlleyKind.Shared : ServiceAlleyKind.None;
         }
 
         public static Dictionary<ulong, JunctionNodeInput> MapJunctionNodes(IReadOnlyDictionary<ulong, RawOsmNode> rawNodes)

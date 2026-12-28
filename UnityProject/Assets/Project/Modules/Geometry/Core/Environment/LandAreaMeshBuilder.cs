@@ -12,7 +12,8 @@ namespace Project.Geometry.Core.Environment
     {
         public static Dictionary<LandAreaKind, MeshBlueprint> Build(
             IReadOnlyList<CanonicalLandArea> landAreas,
-            IPolygonTriangulator2D triangulator = null)
+            IPolygonTriangulator2D triangulator = null,
+            float baseElevation = 0f)
         {
             var builders = new Dictionary<LandAreaKind, MeshBlueprint>();
             if (landAreas == null || landAreas.Count == 0) return builders;
@@ -43,7 +44,7 @@ namespace Project.Geometry.Core.Environment
                     }
                 }
 
-                float y = GetLandAreaElevation(area.Kind);
+                float y = baseElevation + GetLandAreaElevation(area.Kind);
                 WaterMeshBuilder.TriangulatePolygonIntoBlueprint(area.OuterPolygonLocal, holes2D, y, bp, 1.0f, triangulator);
             }
 

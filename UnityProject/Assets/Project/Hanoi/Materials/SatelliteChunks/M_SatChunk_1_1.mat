@@ -46,9 +46,9 @@ Material:
     - _SharpenStrength: 0.22
     - _Smoothness: 0.06
     m_Colors:
-    - _BackdropColor: {r: 0.48, g: 0.52, b: 0.55, a: 1}
+    - _BackdropColor: {r: 0.6, g: 0.54, b: 0.48, a: 1}
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _MaskBounds: {r: -504.43018, g: -526.1792, b: 0.0010009345, a: 0.00093420554}
-    - _MaskCenterRadius: {r: 0, g: 0, b: 184, a: 216.00002}
+    - _MaskCenterRadius: {r: 0, g: 0, b: 368, a: 432.00003}
     - _ParkTintColor: {r: 0.86, g: 1.06, b: 0.8, a: 1}
   m_BuildTextureStacks: []

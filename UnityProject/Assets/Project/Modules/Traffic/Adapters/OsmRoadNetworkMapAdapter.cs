@@ -38,8 +38,13 @@ namespace Project.Traffic.Adapters
         /// <summary>
         /// Converts a RoadNetworkData instance into a standalone TrafficMapDescriptor,
         /// preserving all metadata, segments, lanes, junctions, turn curves, and turn restrictions.
+        /// When <paramref name="applyWidthTaper"/> is true, lanes on segments narrowed by
+        /// <see cref="RoadWidthTaperSolver"/> follow the exact SmoothStep visual taper ramp and
+        /// adjacent turn connections are smoothly re-synthesized to match.
         /// </summary>
-        public static TrafficMapDescriptor ToMapDescriptor(RoadNetworkData roadNetwork)
+        public static TrafficMapDescriptor ToMapDescriptor(
+            RoadNetworkData roadNetwork,
+            bool applyWidthTaper = false)
         {
             if (roadNetwork == null)
             {
@@ -47,6 +52,12 @@ namespace Project.Traffic.Adapters
             }
 
             roadNetwork.BuildIndexes();
+
+            RoadWidthTaperSolver taperSolver = applyWidthTaper ? RoadWidthTaperSolver.Build(roadNetwork) : null;
+            var laneDescById = applyWidthTaper
+                ? new Dictionary<string, TrafficLaneDescriptor>(roadNetwork.Lanes != null ? roadNetwork.Lanes.Count : 0, StringComparer.Ordinal)
+                : null;
+            var taperedLaneIds = applyWidthTaper ? new HashSet<string>(StringComparer.Ordinal) : null;
 
             var descriptor = new TrafficMapDescriptor
             {
@@ -70,6 +81,9 @@ namespace Project.Traffic.Adapters
                         SegmentId = seg.SegmentId,
                         OsmWayId = seg.OsmWayId,
                         RoadClass = MapRoadClass(seg.RoadClass),
+                        IsNarrowAlley = seg.IsNarrowAlley,
+                        AllowedVehicleMask = seg.AlleyKind == ServiceAlleyKind.MotorbikeOnly
+                            ? VehicleTypeMask.Motorbike : VehicleTypeMask.All,
                         IsOneway = seg.Oneway == OnewayType.Forward || seg.Oneway == OnewayType.Backward,
                         IsRoundabout = seg.IsRoundabout,
                         IsBridge = seg.IsBridge,
@@ -97,6 +111,35 @@ namespace Project.Traffic.Adapters
                     bool isMinorService = parentSeg != null &&
                         (parentSeg.RoadClass == RoadClass.LivingStreet || parentSeg.RoadClass == RoadClass.Service);
 
+                    List<Vector3> centerlinePts;
+                    Vector3 entryPos = lane.EntryPosition;
+                    Vector3 exitPos = lane.ExitPosition;
+                    Vector3 entryFwd = lane.EntryForward;
+                    Vector3 exitFwd = lane.ExitForward;
+
+                    if (taperSolver != null && parentSeg != null &&
+                        parentSeg.Polyline != null && parentSeg.Polyline.Length >= 2 &&
+                        taperSolver.HasTaper(lane.ParentSegmentId))
+                    {
+                        centerlinePts = TaperedLaneCurveBuilder.BuildTaperedLaneCenterline(lane, parentSeg, taperSolver);
+                        if (centerlinePts.Count >= 2)
+                        {
+                            entryPos = centerlinePts[0];
+                            exitPos = centerlinePts[centerlinePts.Count - 1];
+                            entryFwd = TaperedLaneCurveBuilder.FlattenNormalizeOrFallback(centerlinePts[1] - centerlinePts[0], lane.EntryForward);
+                            exitFwd = TaperedLaneCurveBuilder.FlattenNormalizeOrFallback(
+                                centerlinePts[centerlinePts.Count - 1] - centerlinePts[centerlinePts.Count - 2],
+                                lane.ExitForward);
+                            taperedLaneIds.Add(lane.LaneId);
+                        }
+                    }
+                    else
+                    {
+                        centerlinePts = lane.Centerline != null && lane.Centerline.Length > 0
+                            ? new List<Vector3>(lane.Centerline)
+                            : new List<Vector3>();
+                    }
+
                     var laneDesc = new TrafficLaneDescriptor
                     {
                         LaneId = lane.LaneId,
@@ -107,13 +150,11 @@ namespace Project.Traffic.Adapters
                         Width = lane.Width,
                         SpeedLimitMps = lane.SpeedLimitMps,
                         AllowedTurnMask = (uint)lane.TurnMask,
-                        CenterlinePoints = lane.Centerline != null && lane.Centerline.Length > 0
-                            ? new List<Vector3>(lane.Centerline)
-                            : new List<Vector3>(),
-                        EntryPosition = lane.EntryPosition,
-                        ExitPosition = lane.ExitPosition,
-                        EntryForward = lane.EntryForward,
-                        ExitForward = lane.ExitForward,
+                        CenterlinePoints = centerlinePts,
+                        EntryPosition = entryPos,
+                        ExitPosition = exitPos,
+                        EntryForward = entryFwd,
+                        ExitForward = exitFwd,
                         IsBoundaryEntry = !hasPreds && hasSuccs,
                         IsBoundaryExit = !hasSuccs && hasPreds,
                         IsRoundabout = parentSeg != null && parentSeg.IsRoundabout,
@@ -128,6 +169,10 @@ namespace Project.Traffic.Adapters
                     };
 
                     descriptor.Lanes.Add(laneDesc);
+                    if (laneDescById != null && !string.IsNullOrEmpty(laneDesc.LaneId))
+                    {
+                        laneDescById[laneDesc.LaneId] = laneDesc;
+                    }
                 }
             }
 
@@ -155,15 +200,30 @@ namespace Project.Traffic.Adapters
                             var conn = junc.TurnConnections[c];
                             if (conn == null) continue;
 
+                            List<Vector3> curvePts;
+                            if (taperedLaneIds != null &&
+                                (taperedLaneIds.Contains(conn.FromLaneId) || taperedLaneIds.Contains(conn.ToLaneId)) &&
+                                laneDescById.TryGetValue(conn.FromLaneId, out var fromLane) &&
+                                laneDescById.TryGetValue(conn.ToLaneId, out var toLane))
+                            {
+                                curvePts = TaperedLaneCurveBuilder.SynthesizeSmoothTurnCurve(
+                                    fromLane.ExitPosition, fromLane.ExitForward,
+                                    toLane.EntryPosition, toLane.EntryForward);
+                            }
+                            else
+                            {
+                                curvePts = conn.CurveGeometry != null && conn.CurveGeometry.Length > 0
+                                    ? new List<Vector3>(conn.CurveGeometry)
+                                    : new List<Vector3>();
+                            }
+
                             turnConnections.Add(new TrafficTurnConnectionDescriptor
                             {
                                 FromLaneId = conn.FromLaneId,
                                 ToLaneId = conn.ToLaneId,
                                 TurnDirection = MapTurnDirection(conn.TurnType),
                                 IsAllowed = true,
-                                CurvePoints = conn.CurveGeometry != null && conn.CurveGeometry.Length > 0
-                                    ? new List<Vector3>(conn.CurveGeometry)
-                                    : new List<Vector3>()
+                                CurvePoints = curvePts
                             });
                         }
                     }
@@ -214,6 +274,11 @@ namespace Project.Traffic.Adapters
                 }
             }
 
+            if (applyWidthTaper)
+            {
+                SubsumedAlleyStubCollapser.Collapse(roadNetwork, descriptor, laneDescById);
+            }
+
             descriptor.BuildIndexes();
             return descriptor;
         }
@@ -225,274 +290,8 @@ namespace Project.Traffic.Adapters
         public static TrafficMapDescriptor FilterBoulevardDescriptor(
             TrafficMapDescriptor source,
             float focusRadiusMeters = 220f,
-            Vector3 focusCenter = default(Vector3))
-        {
-            if (source == null) return null;
-
-            float maxR = Mathf.Max(40f, focusRadiusMeters) * 1.15f;
-            float maxRSq = maxR * maxR;
-            float cx = focusCenter.x;
-            float cz = focusCenter.z;
-
-            var lanesBySegment = new Dictionary<long, List<TrafficLaneDescriptor>>();
-            if (source.Lanes != null)
-            {
-                for (int i = 0; i < source.Lanes.Count; i++)
-                {
-                    var lane = source.Lanes[i];
-                    if (lane == null) continue;
-                    if (!lanesBySegment.TryGetValue(lane.ParentSegmentId, out var segLanes))
-                    {
-                        segLanes = new List<TrafficLaneDescriptor>(4);
-                        lanesBySegment[lane.ParentSegmentId] = segLanes;
-                    }
-                    segLanes.Add(lane);
-                }
-            }
-
-            HashSet<long> keptSegmentIds = null;
-            HashSet<ulong> keptOsmWayIds = null;
-            HashSet<string> keptLaneIds = null;
-
-            for (int pass = 0; pass < 2; pass++)
-            {
-                bool includeTertiary = pass == 1;
-                keptSegmentIds = new HashSet<long>();
-                keptOsmWayIds = new HashSet<ulong>();
-                keptLaneIds = new HashSet<string>(StringComparer.Ordinal);
-
-                if (source.Segments != null)
-                {
-                    for (int i = 0; i < source.Segments.Count; i++)
-                    {
-                        var seg = source.Segments[i];
-                        if (seg == null) continue;
-
-                        if (seg.RoadClass == TrafficRoadClass.Footway ||
-                            seg.RoadClass == TrafficRoadClass.Pedestrian ||
-                            seg.RoadClass == TrafficRoadClass.Cycleway)
-                        {
-                            continue;
-                        }
-
-                        bool isMajorArterial =
-                            seg.RoadClass == TrafficRoadClass.Motorway ||
-                            seg.RoadClass == TrafficRoadClass.Trunk ||
-                            seg.RoadClass == TrafficRoadClass.Primary ||
-                            seg.RoadClass == TrafficRoadClass.Secondary ||
-                            seg.ForwardLaneCount >= 2 ||
-                            seg.BackwardLaneCount >= 2 ||
-                            (includeTertiary && seg.RoadClass == TrafficRoadClass.Tertiary);
-
-                        if (!isMajorArterial) continue;
-
-                        if (!lanesBySegment.TryGetValue(seg.SegmentId, out var segLanes) || segLanes.Count == 0)
-                            continue;
-
-                        bool withinRadius = false;
-                        for (int k = 0; k < segLanes.Count; k++)
-                        {
-                            var l = segLanes[k];
-                            Vector3 mid = (l.EntryPosition + l.ExitPosition) * 0.5f;
-                            float dx = mid.x - cx;
-                            float dz = mid.z - cz;
-                            if (dx * dx + dz * dz <= maxRSq)
-                            {
-                                withinRadius = true;
-                                break;
-                            }
-                        }
-
-                        if (!withinRadius) continue;
-
-                        keptSegmentIds.Add(seg.SegmentId);
-                        if (seg.OsmWayId != 0UL) keptOsmWayIds.Add(seg.OsmWayId);
-                        for (int k = 0; k < segLanes.Count; k++)
-                        {
-                            if (!string.IsNullOrEmpty(segLanes[k].LaneId))
-                            {
-                                keptLaneIds.Add(segLanes[k].LaneId);
-                            }
-                        }
-                    }
-                }
-
-                if (keptLaneIds.Count >= 20)
-                {
-                    break;
-                }
-            }
-
-            if (keptLaneIds == null || keptLaneIds.Count == 0)
-            {
-                return source;
-            }
-
-            var filtered = new TrafficMapDescriptor
-            {
-                Metadata = new TrafficMapMetadata
-                {
-                    OriginLatitude = source.Metadata != null ? source.Metadata.OriginLatitude : 0.0,
-                    OriginLongitude = source.Metadata != null ? source.Metadata.OriginLongitude : 0.0,
-                    OriginElevation = source.Metadata != null ? source.Metadata.OriginElevation : 0.0,
-                    RadiusMeters = focusRadiusMeters,
-                    ScaleCorrection = source.Metadata != null ? source.Metadata.ScaleCorrection : 1.0f,
-                    BoundingBoxLocal = new Bounds(focusCenter, new Vector3(focusRadiusMeters * 2f, 20f, focusRadiusMeters * 2f))
-                },
-                Segments = new List<TrafficSegmentDescriptor>(keptSegmentIds.Count),
-                Lanes = new List<TrafficLaneDescriptor>(keptLaneIds.Count),
-                Junctions = new List<TrafficJunctionDescriptor>(),
-                Restrictions = new List<TrafficTurnRestrictionDescriptor>()
-            };
-
-            if (source.Segments != null)
-            {
-                for (int i = 0; i < source.Segments.Count; i++)
-                {
-                    var seg = source.Segments[i];
-                    if (seg != null && keptSegmentIds.Contains(seg.SegmentId))
-                    {
-                        filtered.Segments.Add(seg);
-                    }
-                }
-            }
-
-            if (source.Lanes != null)
-            {
-                for (int i = 0; i < source.Lanes.Count; i++)
-                {
-                    var lane = source.Lanes[i];
-                    if (lane == null || !keptLaneIds.Contains(lane.LaneId)) continue;
-
-                    var keptSuccs = new List<string>();
-                    if (lane.SuccessorLaneIds != null)
-                    {
-                        for (int s = 0; s < lane.SuccessorLaneIds.Count; s++)
-                        {
-                            string id = lane.SuccessorLaneIds[s];
-                            if (keptLaneIds.Contains(id)) keptSuccs.Add(id);
-                        }
-                    }
-
-                    var keptPreds = new List<string>();
-                    if (lane.PredecessorLaneIds != null)
-                    {
-                        for (int p = 0; p < lane.PredecessorLaneIds.Count; p++)
-                        {
-                            string id = lane.PredecessorLaneIds[p];
-                            if (keptLaneIds.Contains(id)) keptPreds.Add(id);
-                        }
-                    }
-
-                    filtered.Lanes.Add(new TrafficLaneDescriptor
-                    {
-                        LaneId = lane.LaneId,
-                        ParentSegmentId = lane.ParentSegmentId,
-                        OsmWayId = lane.OsmWayId,
-                        RelativeLaneIndex = lane.RelativeLaneIndex,
-                        TravelDirection = lane.TravelDirection,
-                        Width = lane.Width,
-                        SpeedLimitMps = lane.SpeedLimitMps,
-                        AllowedTurnMask = lane.AllowedTurnMask,
-                        CenterlinePoints = lane.CenterlinePoints != null ? new List<Vector3>(lane.CenterlinePoints) : new List<Vector3>(),
-                        EntryPosition = lane.EntryPosition,
-                        ExitPosition = lane.ExitPosition,
-                        EntryForward = lane.EntryForward,
-                        ExitForward = lane.ExitForward,
-                        IsBoundaryEntry = keptPreds.Count == 0 && keptSuccs.Count > 0,
-                        IsBoundaryExit = keptSuccs.Count == 0 && keptPreds.Count > 0,
-                        IsRoundabout = lane.IsRoundabout,
-                        Layer = lane.Layer,
-                        IsMinorService = lane.IsMinorService,
-                        SuccessorLaneIds = keptSuccs,
-                        PredecessorLaneIds = keptPreds
-                    });
-                }
-            }
-
-            var keptJunctionIds = new HashSet<ulong>();
-            if (source.Junctions != null)
-            {
-                for (int j = 0; j < source.Junctions.Count; j++)
-                {
-                    var junc = source.Junctions[j];
-                    if (junc == null) continue;
-
-                    var keptInc = new List<string>();
-                    if (junc.IncomingLaneIds != null)
-                    {
-                        for (int k = 0; k < junc.IncomingLaneIds.Count; k++)
-                        {
-                            string id = junc.IncomingLaneIds[k];
-                            if (keptLaneIds.Contains(id)) keptInc.Add(id);
-                        }
-                    }
-
-                    var keptOut = new List<string>();
-                    if (junc.OutgoingLaneIds != null)
-                    {
-                        for (int k = 0; k < junc.OutgoingLaneIds.Count; k++)
-                        {
-                            string id = junc.OutgoingLaneIds[k];
-                            if (keptLaneIds.Contains(id)) keptOut.Add(id);
-                        }
-                    }
-
-                    var keptConns = new List<TrafficTurnConnectionDescriptor>();
-                    if (junc.TurnConnections != null)
-                    {
-                        for (int c = 0; c < junc.TurnConnections.Count; c++)
-                        {
-                            var conn = junc.TurnConnections[c];
-                            if (conn != null && keptLaneIds.Contains(conn.FromLaneId) && keptLaneIds.Contains(conn.ToLaneId))
-                            {
-                                keptConns.Add(conn);
-                            }
-                        }
-                    }
-
-                    if (keptInc.Count == 0 && keptOut.Count == 0 && keptConns.Count == 0)
-                        continue;
-
-                    keptJunctionIds.Add(junc.JunctionId);
-                    filtered.Junctions.Add(new TrafficJunctionDescriptor
-                    {
-                        JunctionId = junc.JunctionId,
-                        OsmNodeId = junc.OsmNodeId,
-                        Position = junc.Position,
-                        Layer = junc.Layer,
-                        ControlKind = junc.ControlKind,
-                        SignalCycleTime = junc.SignalCycleTime,
-                        IncomingLaneIds = keptInc,
-                        OutgoingLaneIds = keptOut,
-                        TurnConnections = keptConns
-                    });
-                }
-            }
-
-            if (source.Restrictions != null)
-            {
-                for (int r = 0; r < source.Restrictions.Count; r++)
-                {
-                    var rest = source.Restrictions[r];
-                    if (rest == null) continue;
-
-                    bool segMatch = (rest.FromSegmentId == 0L || keptSegmentIds.Contains(rest.FromSegmentId)) &&
-                                    (rest.ToSegmentId == 0L || keptSegmentIds.Contains(rest.ToSegmentId));
-                    bool osmMatch = (rest.FromOsmWayId == 0UL || keptOsmWayIds.Contains(rest.FromOsmWayId)) &&
-                                    (rest.ToOsmWayId == 0UL || keptOsmWayIds.Contains(rest.ToOsmWayId));
-                    bool viaMatch = rest.ViaJunctionId == 0UL || keptJunctionIds.Contains(rest.ViaJunctionId);
-
-                    if (segMatch && osmMatch && viaMatch)
-                    {
-                        filtered.Restrictions.Add(rest);
-                    }
-                }
-            }
-
-            filtered.BuildIndexes();
-            return filtered;
-        }
+            Vector3 focusCenter = default(Vector3)) =>
+            BoulevardDescriptorFilter.Filter(source, focusRadiusMeters, focusCenter);
 
         private static TrafficMapMetadata MapMetadata(MapMetadata src)
         {

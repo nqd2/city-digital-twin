@@ -150,6 +150,13 @@ namespace Project.Traffic
                             continue;
 
                         TurnKind turnKind = TrafficJunctionAnalyzer.ClassifyTurn(srcLane, dstLane, conn);
+                        // Reject the inner-lane shortcut before the dead-end fallback can reinstate it.
+                        // Use geometric lane order; explicit turn tags still take precedence.
+                        if (dstLane.RequiresCurbEntry && adjacency.LaneGroupCount[targetIdx] == 1 &&
+                            (srcLane.AllowedTurnMask == 0u || srcLane.AllowedTurnMask == 0xFFu) &&
+                            ((turnKind == TurnKind.Right && adjacency.AdjRight[i] >= 0) ||
+                             (turnKind == TurnKind.Left && adjacency.AdjLeft[i] >= 0)))
+                            continue;
                         float3 dstEntryPos = centerlines.EffectiveEntryPos[targetIdx];
                         float3 dstEntryFwd = centerlines.EffectiveEntryFwd[targetIdx];
                         float headingDot = math.dot(srcExitFwd, dstEntryFwd);

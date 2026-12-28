@@ -22,15 +22,35 @@ namespace Project.WorldStreaming.Topology
 
         public bool ContainsChunk(ChunkCoord coord) => _chunks.ContainsKey(coord);
 
+        public void CopyLoadedChunks(List<ChunkCoord> destination)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            destination.Clear();
+            foreach (var kv in _chunks) destination.Add(kv.Key);
+        }
+
         public bool TryGetPayload(ChunkCoord coord, out ChunkPayload payload) =>
             _chunks.TryGetValue(coord, out payload);
+
+        public bool TryGetSegmentOwner(long segmentId, out ChunkCoord owner) =>
+            _segmentOwners.TryGetValue(segmentId, out owner);
+
+        public bool TryGetJunctionOwner(ulong junctionId, out ChunkCoord owner) =>
+            _junctionOwners.TryGetValue(junctionId, out owner);
 
         public void RegisterChunk(ChunkPayload payload)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
 
-            if (_chunks.ContainsKey(payload.Coord))
+            if (_chunks.TryGetValue(payload.Coord, out ChunkPayload current))
             {
+                // Pure visual LOD0 <-> LOD1 rebuilds reuse the identical underlying OwnedNetwork payload.
+                // Do not unregister/re-register or bump TopologyRevision when road topology is unchanged.
+                if (ReferenceEquals(current, payload) || ReferenceEquals(current.OwnedNetwork, payload.OwnedNetwork))
+                {
+                    return;
+                }
+
                 UnregisterChunk(payload.Coord);
             }
 

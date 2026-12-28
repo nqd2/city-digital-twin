@@ -11,9 +11,11 @@ namespace Project.RoadNetwork
     public class CanonicalBuilding
     {
         public ulong OsmWayId;
+        public sbyte Layer; // OSM grade; untagged buildings and legacy assets are at ground level.
         public string Name = "";
         public string BuildingType = "yes";
         public float Height = 10.5f; // default 3 floors * 3.5m
+        public float MinHeight = 0f; // OSM min_height; 0 for grounded buildings and legacy assets.
         public float BuildingLevels = 3;
         public string RoofShape = "flat";
         public Vector3[] FootprintLocal;

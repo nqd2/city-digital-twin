@@ -12,7 +12,10 @@ namespace Project.Geometry.Core.Sidewalks
     /// </summary>
     internal static class SidewalkMeshBuilder
     {
-        public static SidewalkMeshSet Build(RoadNetworkData data, IList<ObstacleFootprint> extraObstacles = null)
+        public static SidewalkMeshSet Build(
+            RoadNetworkData data,
+            IList<ObstacleFootprint> extraObstacles = null,
+            IReadOnlyList<CanonicalRoadSegment> ownedSegments = null)
         {
             var meshSet = new SidewalkMeshSet();
             if (data?.Segments == null || data.Segments.Count == 0) return meshSet;
@@ -24,12 +27,13 @@ namespace Project.Geometry.Core.Sidewalks
             var runs = new List<SidewalkRun>();
             var endpoints = new List<RunEndpoint>();
 
-            foreach (var seg in data.Segments)
+            // Halo roads constrain clearance, but only the owner emits a sidewalk.
+            foreach (var seg in ownedSegments ?? data.Segments)
             {
                 if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
                     continue;
 
-                float walkWidth = SidewalkMetrics.GetSidewalkWidth(seg.RoadClass);
+                float walkWidth = SidewalkMetrics.GetSidewalkWidth(seg);
                 if (walkWidth <= 0.1f) continue;
 
                 RoadWidthTaperSolver.GetBaseOffsets(seg, out float leftOff, out float rightOff);

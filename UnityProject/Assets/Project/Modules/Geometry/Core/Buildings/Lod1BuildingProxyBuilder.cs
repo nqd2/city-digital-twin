@@ -23,7 +23,8 @@ namespace Project.Geometry.Core.Buildings
         public static MeshBlueprint BuildBatchedProxy(
             IReadOnlyList<CanonicalBuilding> buildings,
             string meshName = "LOD1_Buildings_Proxy",
-            IPolygonTriangulator2D triangulator = null)
+            IPolygonTriangulator2D triangulator = null,
+            IReadOnlyList<CanonicalRoadSegment> roadSegments = null)
         {
             var bp = new MeshBlueprint(meshName, initialVertexCapacity: 512, submeshCount: 1);
             if (buildings == null || buildings.Count == 0) return bp;
@@ -48,7 +49,15 @@ namespace Project.Geometry.Core.Buildings
                 for (int i = 0; i < n; i++) pts[i] = building.FootprintLocal[i];
                 FootprintObbSolver.EnsureCounterClockwiseXZ(pts);
 
+                if (roadSegments != null && roadSegments.Count > 0)
+                {
+                    pts = BuildingRoadClearanceClipper.ClipAgainstRoads(building, pts, roadSegments, out _);
+                    n = pts.Length;
+                    if (n < 3) continue;
+                }
+
                 float height = Mathf.Max(3.5f, building.Height);
+                float minHeight = Mathf.Clamp(building.MinHeight, 0f, Mathf.Max(0f, height - 0.5f));
                 Color wallColor = Palette[(int)((building.OsmWayId + (ulong)b) % (ulong)Palette.Length)];
                 Color roofColor = wallColor * 0.85f;
                 roofColor.a = 1f;
@@ -62,12 +71,14 @@ namespace Project.Geometry.Core.Buildings
                     if (edge.sqrMagnitude < 1e-5f) continue;
 
                     Vector3 normal = new Vector3(edge.z, 0f, -edge.x).normalized;
+                    Vector3 b0 = new Vector3(p0.x, p0.y + minHeight, p0.z);
+                    Vector3 b1 = new Vector3(p1.x, p1.y + minHeight, p1.z);
                     Vector3 t0 = new Vector3(p0.x, p0.y + height, p0.z);
                     Vector3 t1 = new Vector3(p1.x, p1.y + height, p1.z);
 
                     int baseIdx = bp.Vertices.Count;
-                    bp.Vertices.Add(p0);
-                    bp.Vertices.Add(p1);
+                    bp.Vertices.Add(b0);
+                    bp.Vertices.Add(b1);
                     bp.Vertices.Add(t1);
                     bp.Vertices.Add(t0);
 

@@ -31,7 +31,9 @@ namespace Project.Geometry.Core.Buildings
             }
             FootprintObbSolver.EnsureCounterClockwiseXZ(localBase);
 
-            float height = Mathf.Max(3.6f, building.Height);
+            float totalHeight = Mathf.Max(3.6f, building.Height);
+            float minHeight = Mathf.Clamp(building.MinHeight, 0f, Mathf.Max(0f, totalHeight - 1.0f));
+            float height = totalHeight - minHeight;
             int levels = Mathf.Max(1, Mathf.RoundToInt(building.BuildingLevels));
             if (levels == 1 && height >= 6.0f) levels = Mathf.Max(2, Mathf.RoundToInt(height / 3.3f));
 
@@ -68,6 +70,16 @@ namespace Project.Geometry.Core.Buildings
                 BuildingRoofBuilder.BuildHanoiFlatRoof(localBase, height, isTower, seedPos, atlas, triangulator, bp);
             }
 
+            if (minHeight > 0.05f)
+            {
+                for (int i = 0; i < bp.Vertices.Count; i++)
+                {
+                    Vector3 v = bp.Vertices[i];
+                    v.y += minHeight;
+                    bp.Vertices[i] = v;
+                }
+            }
+
             return bp;
         }
 
@@ -89,7 +101,9 @@ namespace Project.Geometry.Core.Buildings
                 localBase[i].y = 0f;
             }
 
-            float height = Mathf.Max(2.5f, building.Height);
+            float totalHeight = Mathf.Max(2.5f, building.Height);
+            float minHeight = Mathf.Clamp(building.MinHeight, 0f, Mathf.Max(0f, totalHeight - 1.0f));
+            float height = totalHeight - minHeight;
             float levels = Mathf.Max(1.0f, building.BuildingLevels);
 
             var bp = new MeshBlueprint(meshName, initialVertexCapacity: n * 6, submeshCount: 2);
@@ -133,6 +147,16 @@ namespace Project.Geometry.Core.Buildings
             else
             {
                 BuildingRoofBuilder.BuildLegacyFlatRoof(localBase, height, triangulator, bp);
+            }
+
+            if (minHeight > 0.05f)
+            {
+                for (int i = 0; i < bp.Vertices.Count; i++)
+                {
+                    Vector3 v = bp.Vertices[i];
+                    v.y += minHeight;
+                    bp.Vertices[i] = v;
+                }
             }
 
             return bp;

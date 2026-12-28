@@ -48,7 +48,7 @@ namespace Project.Diagnostics.Editor.Recording
         }
 
         // Render after the caller has queued its scene draws. Either output may be omitted.
-        internal void Capture(string pngPath, Stream rawRgb24 = null)
+        internal void Capture(string pngPath, Stream rawRgb24 = null, Action<byte[], int, int> rawRgb24Overlay = null)
         {
             if (disposed) throw new ObjectDisposedException(nameof(OffscreenFrameCaptureSession));
             RenderTexture previous = RenderTexture.active;
@@ -64,12 +64,13 @@ namespace Project.Diagnostics.Editor.Recording
                 RenderTexture.active = previous;
             }
 
-            if (rawRgb24 != null)
+            if (rawRgb24 != null || rawRgb24Overlay != null)
             {
                 var pixels = frameTexture.GetRawTextureData<byte>();
                 rawBuffer ??= new byte[pixels.Length];
                 pixels.CopyTo(rawBuffer);
-                rawRgb24.Write(rawBuffer, 0, rawBuffer.Length);
+                rawRgb24Overlay?.Invoke(rawBuffer, (int)captureRect.width, (int)captureRect.height);
+                rawRgb24?.Write(rawBuffer, 0, rawBuffer.Length);
             }
             if (pngPath != null)
                 File.WriteAllBytes(pngPath, frameTexture.EncodeToPNG());

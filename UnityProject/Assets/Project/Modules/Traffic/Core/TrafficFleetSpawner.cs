@@ -328,6 +328,22 @@ namespace Project.Traffic
             return _odSampler.PickOriginLaneWithClearance(graph, state, in config, ref rng, out vType, out subLane);
         }
 
+        public int PickOriginLaneWithClearance(
+            TrafficGraphData graph,
+            TrafficSimulationState state,
+            in TrafficConfig config,
+            in SpawnProtectionVolume spawnProtection,
+            float spawnDistAlongLane,
+            ref Unity.Mathematics.Random rng,
+            out VehicleType vType,
+            out byte subLane,
+            out bool deferredByProtection)
+        {
+            return _odSampler.PickOriginLaneWithClearance(
+                graph, state, in config, in spawnProtection, spawnDistAlongLane,
+                ref rng, out vType, out subLane, out deferredByProtection);
+        }
+
         public int PickDestinationLane(
             TrafficGraphData graph,
             in TrafficConfig config,

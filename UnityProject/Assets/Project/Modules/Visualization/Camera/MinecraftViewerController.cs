@@ -1,5 +1,6 @@
 using Project.RoadNetwork;
 using Project.Traffic;
+using Project.Visualization.Player;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Scripting.APIUpdating;
@@ -468,17 +469,11 @@ namespace Project.Visualization.Camera
 
         private static Vector3 ReadMovementAxes()
         {
-            float strafe = 0f;
-            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) strafe += 1f;
-            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) strafe -= 1f;
-
-            float forward = 0f;
-            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) forward += 1f;
-            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) forward -= 1f;
+            RawMovementInput.ReadHorizontalVertical(out float strafe, out float forward);
 
             float vertical = 0f;
-            if (Input.GetKey(KeyCode.Space)) vertical += 1f;
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) vertical -= 1f;
+            if (RawMovementInput.IsKeyHeld(KeyCode.Space)) vertical += 1f;
+            if (RawMovementInput.IsKeyHeld(KeyCode.LeftShift) || RawMovementInput.IsKeyHeld(KeyCode.RightShift)) vertical -= 1f;
 
             return new Vector3(strafe, vertical, forward);
         }

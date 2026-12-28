@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Project.Geometry.Core.Buildings;
 using Project.Geometry.Core.Common;
 using Project.Geometry.Core.Roads;
 using Project.RoadNetwork;
@@ -67,12 +68,16 @@ namespace Project.Geometry.Core.Sidewalks
                 foreach (var b in data.Buildings)
                 {
                     if (b?.FootprintLocal == null || b.FootprintLocal.Length < 3) continue;
-                    var poly = new Vector2[b.FootprintLocal.Length];
+                    // Elevated structures (e.g. metro stations with min_height >= 2.5m) clear pedestrian headroom.
+                    if (b.MinHeight >= 2.5f) continue;
+
+                    Vector3[] footprint = BuildingRoadClearanceClipper.ClipAgainstRoads(b, b.FootprintLocal, data.Segments, out _);
+                    var poly = new Vector2[footprint.Length];
                     Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
                     Vector2 max = new Vector2(float.MinValue, float.MinValue);
-                    for (int i = 0; i < b.FootprintLocal.Length; i++)
+                    for (int i = 0; i < footprint.Length; i++)
                     {
-                        Vector2 p = new Vector2(b.FootprintLocal[i].x, b.FootprintLocal[i].z);
+                        Vector2 p = new Vector2(footprint[i].x, footprint[i].z);
                         poly[i] = p;
                         min = Vector2.Min(min, p);
                         max = Vector2.Max(max, p);
@@ -219,7 +224,7 @@ namespace Project.Geometry.Core.Sidewalks
                 while (idx < n && valid[idx]) idx++;
                 int end = idx - 1;
 
-                if (end - start >= 2)
+                if (end - start >= 1)
                 {
                     int runId = runs.Count;
                     runs.Add(new SidewalkRun
@@ -473,7 +478,7 @@ namespace Project.Geometry.Core.Sidewalks
                     seg.RoadClass == RoadClass.Other)
                     continue;
 
-                float sideBand = SidewalkMetrics.GetSidewalkWidth(seg.RoadClass);
+                float sideBand = SidewalkMetrics.GetSidewalkWidth(seg);
                 float extraBand = sideBand > 0.1f ? (SidewalkMetrics.KerbWidth + sideBand) : 0f;
                 float clearance = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f) + extraBand + margin;
                 float clearanceSq = clearance * clearance;

@@ -7,9 +7,6 @@ namespace Project.Diagnostics.Editor
     /// <summary>Editor and batchmode entrypoints for the BrainFramework demo recordings.</summary>
     public static class TrafficBrainVideoRecorder
     {
-        public const string BrainDemoScenePath = "Assets/Project/Scenes/TrafficBrainDemo.unity";
-        public const string SharedDemoNetworkAssetPath = "Assets/Project/Scenes/DemoRoadNetwork.asset";
-
         [Serializable]
         public class NamedCount
         {

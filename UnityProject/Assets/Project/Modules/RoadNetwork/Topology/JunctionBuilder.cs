@@ -15,6 +15,8 @@ namespace Project.RoadNetwork.Topology
         {
             if (network == null || nodeJunctionRegistry == null || junctionNodes == null) return;
 
+            Dictionary<ulong, List<TurnRestriction>> restrictionsByViaNode = BuildRestrictionsByViaNode(network.Restrictions);
+
             foreach (var kvp in nodeJunctionRegistry)
             {
                 ulong nodeId = kvp.Key.nodeId;
@@ -40,7 +42,9 @@ namespace Project.RoadNetwork.Topology
                 var outgoingLanes = new List<CanonicalLane>();
 
                 CollectJunctionLanes(network, nodeId, connectedSegs, junction, incomingLanes, outgoingLanes);
-                ConnectLegalTurns(network, nodeId, junction, incomingLanes, outgoingLanes);
+                List<TurnRestriction> nodeRestrictions = null;
+                restrictionsByViaNode?.TryGetValue(nodeId, out nodeRestrictions);
+                ConnectLegalTurns(nodeRestrictions, nodeId, junction, incomingLanes, outgoingLanes);
 
                 network.Junctions.Add(junction);
             }
@@ -99,8 +103,30 @@ namespace Project.RoadNetwork.Topology
             }
         }
 
+        private static Dictionary<ulong, List<TurnRestriction>> BuildRestrictionsByViaNode(
+            IReadOnlyList<TurnRestriction> restrictions)
+        {
+            if (restrictions == null || restrictions.Count == 0) return null;
+
+            var index = new Dictionary<ulong, List<TurnRestriction>>();
+            for (int i = 0; i < restrictions.Count; i++)
+            {
+                TurnRestriction r = restrictions[i];
+                if (r == null) continue;
+
+                if (!index.TryGetValue(r.ViaNodeId, out List<TurnRestriction> list))
+                {
+                    list = new List<TurnRestriction>(2);
+                    index[r.ViaNodeId] = list;
+                }
+                list.Add(r);
+            }
+
+            return index;
+        }
+
         private static void ConnectLegalTurns(
-            RoadNetworkData network,
+            IReadOnlyList<TurnRestriction> nodeRestrictions,
             ulong nodeId,
             CanonicalJunction junction,
             List<CanonicalLane> incomingLanes,
@@ -116,7 +142,8 @@ namespace Project.RoadNetwork.Topology
                     if (inLane.ParentSegmentId == outLane.ParentSegmentId) continue;
 
                     // Check turn restriction relations (T-09)
-                    if (TurnRestrictionResolver.IsTurnRestricted(network.Restrictions, nodeId, inLane.OsmWayId, outLane.OsmWayId))
+                    if (nodeRestrictions != null &&
+                        TurnRestrictionResolver.IsTurnRestricted(nodeRestrictions, nodeId, inLane.OsmWayId, outLane.OsmWayId))
                     {
                         continue;
                     }

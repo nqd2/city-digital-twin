@@ -366,7 +366,7 @@ namespace Project.Geometry.Editor.Hanoi
             HanoiUrpPipelineConfigurator.EnsureUrpPipelineActive();
 
             string path = $"{HanoiAssetPaths.MaterialsDir}/M_TreeFoliage.mat";
-            var shader = Shader.Find("Hanoi/Foliage") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var shader = Shader.Find("Hanoi/VertexColorLit") ?? Shader.Find("Hanoi/Foliage") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             bool created = false;
             if (mat == null)
@@ -383,12 +383,14 @@ namespace Project.Geometry.Editor.Hanoi
 
             if (created || forceUpdate || mat.GetTexture("_BaseMap") == null)
             {
-                var leafTex = HanoiEnvironmentTextures.LoadEnvTexture("foliage_leaf_atlas", normalMap: false, alphaCoverage: true);
+                var leafTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{HanoiAssetPaths.TexturesDir}/T_TreeFoliage_Albedo.png")
+                              ?? HanoiEnvironmentTextures.LoadEnvTexture("foliage_leaf_atlas", normalMap: false, alphaCoverage: true);
+                var leafNorm = AssetDatabase.LoadAssetAtPath<Texture2D>($"{HanoiAssetPaths.TexturesDir}/T_TreeFoliage_Normal.png");
                 if (leafTex != null) mat.SetTexture("_BaseMap", leafTex);
-                bool isLinear = PlayerSettings.colorSpace == ColorSpace.Linear;
-                mat.SetColor("_BaseColor", isLinear ? new Color(0.68f, 0.86f, 0.48f, 1f) : new Color(0.45f, 0.62f, 0.30f, 1f));
+                if (leafNorm != null && mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", leafNorm);
+                mat.SetColor("_BaseColor", Color.white);
                 if (mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", 0.42f);
-                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.12f);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.24f);
                 mat.enableInstancing = true;
                 EditorUtility.SetDirty(mat);
             }

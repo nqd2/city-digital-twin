@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
+using Project.Bootstrap;
 using Project.Configuration.Hanoi;
 using Project.Diagnostics.Editor.Recording;
-using Project.Import.Osm;
+using Project.Geometry.Editor.Hanoi;
+using Project.Geometry.Unity;
+using Project.Geometry.Unity.Resources;
 using Project.RoadNetwork;
 using Project.Traffic;
 using Project.Traffic.Adapters;
@@ -17,143 +22,241 @@ using Project.WorldStreaming.Residency;
 using Project.WorldStreaming.Scheduling;
 using Project.WorldStreaming.Simulation;
 using Project.WorldStreaming.Spatial;
+using Unity.Mathematics;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace Project.Diagnostics.Editor.Video
 {
     /// <summary>
-    /// Captures an offscreen 720p@30fps flythrough demo of Phase 3 World Streaming over the full
-    /// dense Hanoi Nguyen Trai dataset (NguyenTrai400mRoadNetwork.asset):
-    /// continuous horizon backdrop (no checkerboard gaps), clear LOD1 proxy -> LOD0 Hanoi building
-    /// promotion ahead of camera, debounced traffic epoch swaps, and zero empty-sky tail.
+    /// Captures a 720p 30Hz flythrough of the frozen Nguyen Trai 400 m dataset (V5) with:
+    /// - Step-boundary simulation epoch scheduling &amp; junction traversal retention
+    /// - Off-screen camera spawn protection &amp; TripId-stable vehicle colors
+    /// - Frame-exact RGB24 HUD burn-in (zero ASS centisecond rounding lag)
+    /// - Per-step/per-TripId JSONL audit log and separate 6ms-capture vs 2ms-default runtime timing report
     /// </summary>
     public static class WorldStreamingDemoRecorder
     {
         private const int Width = 1280;
         private const int Height = 720;
         private const int Fps = 30;
+        private const int WarmupSteps = 90;
         private const int TotalFrames = 480; // 16 seconds @ 30fps
 
         [MenuItem("CityDigitalTwin/Diagnostics/Record World Streaming Demo Video")]
         public static void RecordFromMenu()
         {
-            RecordBatchMode();
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) RecordBatchMode();
         }
 
-        public static void RecordBatchMode()
+        public static void RecordBatchMode() =>
+            RecordInternal("WorldStreamingDemoV5", "NGUYEN TRAI V5", "v5_summary.json", TotalFrames, DemoCameraPathMode.Flythrough, 155f, 380f, 28f);
+
+        public static void RecordV6BatchMode() =>
+            RecordInternal("WorldStreamingDemoV6", "NGUYEN TRAI V6", "v6_summary.json", TotalFrames, DemoCameraPathMode.Flythrough, 155f, 380f, 28f);
+
+        public static void RecordSlow200mBatchMode() =>
+            RecordInternal("WorldStreamingSlow200m", "NGUYEN TRAI CORRIDOR SLOW", "slow200m_summary.json", 900, DemoCameraPathMode.SlowOrbit200m, 165f, 390f, 24f);
+
+        public static void RecordStreetLevelBatchMode() =>
+            RecordInternal("WorldStreamingStreetLevel", "NGUYEN TRAI EYE-LEVEL", "streetlevel_summary.json", 900, DemoCameraPathMode.StreetLevelNguyenTrai, 165f, 390f, 24f);
+
+        public static void RecordRushHourBatchMode()
         {
-            var layout = new RecordingOutputLayout("WorldStreamingDemo", "frames");
+            var rushConfig = TrafficConfig.Default;
+            rushConfig.RandomSeed = 12345u;
+            rushConfig.RandomizeInitialFleet = true;
+            rushConfig.MotorbikeRatio = 0.72f;
+            rushConfig.CarRatio = 0.20f;
+            rushConfig.TruckRatio = 0.04f;
+            rushConfig.BusRatio = 0.04f;
+            rushConfig.MaxPathfindsPerStep = 256;
+
+            RecordInternal(
+                outputFolderName: "WorldStreamingRushHour",
+                hudLabel: "NGUYEN TRAI RUSH HOUR",
+                summaryFileName: "rushhour_summary.json",
+                frameCount: 900,
+                pathMode: DemoCameraPathMode.RushHourNguyenTrai,
+                lod0Radius: 165f,
+                lod1Radius: 390f,
+                hysteresisMargin: 24f,
+                targetVehicleCount: 2400,
+                globalMaxSpeedMps: 6.5f,
+                warmupSteps: 150,
+                simEnterRadius: 210f,
+                simExitRadius: 265f,
+                trafficConfigOverride: rushConfig,
+                spawnAfterInitialEpoch: true);
+        }
+
+        private static void RecordInternal(
+            string outputFolderName,
+            string hudLabel,
+            string summaryFileName,
+            int frameCount,
+            DemoCameraPathMode pathMode,
+            float lod0Radius,
+            float lod1Radius,
+            float hysteresisMargin,
+            int targetVehicleCount = 160,
+            float globalMaxSpeedMps = 13.9f,
+            int warmupSteps = WarmupSteps,
+            float simEnterRadius = 210f,
+            float simExitRadius = 265f,
+            TrafficConfig? trafficConfigOverride = null,
+            bool spawnAfterInitialEpoch = false)
+        {
+            var layout = new RecordingOutputLayout(outputFolderName, "frames");
             layout.ResetFrames();
             string outDir = layout.OutputDirectory;
             string rawPath = Path.Combine(outDir, "frames.rgb24");
-            string assPath = Path.Combine(outDir, "hud.ass");
+            string auditPath = Path.Combine(outDir, "streaming_audit.jsonl");
+            string summaryPath = Path.Combine(outDir, summaryFileName);
 
-            RoadNetworkData network = LoadDenseDemoNetwork();
-            if (network == null)
-            {
-                Debug.LogError("[WorldStreamingDemoRecorder] Could not load RoadNetworkData.");
-                return;
-            }
-
-            Debug.Log($"[WorldStreamingDemoRecorder] Loaded dataset: {network.Segments.Count} segments, " +
-                      $"{network.Buildings.Count} buildings, {network.Junctions.Count} junctions.");
-
-            // Compute populated data center & span so camera stays strictly over urban fabric
-            Bounds dataBounds = ComputeDataBounds(network);
-            Vector3 center = new Vector3(dataBounds.center.x, 0f, dataBounds.center.z);
-            float halfSpan = Mathf.Clamp(Mathf.Min(dataBounds.extents.x, dataBounds.extents.z) * 0.72f, 110f, 220f);
+            const string path = "Assets/Project/Scenes/NguyenTrai400mRoadNetwork.asset";
+            var network = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(path)?.Data;
+            if (network == null || network.Segments.Count == 0 || network.Buildings.Count == 0)
+                throw new InvalidOperationException($"Missing roads or buildings in {path}");
 
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            SetupLighting();
-            CreateHorizonBackdrop(center);
-
-            HanoiMaterialCatalog catalog = LoadHanoiCatalog();
-            ChunkMaterialProviders providers = catalog != null
-                ? new ChunkMaterialProviders
-                {
-                    Roads = catalog,
-                    Buildings = catalog,
-                    BuildingVariants = catalog,
-                    BuildingVariantMeshes = catalog,
-                    Environment = catalog,
-                    IsPersistentAsset = EditorUtility.IsPersistent
-                }
-                : new ChunkMaterialProviders { IsPersistentAsset = EditorUtility.IsPersistent };
-
             var grid = new WorldChunkGrid(128f);
             var dataSource = new RoadNetworkPartitionSource(network, grid);
 
-            // Inner LOD0 ring (~120m) shows full Hanoi hybrid buildings + markings + sidewalks;
-            // wide LOD1 ring (~380m) keeps mid-field populated with batched proxy buildings & coarse roads.
             var policy = new ChunkResidencyPolicy
             {
-                Lod0RadiusMeters = 120f,
-                Lod1RadiusMeters = 380f,
-                HysteresisMarginMeters = 28f,
+                Lod0RadiusMeters = lod0Radius,
+                Lod1RadiusMeters = lod1Radius,
+                HysteresisMarginMeters = hysteresisMargin,
                 PrefetchLookaheadSeconds = 1.8f,
                 PrefetchMinSpeedMps = 4.0f,
                 PrefetchPriorityBonus = 140f,
-                SimEnterRadiusMeters = 210f,
-                SimExitRadiusMeters = 265f
+                SimEnterRadiusMeters = simEnterRadius,
+                SimExitRadiusMeters = simExitRadius
             };
-            var budget = new ChunkResourceBudget
+            var captureBudget = new ChunkResourceBudget
             {
                 FrameUploadBudgetMs = 6.0f,
                 MaxConcurrentWorkerBuilds = 2,
-                MaxResidentChunks = 48,
+                MaxResidentChunks = 64,
                 MaxResidentMeshBytes = 256L * 1024L * 1024L,
                 MaxDisposalsPerFrame = 4
             };
 
-            var worldRoot = new GameObject("WorldStreamingDemoRoot");
             TrafficSimulationEngine engine = null;
             TrafficVisualRenderer vehicleRenderer = null;
 
-            var assLines = new StringBuilder(32768);
-            WriteAssHeader(assLines);
+            var simStepSamplesMs = new List<double>(TotalFrames);
+            var swapSamplesMs = new List<double>(32);
+            var renderCaptureSamplesMs = new List<double>(TotalFrames);
+            var uploadSamplesMs = new List<double>(TotalFrames);
+            var epochSwapFrames = new List<int>(16);
+            int uploadExceeded6Ms = 0;
+            long peakResidentMeshBytes = 0L;
+
+            using var owner = new GeometryResourceOwner(EditorUtility.IsPersistent);
+            var worldRoot = new GameObject("WorldStreamingDemoRoot");
+            owner.SetRoot(worldRoot);
+            bool previousManualStepping = Ps2PedestrianActor.UseManualStepping;
+            var catalog = ScriptableObject.CreateInstance<HanoiMaterialCatalog>();
 
             try
             {
-                var initialDesc = OsmRoadNetworkMapAdapter.ToMapDescriptor(network);
-                var trafficConfig = TrafficConfig.Default;
-                trafficConfig.RandomSeed = 12345u;
-                engine = new TrafficSimulationEngine(initialDesc, targetVehicleCount: 160, globalMaxSpeedMps: 13.9f, trafficConfig);
-                vehicleRenderer = new TrafficVisualRenderer();
+                DemoRecorderStaging.LoadMaterials(catalog);
+                DemoRecorderStaging.SetupLighting(worldRoot.transform);
+                DemoRecorderStaging.CreateHorizonBackdrop(worldRoot.transform, catalog.GroundPlaneMaterial, owner);
+                var providers = DemoRecorderStaging.CreateProviders(catalog);
+                providers.LotPlanningContext = network;
 
-                // Debounce epoch swaps to >= 75 ticks (2.5s) so vehicles flow smoothly without thrashing
+                Debug.Log($"[WorldStreamingDemoRecorder] Capture: {network.Segments.Count} segments, " +
+                          $"{network.Buildings.Count} buildings, {catalog.LoadBuildingLibrary().Count} active variants.");
+
+                var initialDesc = OsmRoadNetworkMapAdapter.ToMapDescriptor(network, applyWidthTaper: true);
+                StreetLotSceneBuilder.PrewarmPlan(
+                    network, hasSidewalks: true, enableServiceAlleyInfill: true, enableInteriorBlockInfill: true);
+                var trafficConfig = trafficConfigOverride ?? TrafficConfig.Default;
+                if (!trafficConfigOverride.HasValue) trafficConfig.RandomSeed = 12345u;
+                engine = new TrafficSimulationEngine(
+                    initialDesc,
+                    targetVehicleCount: targetVehicleCount,
+                    globalMaxSpeedMps: globalMaxSpeedMps,
+                    config: trafficConfig,
+                    initialCapacity: Math.Max(2048, targetVehicleCount + 128),
+                    spawnInitialFleet: !spawnAfterInitialEpoch);
+                vehicleRenderer = new TrafficVisualRenderer();
+                vehicleRenderer.SetVehicleMeshes(catalog.MotorbikeMesh, catalog.SedanMesh, catalog.TruckMesh, catalog.BusMesh);
+
                 var simResidency = new SimulationResidencyCoordinator(
                     minTicksBetweenRebuilds: 75,
                     mesoFactory: g => new VoronoiMesoCoordinator(g));
 
-                using (var controller = new WorldStreamingController(dataSource, worldRoot.transform, policy, budget, providers, generateColliders: false))
+                var swPhase = new Stopwatch();
+
+                using (var audit = new StreamingCaptureAudit(auditPath))
+                using (var controller = new WorldStreamingController(dataSource, worldRoot.transform, policy, captureBudget, providers, generateColliders: false))
                 using (var capture = new OffscreenFrameCaptureSession(null, "WorldStreamingDemoCamera", Width, Height, samples: 4))
                 using (var rawStream = new FileStream(rawPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
                 {
                     Camera cam = capture.Camera;
-                    cam.clearFlags = CameraClearFlags.SolidColor;
-                    cam.backgroundColor = new Color(0.55f, 0.66f, 0.78f, 1f);
-                    cam.nearClipPlane = 0.5f;
-                    cam.farClipPlane = 2000f;
-                    cam.fieldOfView = 48f;
+                    bool isStreetStyle = pathMode == DemoCameraPathMode.StreetLevelNguyenTrai ||
+                                         pathMode == DemoCameraPathMode.RushHourNguyenTrai;
+                    if (isStreetStyle)
+                    {
+                        var preset = string.Equals(Environment.GetEnvironmentVariable("HANOI_LIGHTING_PRESET"), "SoftDaylight", StringComparison.OrdinalIgnoreCase)
+                            ? HanoiLightingPreset.HanoiSoftDaylight
+                            : HanoiLightingPreset.GoldenHourWet;
+                        HanoiLighting.Apply(updateReflectionEnvironment: true, preset: preset, targetCamera: cam);
+                        cam.clearFlags = CameraClearFlags.Skybox;
+                    }
+                    else
+                    {
+                        cam.clearFlags = CameraClearFlags.SolidColor;
+                        cam.backgroundColor = new Color(0.55f, 0.66f, 0.78f, 1f);
+                    }
+                    cam.nearClipPlane = isStreetStyle ? 0.25f : 2f;
+                    cam.farClipPlane = 850f;
+                    cam.fieldOfView = isStreetStyle ? 58f : 48f;
 
                     float dt = 1f / Fps;
-                    EvaluateCameraRig(0f, center, halfSpan, out Vector3 prevAnchor, out _, out _);
+                    DemoRecorderStaging.EvaluateRig(pathMode, 0f, out Vector3 prevAnchor, out Vector3 initCamPos, out Vector3 initLookTarget);
+                    cam.transform.position = initCamPos;
+                    cam.transform.LookAt(initLookTarget, Vector3.up);
 
-                    // Warm-up initial anchor so frame 0 opens on a rich populated scene (LOD0 near + LOD1 far)
-                    for (int w = 0; w < 40; w++)
+                    var initialAnchor = new StreamingAnchorState(prevAnchor, Vector3.zero, (initLookTarget - initCamPos).normalized);
+                    var warmup = Stopwatch.StartNew();
+                    do
                     {
-                        controller.Tick(new StreamingAnchorState(prevAnchor, Vector3.zero, Vector3.forward));
-                        Thread.Sleep(5);
+                        controller.Tick(initialAnchor);
+                        if (warmup.Elapsed.TotalSeconds > 30)
+                            throw new TimeoutException("Streaming did not settle before frame zero.");
+                        if (controller.Telemetry.InFlightWorkerCount > 0) Thread.Sleep(1);
+                    } while (controller.Telemetry.InFlightWorkerCount > 0 || controller.Telemetry.PendingUploadCount > 0);
+
+                    // Warm up exclusively before F000 on the local simulation window
+                    if (!simResidency.TickAtStepBoundary(initialAnchor, grid, in policy, controller.Topology, engine))
+                        throw new InvalidOperationException("No initial traffic graph.");
+
+                    if (spawnAfterInitialEpoch)
+                    {
+                        engine.AutoManageDemand = true;
+                        engine.RespawnAll();
                     }
-                    // Pre-step traffic 45 ticks so vehicles are already cruising smoothly at frame 0
-                    for (int s = 0; s < 45; s++) engine.Step(dt);
 
-                    for (int f = 0; f < TotalFrames; f++)
+                    engine.CurrentSpawnProtection = SpawnProtectionVolume.Disabled;
+                    for (int s = 0; s < warmupSteps; s++)
                     {
-                        float t = f / (float)(TotalFrames - 1);
-                        EvaluateCameraRig(t, center, halfSpan, out Vector3 anchorPos, out Vector3 camPos, out Vector3 lookTarget);
+                        engine.Step(dt);
+                    }
+
+                    int simStepCounter = warmupSteps;
+                    Ps2PedestrianActor.UseManualStepping = true;
+
+                    for (int f = 0; f < frameCount; f++)
+                    {
+                        float t = frameCount > 1 ? f / (float)(frameCount - 1) : 0f;
+                        DemoRecorderStaging.EvaluateRig(pathMode, t, out Vector3 anchorPos, out Vector3 camPos, out Vector3 lookTarget);
 
                         Vector3 vel = f > 0 ? (anchorPos - prevAnchor) / dt : Vector3.zero;
                         prevAnchor = anchorPos;
@@ -163,209 +266,317 @@ namespace Project.Diagnostics.Editor.Video
 
                         var anchorState = new StreamingAnchorState(anchorPos, vel, (lookTarget - camPos).normalized);
 
+                        // 1. Visual streaming tick
                         controller.Tick(anchorState);
-                        if (controller.Telemetry.InFlightWorkerCount > 0)
+                        var tel = controller.Telemetry;
+                        uploadSamplesMs.Add(tel.LastFrameUploadMs);
+                        if (tel.LastFrameUploadMs > captureBudget.FrameUploadBudgetMs) uploadExceeded6Ms++;
+                        if (tel.EstimatedResidentBytes > peakResidentMeshBytes) peakResidentMeshBytes = tel.EstimatedResidentBytes;
+
+                        // 2. Step-boundary spawn protection & epoch evaluation
+                        SpawnProtectionVolume protection = WorldStreamingManager.BuildSpawnProtectionFromCamera(
+                            cam,
+                            in anchorState,
+                            frustumMarginMeters: 6f,
+                            nearExclusionRadiusMeters: 18f,
+                            lookaheadSeconds: 1.0f);
+                        engine.CurrentSpawnProtection = protection;
+
+                        swPhase.Restart();
+                        bool swapped = simResidency.TickAtStepBoundary(anchorState, grid, in policy, controller.Topology, engine);
+                        swPhase.Stop();
+                        if (swapped)
                         {
-                            Thread.Sleep(3);
-                            controller.Tick(anchorState);
+                            swapSamplesMs.Add(swPhase.Elapsed.TotalMilliseconds);
+                            epochSwapFrames.Add(f);
                         }
 
+                        // 3. Simulation step + deterministic PS2 pedestrian animation step
+                        swPhase.Restart();
                         engine.Step(dt);
-                        simResidency.TickAtStepBoundary(anchorState, grid, in policy, controller.Topology, engine);
+                        swPhase.Stop();
+                        simStepSamplesMs.Add(swPhase.Elapsed.TotalMilliseconds);
+                        Ps2PedestrianActor.StepAllDeterministic(dt);
 
-                        vehicleRenderer.Render(engine, true);
-                        capture.Capture(pngPath: null, rawRgb24: rawStream);
+                        int currentEpoch = simResidency.CurrentEpochNumber;
+                        int activeVehicles = engine.ActiveVehicleCount;
+                        int retainedChunks = simResidency.Retention.CurrentRetainedChunkCount;
+                        int deferredSpawns = engine.LastStepDeferredProtectedSpawns;
 
-                        var tel = controller.Telemetry;
-                        string phaseLabel = t < 0.35f
-                            ? "SW Cruise (LOD1 Proxy -> LOD0 Hanoi Detail)"
-                            : (t < 0.72f ? "Corridor Flythrough (Live Epoch Swap)" : "High Overview (LOD0 Core + LOD1 Ring)");
+                        var stepCounters = new StepChunkTelemetryCounters
+                        {
+                            NewChunkLoads = tel.TotalNewChunkLoads,
+                            LodSwitches = tel.TotalLodSwitches,
+                            Evictions = tel.TotalEvictionsCompleted,
+                            RetainedTraversalChunks = retainedChunks,
+                            DeferredProtectedSpawns = deferredSpawns
+                        };
 
-                        string hudText = string.Format(
+                        audit.RecordCompletedStep(
+                            frameIndex: f,
+                            simulationStep: simStepCounter,
+                            epochNumber: currentEpoch,
+                            engine: engine,
+                            in stepCounters,
+                            isInsideSpawnProtection: (pos, spec) =>
+                                protection.IntersectsVehicleSpawnBox(pos, new float3(0f, 0f, 1f), spec.Length, spec.Width, spec.Height),
+                            isPostWarmup: true);
+
+                        simStepCounter++;
+
+                        // 4. Frame-exact HUD burned directly into RGB24 pixels of frame f
+                        string hudLine1 = string.Format(
                             CultureInfo.InvariantCulture,
-                            "Phase 3 World Streaming  |  {0}\\NAnchor ({1:F0}m, {2:F0}m)  |  Chunks: LOD0={3}  LOD1={4}  |  Loads={5}  Evicts={6}\\NSim Epoch #{7}  |  Vehicles={8}  |  Upload={9:F2} ms  |  EstMem={10:F1} MB",
-                            phaseLabel,
-                            anchorPos.x, anchorPos.z,
+                            "F{0:D3}  EPOCH {1}  VEH {2}  |  LOD0 {3}  LOD1 {4}  |  NEW {5}  LODSW {6}  EVICT {7}  RET {8}",
+                            f, currentEpoch, activeVehicles,
                             tel.ResidentLod0Count, tel.ResidentLod1Count,
-                            tel.TotalLoadsCompleted, tel.TotalEvictionsCompleted,
-                            simResidency.CurrentEpochNumber,
-                            engine.ActiveVehicleCount,
-                            tel.LastFrameUploadMs,
-                            tel.EstimatedResidentBytes / (1024f * 1024f));
+                            tel.TotalNewChunkLoads, tel.TotalLodSwitches, tel.TotalEvictionsCompleted, retainedChunks);
 
-                        AppendAssDialogue(assLines, f, Fps, hudText);
+                        string hudLine2 = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "{0}  |  ANCHOR ({1:F0}, {2:F0}) M  |  DEFER {3}  |  (C) OPENSTREETMAP CONTRIBUTORS",
+                            hudLabel, anchorPos.x, anchorPos.z, engine.TotalDeferredProtectedSpawns);
+
+                        swPhase.Restart();
+                        vehicleRenderer.Render(engine, showSignals: true, targetCamera: cam);
+                        capture.Capture(
+                            pngPath: null,
+                            rawRgb24: rawStream,
+                            rawRgb24Overlay: (buf, w, h) => Rgb24BitmapHud.DrawBanner(buf, w, h, hudLine1, hudLine2));
+                        swPhase.Stop();
+                        renderCaptureSamplesMs.Add(swPhase.Elapsed.TotalMilliseconds);
                     }
+
+                    int popBelow = targetVehicleCount == 160 ? 144 : (int)(targetVehicleCount * 0.85f);
+                    int popRecover = targetVehicleCount == 160 ? 152 : (int)(targetVehicleCount * 0.90f);
+                    PopulationRecoveryVerdict popVerdict =
+                        StreamingCaptureAudit.EvaluatePopulationRecoveryGate(audit.PostWarmupVehicleCounts, popBelow, 30, popRecover, 60);
+
+                    // Run separate Default-Budget (2.0 ms upload, no frame disk capture) timing benchmark
+                    DefaultBudgetRuntimeReport defaultBudgetReport = MeasureDefaultBudgetRuntime(
+                        dataSource, grid, in policy, providers, network, frameCount, pathMode,
+                        targetVehicleCount, globalMaxSpeedMps, warmupSteps, trafficConfig, spawnAfterInitialEpoch);
+
+                    WriteSummaryJson(
+                        summaryPath,
+                        frameCount,
+                        simStepSamplesMs,
+                        swapSamplesMs,
+                        renderCaptureSamplesMs,
+                        uploadSamplesMs,
+                        uploadExceeded6Ms,
+                        peakResidentMeshBytes,
+                        epochSwapFrames,
+                        audit,
+                        popVerdict,
+                        defaultBudgetReport);
                 }
 
-                File.WriteAllText(assPath, assLines.ToString(), new UTF8Encoding(false));
-                Debug.Log($"[WorldStreamingDemoRecorder] Captured {TotalFrames} frames ({Width}x{Height}@{Fps}fps) to {rawPath} and {assPath}");
+                Debug.Log($"[WorldStreamingDemoRecorder] Captured {frameCount} {hudLabel} frames ({Width}x{Height}@{Fps}fps) to {rawPath}; summary={summaryPath}");
             }
             finally
             {
+                Ps2PedestrianActor.UseManualStepping = previousManualStepping;
                 vehicleRenderer?.Dispose();
                 engine?.Dispose();
-                if (worldRoot != null) UnityEngine.Object.DestroyImmediate(worldRoot);
+                UnityEngine.Object.DestroyImmediate(catalog);
             }
         }
 
-        private static void EvaluateCameraRig(
-            float t,
-            Vector3 center,
-            float halfSpan,
-            out Vector3 anchorPos,
-            out Vector3 camPos,
-            out Vector3 lookTarget)
+        private struct DefaultBudgetRuntimeReport
         {
-            if (t < 0.72f)
-            {
-                // Smooth diagonal flythrough strictly inside the populated urban bounds
-                float u = t / 0.72f;
-                float smooth = u * u * (3f - 2f * u);
-                float x = Mathf.Lerp(center.x - halfSpan, center.x + halfSpan * 0.85f, smooth);
-                float z = Mathf.Lerp(center.z - halfSpan, center.z + halfSpan * 0.85f, smooth) + Mathf.Sin(u * Mathf.PI) * 28f;
-                anchorPos = new Vector3(x, 0f, z);
-                camPos = anchorPos + new Vector3(-76f, 68f, -86f);
-                lookTarget = anchorPos + new Vector3(48f, 4f, 48f);
-            }
-            else
-            {
-                // Last 28%: pull up smoothly into an elevated orbit over center to show LOD0 inner + LOD1 outer ring
-                float u = (t - 0.72f) / 0.28f;
-                float smooth = u * u * (3f - 2f * u);
-                Vector3 endAnchor = new Vector3(center.x + halfSpan * 0.85f, 0f, center.z + halfSpan * 0.85f);
-                anchorPos = Vector3.Lerp(endAnchor, center, smooth);
-
-                Vector3 startCam = endAnchor + new Vector3(-76f, 68f, -86f);
-                Vector3 endCam = center + new Vector3(-130f, 145f, -150f);
-                camPos = Vector3.Lerp(startCam, endCam, smooth);
-
-                Vector3 startLook = endAnchor + new Vector3(48f, 4f, 48f);
-                lookTarget = Vector3.Lerp(startLook, center, smooth);
-            }
+            public double SimP50Ms;
+            public double SimP95Ms;
+            public double SimMaxMs;
+            public double SwapMaxMs;
+            public double UploadP50Ms;
+            public double UploadP95Ms;
+            public double UploadMaxMs;
+            public int UploadExceeded2MsFrames;
+            public long PeakResidentMeshBytes;
+            public int FinalEpoch;
         }
 
-        private static RoadNetworkData LoadDenseDemoNetwork()
+        private static DefaultBudgetRuntimeReport MeasureDefaultBudgetRuntime(
+            RoadNetworkPartitionSource dataSource,
+            WorldChunkGrid grid,
+            in ChunkResidencyPolicy policy,
+            ChunkMaterialProviders providers,
+            RoadNetworkData network,
+            int frameCount,
+            DemoCameraPathMode pathMode,
+            int targetVehicleCount,
+            float globalMaxSpeedMps,
+            int warmupSteps,
+            TrafficConfig cfg,
+            bool spawnAfterInitialEpoch)
         {
-            string[] candidates =
+            ChunkResourceBudget defaultBudget = ChunkResourceBudget.Default; // 2.0 ms, 2 workers, 64 chunks, 256 MiB
+            var benchRoot = new GameObject("DefaultBudgetRuntimeBenchRoot");
+            var simSamples = new List<double>(frameCount);
+            var uploadSamples = new List<double>(frameCount);
+            double swapMax = 0.0;
+            int exceeded2Ms = 0;
+            long peakBytes = 0L;
+            int finalEpoch = 0;
+
+            var desc = OsmRoadNetworkMapAdapter.ToMapDescriptor(network, applyWidthTaper: true);
+            var sw = new Stopwatch();
+
+            try
             {
-                "Assets/Project/Scenes/NguyenTrai400mRoadNetwork.asset",
-                "Assets/Project/Scenes/DemoRoadNetwork.asset",
-                "Assets/Project/Scenes/GeneratedRoadNetwork.asset"
-            };
-            foreach (string path in candidates)
-            {
-                var asset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(path);
-                if (asset != null && asset.Data != null && asset.Data.Segments.Count > 0)
+                using (var benchEngine = new TrafficSimulationEngine(
+                    desc, targetVehicleCount, globalMaxSpeedMps, cfg,
+                    Math.Max(2048, targetVehicleCount + 128),
+                    spawnInitialFleet: !spawnAfterInitialEpoch))
+                using (var benchController = new WorldStreamingController(dataSource, benchRoot.transform, policy, defaultBudget, providers, generateColliders: false))
                 {
-                    return asset.Data;
-                }
-            }
+                    var simCoord = new SimulationResidencyCoordinator(75, g => new VoronoiMesoCoordinator(g));
+                    float dt = 1f / Fps;
+                    DemoRecorderStaging.EvaluateRig(pathMode, 0f, out Vector3 prevAnchor, out _, out _);
+                    var init = new StreamingAnchorState(prevAnchor, Vector3.zero, Vector3.forward);
 
-            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
-            return File.Exists(osmPath) ? new OsmToRoadNetworkParser().ParseFile(osmPath) : null;
-        }
-
-        private static Bounds ComputeDataBounds(RoadNetworkData network)
-        {
-            bool init = false;
-            Bounds b = new Bounds(Vector3.zero, Vector3.one * 200f);
-            if (network.Segments != null)
-            {
-                for (int i = 0; i < network.Segments.Count; i++)
-                {
-                    var poly = network.Segments[i]?.Polyline;
-                    if (poly == null) continue;
-                    for (int k = 0; k < poly.Length; k++)
+                    var settle = Stopwatch.StartNew();
+                    do
                     {
-                        if (!init) { b = new Bounds(poly[k], Vector3.zero); init = true; }
-                        else b.Encapsulate(poly[k]);
+                        benchController.Tick(init);
+                        if (settle.Elapsed.TotalSeconds > 30) break;
+                        if (benchController.Telemetry.InFlightWorkerCount > 0) Thread.Sleep(1);
+                    } while (benchController.Telemetry.InFlightWorkerCount > 0 || benchController.Telemetry.PendingUploadCount > 0);
+
+                    simCoord.TickAtStepBoundary(init, grid, in policy, benchController.Topology, benchEngine);
+                    if (spawnAfterInitialEpoch)
+                    {
+                        benchEngine.AutoManageDemand = true;
+                        benchEngine.RespawnAll();
                     }
+                    for (int w = 0; w < warmupSteps; w++) benchEngine.Step(dt);
+
+                    for (int f = 0; f < frameCount; f++)
+                    {
+                        float t = frameCount > 1 ? f / (float)(frameCount - 1) : 0f;
+                        DemoRecorderStaging.EvaluateRig(pathMode, t, out Vector3 anchorPos, out Vector3 camPos, out Vector3 lookTarget);
+                        Vector3 vel = f > 0 ? (anchorPos - prevAnchor) / dt : Vector3.zero;
+                        prevAnchor = anchorPos;
+                        var anchor = new StreamingAnchorState(anchorPos, vel, (lookTarget - camPos).normalized);
+
+                        benchController.Tick(anchor);
+                        var tel = benchController.Telemetry;
+                        uploadSamples.Add(tel.LastFrameUploadMs);
+                        if (tel.LastFrameUploadMs > defaultBudget.FrameUploadBudgetMs) exceeded2Ms++;
+                        if (tel.EstimatedResidentBytes > peakBytes) peakBytes = tel.EstimatedResidentBytes;
+
+                        sw.Restart();
+                        if (simCoord.TickAtStepBoundary(anchor, grid, in policy, benchController.Topology, benchEngine))
+                        {
+                            sw.Stop();
+                            if (sw.Elapsed.TotalMilliseconds > swapMax) swapMax = sw.Elapsed.TotalMilliseconds;
+                        }
+
+                        sw.Restart();
+                        benchEngine.Step(dt);
+                        sw.Stop();
+                        simSamples.Add(sw.Elapsed.TotalMilliseconds);
+                    }
+
+                    finalEpoch = simCoord.CurrentEpochNumber;
                 }
             }
-            return b;
-        }
-
-        private static void CreateHorizonBackdrop(Vector3 center)
-        {
-            var plane = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            plane.name = "StreamingHorizonBackdrop";
-            plane.transform.position = new Vector3(center.x, -0.58f, center.z);
-            plane.transform.localScale = new Vector3(260f, 1f, 260f); // 2600m x 2600m continuous base
-            var col = plane.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.DestroyImmediate(col);
-
-            var mr = plane.GetComponent<MeshRenderer>();
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            var mat = new Material(shader)
+            finally
             {
-                name = "HorizonBackdropMat",
-                color = new Color(0.28f, 0.31f, 0.27f, 1f)
-            };
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.05f);
-            mr.sharedMaterial = mat;
-            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            mr.receiveShadows = true;
-        }
-
-        private static void SetupLighting()
-        {
-            var sunGo = new GameObject("DemoSunLight");
-            var sun = sunGo.AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.color = new Color(1.0f, 0.96f, 0.89f, 1f);
-            sun.intensity = 1.3f;
-            sun.shadows = LightShadows.Soft;
-            sunGo.transform.rotation = Quaternion.Euler(46f, -38f, 0f);
-
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.58f, 0.67f, 0.78f, 1f);
-            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.49f, 0.51f, 1f);
-            RenderSettings.ambientGroundColor = new Color(0.28f, 0.27f, 0.25f, 1f);
-        }
-
-        private static HanoiMaterialCatalog LoadHanoiCatalog()
-        {
-            string[] guids = AssetDatabase.FindAssets("t:HanoiMaterialCatalog");
-            if (guids != null && guids.Length > 0)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guids[0]);
-                return AssetDatabase.LoadAssetAtPath<HanoiMaterialCatalog>(path);
+                UnityEngine.Object.DestroyImmediate(benchRoot);
             }
-            return null;
+
+            return new DefaultBudgetRuntimeReport
+            {
+                SimP50Ms = Percentile(simSamples, 0.50),
+                SimP95Ms = Percentile(simSamples, 0.95),
+                SimMaxMs = Percentile(simSamples, 1.00),
+                SwapMaxMs = swapMax,
+                UploadP50Ms = Percentile(uploadSamples, 0.50),
+                UploadP95Ms = Percentile(uploadSamples, 0.95),
+                UploadMaxMs = Percentile(uploadSamples, 1.00),
+                UploadExceeded2MsFrames = exceeded2Ms,
+                PeakResidentMeshBytes = peakBytes,
+                FinalEpoch = finalEpoch
+            };
         }
 
-        private static void WriteAssHeader(StringBuilder sb)
+        private static double Percentile(List<double> values, double p)
         {
-            sb.AppendLine("[Script Info]");
-            sb.AppendLine("ScriptType: v4.00+");
-            sb.AppendLine($"PlayResX: {Width}");
-            sb.AppendLine($"PlayResY: {Height}");
-            sb.AppendLine("ScaledBorderAndShadow: yes");
-            sb.AppendLine();
-            sb.AppendLine("[V4+ Styles]");
-            sb.AppendLine("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding");
-            sb.AppendLine("Style: HUD,Consolas,20,&H00FFFFFF,&H000000FF,&H00101010,&HB0000000,1,0,0,0,100,100,0,0,3,8,0,7,20,20,18,1");
-            sb.AppendLine();
-            sb.AppendLine("[Events]");
-            sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
+            if (values == null || values.Count == 0) return 0.0;
+            var copy = new List<double>(values);
+            copy.Sort();
+            if (p >= 1.0) return copy[copy.Count - 1];
+            int idx = Mathf.Clamp(Mathf.FloorToInt((float)(p * (copy.Count - 1))), 0, copy.Count - 1);
+            return copy[idx];
         }
 
-        private static void AppendAssDialogue(StringBuilder sb, int frameIndex, int fps, string text)
+        private static void WriteSummaryJson(
+            string summaryPath,
+            int frameCount,
+            List<double> simMs,
+            List<double> swapMs,
+            List<double> renderMs,
+            List<double> uploadMs,
+            int uploadExceeded6Ms,
+            long peakResidentMeshBytes,
+            List<int> epochSwapFrames,
+            StreamingCaptureAudit audit,
+            PopulationRecoveryVerdict popVerdict,
+            DefaultBudgetRuntimeReport defaultReport)
         {
-            string start = FormatAssTime(frameIndex / (double)fps);
-            string end = FormatAssTime((frameIndex + 1) / (double)fps);
-            sb.Append("Dialogue: 0,").Append(start).Append(',').Append(end).Append(",HUD,,0,0,0,,").AppendLine(text);
-        }
-
-        private static string FormatAssTime(double seconds)
-        {
-            int totalCs = (int)Math.Round(seconds * 100.0);
-            int cs = totalCs % 100;
-            int totalSec = totalCs / 100;
-            int sec = totalSec % 60;
-            int min = (totalSec / 60) % 60;
-            int hrs = totalSec / 3600;
-            return string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}:{2:00}.{3:00}", hrs, min, sec, cs);
+            var sb = new StringBuilder(4096);
+            sb.AppendLine("{");
+            sb.AppendLine($"  \"frames\": {frameCount},");
+            sb.AppendLine($"  \"fps\": {Fps},");
+            sb.AppendLine($"  \"warmup_steps\": {WarmupSteps},");
+            sb.AppendLine($"  \"epoch_swap_frames\": [{string.Join(", ", epochSwapFrames)}],");
+            sb.AppendLine($"  \"max_same_trip_step_displacement_m\": {audit.MaxSameTripStepDisplacementMeters.ToString("F4", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"  \"worst_displacement_trip_id\": {audit.WorstDisplacementTripId},");
+            sb.AppendLine($"  \"worst_displacement_frame\": {audit.WorstDisplacementFrame},");
+            sb.AppendLine($"  \"visible_protected_birth_violations\": {audit.VisibleProtectedBirthViolations},");
+            sb.AppendLine($"  \"slot_recolor_violations\": {audit.MaxSlotRecolorViolations},");
+            sb.AppendLine("  \"population_recovery_gate\": {");
+            sb.AppendLine($"    \"passed\": {(popVerdict.Passed ? "true" : "false")},");
+            sb.AppendLine($"    \"min_vehicles\": {popVerdict.MinVehicleCount},");
+            sb.AppendLine($"    \"max_consecutive_below_144\": {popVerdict.MaxConsecutiveBelowThreshold},");
+            sb.AppendLine($"    \"worst_recovery_to_152_steps\": {popVerdict.WorstRecoverySteps},");
+            sb.AppendLine($"    \"dip_episodes\": {popVerdict.DipEpisodeCount},");
+            sb.AppendLine($"    \"failure_reason\": \"{popVerdict.FailureReason.Replace("\"", "'")}\"");
+            sb.AppendLine("  },");
+            sb.AppendLine("  \"capture_6ms_budget_timings\": {");
+            sb.AppendLine($"    \"sim_p50_ms\": {Percentile(simMs, 0.50).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"sim_p95_ms\": {Percentile(simMs, 0.95).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"sim_max_ms\": {Percentile(simMs, 1.00).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"swap_count\": {swapMs.Count},");
+            sb.AppendLine($"    \"swap_p50_ms\": {Percentile(swapMs, 0.50).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"swap_max_ms\": {Percentile(swapMs, 1.00).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"render_capture_p50_ms\": {Percentile(renderMs, 0.50).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"render_capture_p95_ms\": {Percentile(renderMs, 0.95).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"render_capture_max_ms\": {Percentile(renderMs, 1.00).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_p50_ms\": {Percentile(uploadMs, 0.50).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_p95_ms\": {Percentile(uploadMs, 0.95).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_max_ms\": {Percentile(uploadMs, 1.00).ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_exceeded_6ms_frames\": {uploadExceeded6Ms},");
+            sb.AppendLine($"    \"peak_estimated_resident_mesh_bytes\": {peakResidentMeshBytes},");
+            sb.AppendLine($"    \"managed_gc_heap_bytes\": {GC.GetTotalMemory(false)},");
+            sb.AppendLine($"    \"graphics_device_memory_mb\": {SystemInfo.graphicsMemorySize}");
+            sb.AppendLine("  },");
+            sb.AppendLine("  \"runtime_default_2ms_budget_timings\": {");
+            sb.AppendLine($"    \"sim_p50_ms\": {defaultReport.SimP50Ms.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"sim_p95_ms\": {defaultReport.SimP95Ms.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"sim_max_ms\": {defaultReport.SimMaxMs.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"swap_max_ms\": {defaultReport.SwapMaxMs.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_p50_ms\": {defaultReport.UploadP50Ms.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_p95_ms\": {defaultReport.UploadP95Ms.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_max_ms\": {defaultReport.UploadMaxMs.ToString("F3", CultureInfo.InvariantCulture)},");
+            sb.AppendLine($"    \"upload_exceeded_2ms_frames\": {defaultReport.UploadExceeded2MsFrames},");
+            sb.AppendLine($"    \"peak_estimated_resident_mesh_bytes\": {defaultReport.PeakResidentMeshBytes},");
+            sb.AppendLine($"    \"final_epoch\": {defaultReport.FinalEpoch}");
+            sb.AppendLine("  }");
+            sb.AppendLine("}");
+            File.WriteAllText(summaryPath, sb.ToString(), new UTF8Encoding(false));
         }
     }
 }

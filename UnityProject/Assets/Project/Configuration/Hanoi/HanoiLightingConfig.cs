@@ -8,11 +8,14 @@ namespace Project.Configuration.Hanoi
     {
         HanoiSoftDaylight = 0,
         GoldenHour = 1,
-        SoftOvercast = 2
+        SoftOvercast = 2,
+        GoldenHourWet = 3
     }
 
     public struct LightingPresetSpec
     {
+        public string HdriFileName;
+        public float AsphaltWetness;
         public float SunElevationDeg;
         public float SunAzimuthOffsetDeg;
         public float SunKelvin;
@@ -54,7 +57,7 @@ namespace Project.Configuration.Hanoi
         public const string SkyBounceLightName = "SkyBounceFillLight";
         public const float SunKelvin = 5500f;
         public const float FogDensity = 0.00085f;
-        public const float ShadowDistance = 320f;
+        public const float ShadowDistance = 150f;
 
         public static HanoiSkyInfo LoadSkyInfo()
         {
@@ -75,9 +78,41 @@ namespace Project.Configuration.Hanoi
 
             switch (preset)
             {
+                case HanoiLightingPreset.GoldenHourWet:
+                    return new LightingPresetSpec
+                    {
+                        HdriFileName = HanoiAssetPaths.HdriGoldenFileName,
+                        AsphaltWetness = 0.58f,
+                        SunElevationDeg = 19.5f,
+                        SunAzimuthOffsetDeg = -28f,
+                        SunKelvin = 4500f,
+                        SunIntensityLinear = 2.85f,
+                        SunIntensityGamma = 1.35f,
+                        ShadowStrength = 0.80f,
+                        FillIntensityLinear = 0.44f,
+                        FillIntensityGamma = 0.30f,
+                        FillColor = new Color(0.64f, 0.78f, 0.98f, 1f),
+                        AmbientSky = new Color(0.50f, 0.58f, 0.76f, 1f),
+                        AmbientEquator = new Color(0.72f, 0.62f, 0.52f, 1f),
+                        AmbientGround = new Color(0.32f, 0.28f, 0.25f, 1f),
+                        FogTint = new Color(0.78f, 0.69f, 0.59f, 1f),
+                        FogDensity = 0.00115f,
+                        SkyExposureLinear = 1.05f,
+                        SkyTint = new Color(0.54f, 0.50f, 0.46f, 1f),
+                        PostExposureLinear = 0.14f,
+                        Contrast = 8f,
+                        Saturation = 5f,
+                        WhiteBalanceTemp = 10f,
+                        BloomIntensity = 0.22f,
+                        VignetteIntensity = 0.11f,
+                        BackdropColor = new Color(0.60f, 0.54f, 0.48f, 1f)
+                    };
+
                 case HanoiLightingPreset.GoldenHour:
                     return new LightingPresetSpec
                     {
+                        HdriFileName = HanoiAssetPaths.HdriGoldenFileName,
+                        AsphaltWetness = 0.25f,
                         SunElevationDeg = 24f,
                         SunAzimuthOffsetDeg = -18f,
                         SunKelvin = 3900f,
@@ -134,6 +169,8 @@ namespace Project.Configuration.Hanoi
                 default: // HanoiSoftDaylight
                     return new LightingPresetSpec
                     {
+                        HdriFileName = HanoiAssetPaths.HdriFileName,
+                        AsphaltWetness = 0.08f,
                         SunElevationDeg = Mathf.Clamp(sky.sun_elevation, 38f, 48f),
                         SunAzimuthOffsetDeg = 0f,
                         SunKelvin = SunKelvin,

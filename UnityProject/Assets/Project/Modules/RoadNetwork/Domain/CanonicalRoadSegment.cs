@@ -4,6 +4,13 @@ using UnityEngine;
 
 namespace Project.RoadNetwork
 {
+    public enum ServiceAlleyKind : byte
+    {
+        None = 0,
+        Shared = 1,
+        MotorbikeOnly = 2
+    }
+
     /// <summary>
     /// Represents an undivided linear road section between two junctions or attribute transitions.
     /// Acts as the parent container for parallel directed lanes.
@@ -35,6 +42,11 @@ namespace Project.RoadNetwork
         /// Highway functional class (motorway, primary, residential, etc.).
         /// </summary>
         public RoadClass RoadClass;
+
+        // Keep access independent of width: a measured wide alley may still exclude cars.
+        public ServiceAlleyKind AlleyKind;
+        public bool IsNarrowAlley => AlleyKind != ServiceAlleyKind.None &&
+                                     TotalWidth > 0f && TotalWidth <= RoadWidthProfile.SharedAlleyWidthMeters;
 
         /// <summary>
         /// Directional traffic permissions (Forward, Backward, TwoWay).

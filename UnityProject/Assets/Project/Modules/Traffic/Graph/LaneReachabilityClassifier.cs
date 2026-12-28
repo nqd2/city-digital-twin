@@ -104,9 +104,11 @@ namespace Project.Traffic
                 float speedLimit = srcLane.SpeedLimitMps > 1.0f ? srcLane.SpeedLimitMps : 11.1f;
                 if (!isNonVehicular && speedLimit > maxNetSpeed) maxNetSpeed = speedLimit;
 
-                // Clamp lane widths to realistic urban range [2.2m .. 4.5m]
-                VehicleTypeMask allowed = VehicleTypeMask.All;
-                float width = srcLane.Width > 0.5f ? math.clamp(srcLane.Width, 2.2f, 4.5f) : 3.2f;
+                // Opposing directions in an alley share one narrow surface; do not widen each to a car lane.
+                VehicleTypeMask allowed = srcSeg?.AllowedVehicleMask ?? VehicleTypeMask.All;
+                float width = srcSeg != null && srcSeg.IsNarrowAlley && srcLane.Width > 0f
+                    ? srcLane.Width
+                    : (srcLane.Width > 0.5f ? math.clamp(srcLane.Width, 2.2f, 4.5f) : 3.2f);
                 bool isTightShortCrossover = !isBoundaryEntry && !isBoundaryExit && (
                     (adjacency.LaneGroupCount[i] == 1 && centerlines.LaneActualLength[i] < 75.0f && (hasNonStraightTurn[i] || connectsToWiderRoad[i])) ||
                     (centerlines.LaneActualLength[i] < 48.0f && hasNonStraightTurn[i] && (adjacency.LaneGroupCount[i] <= 2 || !hasStraightOut[i]))
@@ -117,7 +119,7 @@ namespace Project.Traffic
                 }
                 else if (width < 2.4f || isMinorService || isTightShortCrossover)
                 {
-                    allowed = VehicleTypeMask.Motorbike | VehicleTypeMask.Car;
+                    allowed &= VehicleTypeMask.Motorbike | VehicleTypeMask.Car;
                 }
 
                 graph.Lanes[i] = new LaneData

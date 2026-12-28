@@ -71,7 +71,7 @@ namespace Project.WorldStreaming.Simulation
             RoadNetworkData stitched = topology.BuildStitchedNetwork(activeWindow);
             if (stitched.Lanes == null || stitched.Lanes.Count == 0) return null;
 
-            TrafficMapDescriptor descriptor = OsmRoadNetworkMapAdapter.ToMapDescriptor(stitched);
+            TrafficMapDescriptor descriptor = OsmRoadNetworkMapAdapter.ToMapDescriptor(stitched, applyWidthTaper: true);
             if (descriptor == null || descriptor.Lanes == null || descriptor.Lanes.Count == 0) return null;
 
             TrafficGraphData graph = TrafficGraphBuilder.Build(descriptor, allocator);

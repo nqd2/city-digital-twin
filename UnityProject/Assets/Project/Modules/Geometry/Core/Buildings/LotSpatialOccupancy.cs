@@ -134,7 +134,7 @@ namespace Project.Geometry.Core.Buildings
                 if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
                     continue;
 
-                float walkW = hasSidewalks ? SidewalkMetrics.GetSidewalkWidth(seg.RoadClass) : 0f;
+                float walkW = hasSidewalks ? SidewalkMetrics.GetSidewalkWidth(seg) : 0f;
                 float kerbW = walkW > 0.05f ? SidewalkMetrics.KerbWidth : 0f;
                 float halfW = (seg.TotalWidth > 0f ? seg.TotalWidth * 0.5f : 3.5f) + walkW + kerbW + 0.15f;
 
@@ -248,7 +248,10 @@ namespace Project.Geometry.Core.Buildings
         {
             if (guards == null || guards.Count == 0) return false;
 
-            float hw = width * 0.5f + 0.25f;
+            // Keep projecting balconies and eaves clear of protected edges, including lots
+            // at the ends of a row where the street corner setback can be less than a metre.
+            const float sideClearance = 0.5f;
+            float hw = width * 0.5f + sideClearance;
             Vector2 back = -facadeDir;
             Vector2 front = facadeCenter;
             Vector2 mid = facadeCenter + back * (depth * 0.5f);

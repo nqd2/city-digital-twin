@@ -10,16 +10,18 @@ namespace Project.Visualization.Rendering
     /// <summary>
     /// Zero-GC single-mesh GPU instanced renderer for all vehicle types (Motorbike, Car, Truck, Bus)
     /// and grouped traffic signal poles/beacons.
-    /// Uses 1 unit-box mesh rendered in per-color URP-instanced material buckets so every vehicle class
-    /// and every Green/Yellow/Red signal displays true distinct colors on standard URP shaders
-    /// (avoids URP Simple Lit ignoring MaterialPropertyBlock.SetVectorArray("_BaseColor")).
+    /// Group by mesh and paint separately so changing the brain-role color cannot change vehicle type.
     /// </summary>
     public sealed class TrafficVisualRenderer : IDisposable
     {
         private const int MaxBatchSize = 1023;
-        private const int VehicleBucketCount = 5; // 0: Motorbike, 1: Car-Light, 2: Car-Dark, 3: Truck, 4: Bus
+        private const int MeshTypeCount = 4; // 0: Motorbike, 1: Sedan, 2: Truck, 3: Bus
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int RiderColorId = Shader.PropertyToID("_RiderColor");
+        private static readonly int HelmetColorId = Shader.PropertyToID("_HelmetColor");
         private static readonly int LegacyColorId = Shader.PropertyToID("_Color");
+        private static readonly Color DefaultRiderJacket = new Color(0.16f, 0.42f, 0.46f, 1f);
+        private static readonly Color DefaultRiderHelmet = new Color(0.12f, 0.14f, 0.18f, 1f);
 
         /// <summary>
         /// Render active brain roles when available. Offscreen and other callers can still supply
@@ -29,18 +31,23 @@ namespace Project.Visualization.Rendering
         public IVehicleBrainRoleProvider BrainRoleProvider { get; set; }
 
         private Mesh _unitBoxMesh;
+        private readonly Mesh[] _vehicleMeshes = new Mesh[MeshTypeCount];
 
-        // Distinct URP instanced materials (100% compatible with URP Simple Lit / Unlit)
-        private readonly Material[] _vehicleMaterials = new Material[VehicleBucketCount];
-        private readonly Material[] _instanceColorMaterials = new Material[VehicleBucketCount];
+        // Shared URP GPU-instanced material; per-vehicle paint, rider jacket, and helmet colors
+        // are supplied via MaterialPropertyBlock arrays (0 B GC/frame, 1 draw call per 1023 vehicles).
+        private Material _vehicleMaterial;
         private Material _poleMaterial;
         private Material _signalGreenMat;
         private Material _signalYellowMat;
         private Material _signalRedMat;
 
-        // Preallocated per-bucket matrix buffers (0 B GC per frame)
-        private readonly Matrix4x4[][] _vehicleBatches = new Matrix4x4[VehicleBucketCount][];
-        private readonly int[] _vehicleBatchCounts = new int[VehicleBucketCount];
+        // Preallocated per-mesh-type instance buffers (0 B GC per frame)
+        private readonly Matrix4x4[][] _vehicleBatches = new Matrix4x4[MeshTypeCount][];
+        private readonly Vector4[][] _baseColorBatches = new Vector4[MeshTypeCount][];
+        private readonly Vector4[][] _riderColorBatches = new Vector4[MeshTypeCount][];
+        private readonly Vector4[][] _helmetColorBatches = new Vector4[MeshTypeCount][];
+        private readonly int[] _vehicleBatchCounts = new int[MeshTypeCount];
+        private readonly MaterialPropertyBlock _vehiclePropBlock = new MaterialPropertyBlock();
 
         private readonly Matrix4x4[] _poleBatch = new Matrix4x4[MaxBatchSize];
         private readonly Matrix4x4[] _greenBatch = new Matrix4x4[MaxBatchSize];
@@ -63,30 +70,36 @@ namespace Project.Visualization.Rendering
         public TrafficVisualRenderer()
         {
             _unitBoxMesh = CreateUnitBoxMesh();
-
-            // Distinct high-readability urban fleet palette
-            _vehicleMaterials[0] = CreateInstancedMaterial(new Color(0.95f, 0.45f, 0.14f, 1f), unlit: false, "TrafficMat_Motorbike");
-            _vehicleMaterials[1] = CreateInstancedMaterial(new Color(0.90f, 0.92f, 0.96f, 1f), unlit: false, "TrafficMat_CarSilver");
-            _vehicleMaterials[2] = CreateInstancedMaterial(new Color(0.24f, 0.32f, 0.44f, 1f), unlit: false, "TrafficMat_CarSlate");
-            _vehicleMaterials[3] = CreateInstancedMaterial(new Color(0.20f, 0.54f, 0.88f, 1f), unlit: false, "TrafficMat_Truck");
-            _vehicleMaterials[4] = CreateInstancedMaterial(new Color(0.96f, 0.78f, 0.12f, 1f), unlit: false, "TrafficMat_Bus");
-
-            _instanceColorMaterials[0] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(0), unlit: false, "TrafficMat_BrainCyan");
-            _instanceColorMaterials[1] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(1), unlit: false, "TrafficMat_BrainGreen");
-            _instanceColorMaterials[2] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(2), unlit: false, "TrafficMat_BrainOrange");
-            _instanceColorMaterials[3] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(3), unlit: false, "TrafficMat_BrainGold");
-            _instanceColorMaterials[4] = CreateInstancedMaterial(BrainRoleColorPalette.GetBucketColor(4), unlit: false, "TrafficMat_BrainNeutral");
+            _vehicleMaterial = CreateVehicleMaterial(Color.white, "TrafficMat_VehicleInstanced");
 
             _poleMaterial = CreateInstancedMaterial(new Color(0.14f, 0.17f, 0.22f, 1f), unlit: false, "TrafficMat_SignalPole");
             _signalGreenMat = CreateInstancedMaterial(new Color(0.12f, 0.96f, 0.32f, 1f), unlit: true, "TrafficMat_SignalGreen");
             _signalYellowMat = CreateInstancedMaterial(new Color(1.00f, 0.85f, 0.08f, 1f), unlit: true, "TrafficMat_SignalYellow");
             _signalRedMat = CreateInstancedMaterial(new Color(0.96f, 0.14f, 0.14f, 1f), unlit: true, "TrafficMat_SignalRed");
 
-            for (int b = 0; b < VehicleBucketCount; b++)
+            for (int m = 0; m < MeshTypeCount; m++)
             {
-                _vehicleBatches[b] = new Matrix4x4[MaxBatchSize];
+                _vehicleBatches[m] = new Matrix4x4[MaxBatchSize];
+                _baseColorBatches[m] = new Vector4[MaxBatchSize];
+                _riderColorBatches[m] = new Vector4[MaxBatchSize];
+                _helmetColorBatches[m] = new Vector4[MaxBatchSize];
             }
         }
+
+        /// <summary>
+        /// Assigns optional normalized 3D meshes (bounds [-0.5..0.5, 0..1, -0.5..0.5], +Z forward)
+        /// for GPU-instanced rendering. Caller retains mesh ownership; null slots fall back to unit box.
+        /// </summary>
+        public void SetVehicleMeshes(Mesh motorbike, Mesh sedan, Mesh truck, Mesh bus)
+        {
+            _vehicleMeshes[0] = motorbike;
+            _vehicleMeshes[1] = sedan;
+            _vehicleMeshes[2] = truck;
+            _vehicleMeshes[3] = bus;
+        }
+
+        public bool HasCustomVehicleMeshes =>
+            _vehicleMeshes[0] != null || _vehicleMeshes[1] != null || _vehicleMeshes[2] != null || _vehicleMeshes[3] != null;
 
         /// <summary>
         /// Renders all active vehicles and grouped traffic signal poles/heads for the current frame.
@@ -108,53 +121,122 @@ namespace Project.Visualization.Rendering
 
         private void RenderVehicles(TrafficSimulationState state, UnityEngine.Camera targetCamera)
         {
-            for (int b = 0; b < VehicleBucketCount; b++) _vehicleBatchCounts[b] = 0;
+            Array.Clear(_vehicleBatchCounts, 0, MeshTypeCount);
 
             bool useInstanceColors = UseInstanceColors;
             IVehicleBrainRoleProvider roles = BrainRoleProvider;
-            Material[] activeMaterials = useInstanceColors ? _instanceColorMaterials : _vehicleMaterials;
+            bool linearSpace = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            Vector4 neutralRider = VehicleColorPalette.ToShaderColorVector(DefaultRiderJacket, linearSpace);
+            Vector4 neutralHelmet = VehicleColorPalette.ToShaderColorVector(DefaultRiderHelmet, linearSpace);
 
             int cap = state.Capacity;
             for (int i = 0; i < cap; i++)
             {
                 if (state.InstanceVisible[i] == 0) continue;
 
-                int bucket;
-                if (!useInstanceColors)
-                    bucket = ResolveVehicleBucket(state.Types[i], i);
-                else if (roles != null && roles.TryGetVehicleBrainId(i, out string brainId))
-                    bucket = BrainRoleColorPalette.ResolveBucket(brainId);
-                else
-                    bucket = BrainRoleColorPalette.ResolveInstanceColorBucket(state.InstanceColors[i]);
+                VehicleType type = state.Types[i];
+                uint tripId = state.Behavior[i].TripId;
+                int meshIndex = type == VehicleType.Motorbike ? 0 : type == VehicleType.Truck ? 2 : type == VehicleType.Bus ? 3 : 1;
+                int count = _vehicleBatchCounts[meshIndex];
 
-                int count = _vehicleBatchCounts[bucket];
-                _vehicleBatches[bucket][count] = ConvertMatrix(state.InstanceMatrices[i]);
-                count++;
-                _vehicleBatchCounts[bucket] = count;
-
-                if (count == MaxBatchSize)
+                Matrix4x4 mat = ConvertMatrix(state.InstanceMatrices[i]);
+                if (_vehicleMeshes[meshIndex] != null)
                 {
-                    DrawBatch(activeMaterials[bucket], _vehicleBatches[bucket], count, ShadowCastingMode.On, true, targetCamera);
-                    _vehicleBatchCounts[bucket] = 0;
+                    float yScale = ResolveCustomMeshHeightScale(type);
+                    if (yScale != 1f)
+                    {
+                        mat.m01 *= yScale;
+                        mat.m11 *= yScale;
+                        mat.m21 *= yScale;
+                    }
                 }
+
+                Color bodyColor;
+                Vector4 riderVec;
+                Vector4 helmetVec;
+                if (!useInstanceColors)
+                {
+                    bodyColor = VehicleColorPalette.ResolveBodyColor(type, tripId);
+                    if (type == VehicleType.Motorbike)
+                    {
+                        riderVec = VehicleColorPalette.ToShaderColorVector(VehicleColorPalette.ResolveRiderJacketColor(tripId), linearSpace);
+                        helmetVec = VehicleColorPalette.ToShaderColorVector(VehicleColorPalette.ResolveRiderHelmetColor(tripId), linearSpace);
+                    }
+                    else
+                    {
+                        riderVec = neutralRider;
+                        helmetVec = neutralHelmet;
+                    }
+                }
+                else
+                {
+                    int roleBucket = (roles != null && roles.TryGetVehicleBrainId(i, out string brainId))
+                        ? BrainRoleColorPalette.ResolveBucket(brainId)
+                        : BrainRoleColorPalette.ResolveInstanceColorBucket(state.InstanceColors[i]);
+                    bodyColor = BrainRoleColorPalette.GetBucketColor(roleBucket);
+                    riderVec = neutralRider;
+                    helmetVec = neutralHelmet;
+                }
+
+                _vehicleBatches[meshIndex][count] = mat;
+                _baseColorBatches[meshIndex][count] = VehicleColorPalette.ToShaderColorVector(bodyColor, linearSpace);
+                _riderColorBatches[meshIndex][count] = riderVec;
+                _helmetColorBatches[meshIndex][count] = helmetVec;
+
+                if (++_vehicleBatchCounts[meshIndex] == MaxBatchSize)
+                    FlushVehicleBatch(meshIndex, targetCamera);
             }
 
-            for (int b = 0; b < VehicleBucketCount; b++)
+            for (int m = 0; m < MeshTypeCount; m++)
+                if (_vehicleBatchCounts[m] > 0) FlushVehicleBatch(m, targetCamera);
+        }
+
+        private void FlushVehicleBatch(int meshIndex, UnityEngine.Camera camera)
+        {
+            int count = _vehicleBatchCounts[meshIndex];
+            Mesh mesh = _vehicleMeshes[meshIndex] ?? _unitBoxMesh;
+            if (mesh != null && _vehicleMaterial != null && count > 0)
             {
-                int count = _vehicleBatchCounts[b];
-                if (count > 0)
-                {
-                    DrawBatch(activeMaterials[b], _vehicleBatches[b], count, ShadowCastingMode.On, true, targetCamera);
-                }
+                _vehiclePropBlock.Clear();
+                _vehiclePropBlock.SetVectorArray(BaseColorId, _baseColorBatches[meshIndex]);
+                _vehiclePropBlock.SetVectorArray(RiderColorId, _riderColorBatches[meshIndex]);
+                _vehiclePropBlock.SetVectorArray(HelmetColorId, _helmetColorBatches[meshIndex]);
+
+                Graphics.DrawMeshInstanced(
+                    mesh,
+                    0,
+                    _vehicleMaterial,
+                    _vehicleBatches[meshIndex],
+                    count,
+                    _vehiclePropBlock,
+                    ShadowCastingMode.On,
+                    true,
+                    layer: 0,
+                    camera: camera);
+            }
+            _vehicleBatchCounts[meshIndex] = 0;
+        }
+
+        // Simulation VehicleSpec.Height stores chassis clearance (e.g. Motorbike 1.00m without rider).
+        // Compensate local +Y scale cleanly on custom 3D meshes so seated riders, inox cargo boxes,
+        // and city buses preserve authentic real-world proportions without altering simulation specs.
+        private static float ResolveCustomMeshHeightScale(VehicleType type)
+        {
+            switch (type)
+            {
+                case VehicleType.Motorbike: return 1.48f; // Motorbike + seated helmeted rider (~1.48m total height)
+                case VehicleType.Truck: return 1.12f; // Urban box truck thùng kín inox (~2.52m total height)
+                case VehicleType.Bus: return 1.08f; // City transit bus + roof AC pod (~3.02m total height)
+                default: return 1.00f;
             }
         }
 
-        private static int ResolveVehicleBucket(VehicleType type, int slotIndex)
+        public static int ResolveVehicleBucket(VehicleType type, uint tripId)
         {
             switch (type)
             {
                 case VehicleType.Motorbike: return 0;
-                case VehicleType.Car: return (slotIndex & 1) == 0 ? 1 : 2; // Alternate silver & slate cars
+                case VehicleType.Car: return (tripId & 1u) == 0u ? 1 : 2; // Stable TripId parity (immune to slot compaction!)
                 case VehicleType.Truck: return 3;
                 case VehicleType.Bus: return 4;
                 default: return 1;
@@ -285,10 +367,15 @@ namespace Project.Visualization.Rendering
 
         private void DrawBatch(Material mat, Matrix4x4[] matrices, int count, ShadowCastingMode shadows, bool receiveShadows, UnityEngine.Camera targetCamera)
         {
-            if (mat == null || count <= 0) return;
+            DrawBatch(_unitBoxMesh, mat, matrices, count, shadows, receiveShadows, targetCamera);
+        }
+
+        private void DrawBatch(Mesh mesh, Material mat, Matrix4x4[] matrices, int count, ShadowCastingMode shadows, bool receiveShadows, UnityEngine.Camera targetCamera)
+        {
+            if (mesh == null || mat == null || count <= 0) return;
 
             Graphics.DrawMeshInstanced(
-                _unitBoxMesh,
+                mesh,
                 0,
                 mat,
                 matrices,
@@ -340,6 +427,24 @@ namespace Project.Visualization.Rendering
             return mesh;
         }
 
+        private static Material CreateVehicleMaterial(Color color, string matName)
+        {
+            Shader shader = Shader.Find("Traffic/VehicleInstanced")
+                ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                ?? Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Standard");
+            if (shader == null) return null;
+
+            var mat = new Material(shader)
+            {
+                name = matName,
+                enableInstancing = true
+            };
+            mat.SetColor(BaseColorId, color);
+            mat.SetColor(LegacyColorId, color);
+            return mat;
+        }
+
         private static Material CreateInstancedMaterial(Color color, bool unlit, string matName)
         {
             Shader shader = unlit
@@ -371,16 +476,8 @@ namespace Project.Visualization.Rendering
             SafeDestroy(_unitBoxMesh);
             _unitBoxMesh = null;
 
-            for (int i = 0; i < _vehicleMaterials.Length; i++)
-            {
-                SafeDestroy(_vehicleMaterials[i]);
-                _vehicleMaterials[i] = null;
-            }
-            for (int i = 0; i < _instanceColorMaterials.Length; i++)
-            {
-                SafeDestroy(_instanceColorMaterials[i]);
-                _instanceColorMaterials[i] = null;
-            }
+            SafeDestroy(_vehicleMaterial);
+            _vehicleMaterial = null;
             SafeDestroy(_poleMaterial); _poleMaterial = null;
             SafeDestroy(_signalGreenMat); _signalGreenMat = null;
             SafeDestroy(_signalYellowMat); _signalYellowMat = null;

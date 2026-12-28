@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Project.RoadNetwork;
 using Project.WorldStreaming.Spatial;
+using UnityEngine;
 
 namespace Project.WorldStreaming.Data
 {
@@ -14,6 +15,8 @@ namespace Project.WorldStreaming.Data
     /// </summary>
     public sealed class RoadNetworkPartitionSource : IChunkDataSource
     {
+        public const float SpatialHaloMarginMeters = 24.0f;
+
         private readonly Dictionary<ChunkCoord, ChunkPayload> _chunks;
         private readonly List<ChunkCoord> _sortedCoords;
 
@@ -31,6 +34,13 @@ namespace Project.WorldStreaming.Data
         }
 
         public bool CanProvideChunk(ChunkCoord coord) => _chunks.ContainsKey(coord);
+
+        /// <summary>
+        /// Synchronous O(1) lookup for pre-partitioned offline topology so simulation residency
+        /// does not depend on visual mesh worker completion order or timing.
+        /// </summary>
+        public bool TryGetImmediatePayload(ChunkCoord coord, out ChunkPayload payload) =>
+            _chunks.TryGetValue(coord, out payload);
 
         public Task<ChunkPayload> LoadChunkAsync(ChunkCoord coord, CancellationToken cancellationToken = default)
         {
@@ -178,7 +188,11 @@ namespace Project.WorldStreaming.Data
                 }
             }
 
-            // 6. Build 1-ring boundary halo per chunk (neighbor segments/junctions touching owned endpoints)
+            // 6. Build 1-ring topological + 24 m spatial proximity halo per chunk so multi-hop stubs
+            //    (e.g. a 1 m footway crossing next to a 17.5 m arterial in the neighboring chunk) still
+            //    receive the nearby arterial for sidewalk trimming and building clearance.
+            var spatialHaloByChunk = BuildSpatialRoadHaloMap(source.Segments, buckets, grid, SpatialHaloMarginMeters);
+
             var result = new Dictionary<ChunkCoord, ChunkPayload>(buckets.Count);
             foreach (var kv in buckets)
             {
@@ -215,10 +229,76 @@ namespace Project.WorldStreaming.Data
                     }
                 }
 
+                // Gather nearby layer-0 vehicular road segments within SpatialHaloMarginMeters of chunk bounds
+                if (spatialHaloByChunk.TryGetValue(coord, out var nearbySegs))
+                {
+                    for (int i = 0; i < nearbySegs.Count; i++)
+                    {
+                        var seg = nearbySegs[i];
+                        if (seg == null || owned.SegmentMap.ContainsKey(seg.SegmentId) || !haloSegIds.Add(seg.SegmentId))
+                            continue;
+                        haloSegs.Add(seg);
+                    }
+                }
+
                 result[coord] = new ChunkPayload(coord, grid.GetChunkBounds(coord), owned, haloSegs, haloJuncs);
             }
 
             return result;
+        }
+
+        private static Dictionary<ChunkCoord, List<CanonicalRoadSegment>> BuildSpatialRoadHaloMap(
+            List<CanonicalRoadSegment> segments,
+            Dictionary<ChunkCoord, RoadNetworkData> buckets,
+            WorldChunkGrid grid,
+            float marginMeters)
+        {
+            var map = new Dictionary<ChunkCoord, List<CanonicalRoadSegment>>(buckets.Count);
+            if (segments == null || segments.Count == 0 || marginMeters <= 0f) return map;
+
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var seg = segments[i];
+                if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
+                    continue;
+                if (seg.RoadClass == RoadClass.Footway ||
+                    seg.RoadClass == RoadClass.Cycleway ||
+                    seg.RoadClass == RoadClass.Pedestrian ||
+                    seg.RoadClass == RoadClass.Track ||
+                    seg.RoadClass == RoadClass.Other)
+                    continue;
+
+                float minX = float.MaxValue, maxX = float.MinValue;
+                float minZ = float.MaxValue, maxZ = float.MinValue;
+                for (int p = 0; p < seg.Polyline.Length; p++)
+                {
+                    Vector3 pt = seg.Polyline[p];
+                    if (pt.x < minX) minX = pt.x;
+                    if (pt.x > maxX) maxX = pt.x;
+                    if (pt.z < minZ) minZ = pt.z;
+                    if (pt.z > maxZ) maxZ = pt.z;
+                }
+
+                ChunkCoord cMin = grid.WorldToChunk(new UnityEngine.Vector3(minX - marginMeters, 0f, minZ - marginMeters));
+                ChunkCoord cMax = grid.WorldToChunk(new UnityEngine.Vector3(maxX + marginMeters, 0f, maxZ + marginMeters));
+
+                for (int cz = cMin.Z; cz <= cMax.Z; cz++)
+                {
+                    for (int cx = cMin.X; cx <= cMax.X; cx++)
+                    {
+                        var coord = new ChunkCoord(cx, cz);
+                        if (!buckets.ContainsKey(coord)) continue;
+                        if (!map.TryGetValue(coord, out var list))
+                        {
+                            list = new List<CanonicalRoadSegment>(16);
+                            map[coord] = list;
+                        }
+                        list.Add(seg);
+                    }
+                }
+            }
+
+            return map;
         }
 
         private static void CollectHaloForJunction(

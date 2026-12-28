@@ -27,14 +27,28 @@ Traffic simulation code also adapts concepts from [maajor/OSMTrafficSim](https:/
 ## Quick Start
 
 1. Open Unity Hub, click **Add project from disk**, and select `UnityProject/`.
-2. Open one of the scenes in `UnityProject/Assets/Project/Scenes/`:
-   - `TrafficSimulationDemo.unity`
-   - `TrafficBrainDemo.unity`
-   - `TrafficBrainBoulevardDemo.unity`
-   - `NguyenTrai_200.unity`, `NguyenTrai_500.unity`, `NguyenTrai_1000.unity`, `NguyenTrai_2000.unity`
-3. Press **Play**.
-   - Move the camera with `WASD` and hold the right mouse button to look around.
-   - Press `H` to toggle the traffic HUD.
+2. For the static demo, open `Assets/Project/Scenes/TrafficSimulationDemo.unity` or `Assets/NgaTuSo500.unity`.
+3. For the streamed walk, run **Tools > Hanoi Twin > Bake Offline Hanoi Map (From OSM PBF)** first. This converts `TestData/OSM/hanoi.osm.pbf` into a local `Assets/StreamingAssets/HanoiMap/` store. Bake once after cloning and again when the source map or store format changes. The generated store is not in Git.
+4. Open `Assets/Project/Scenes/NguyenTrai.unity` for the walk. Press **Play**, use `WASD` to move, `F5` to switch between walking and free flight, and `H` to toggle the traffic HUD.
+
+For a 12-second third-person capture without the diagnostics overlay, run `Project.Diagnostics.Editor.Video.ThirdPersonSidewalkRecorder.RecordSidewalkWalkBatchMode` via the Unity Editor's `-executeMethod` in batch mode with graphics enabled. Encode the result from the repository root:
+
+```sh
+ffmpeg -f rawvideo -pixel_format rgb24 -video_size 1280x720 -framerate 30 -i TestResults/NguyenTraiWalk/frames.rgb24 -vf vflip -c:v libx264 -crf 19 -pix_fmt yuv420p TestResults/NguyenTraiWalk/walk.mp4
+```
+
+### Nguyễn Trãi fleet presets
+
+With `NguyenTrai.unity` active in Play Mode, choose **TrafficFramework > Nguyen Trai > Fleet** → **200**, **500**, **1000** or **2000**. This respawns the fleet and resets trip statistics for that run. Stopping Play leaves the scene and benchmark default at 500 vehicles.
+
+### Optional Brain demos
+
+| Unity menu under `TrafficFramework` | Source scene | Local output |
+| --- | --- | --- |
+| Build Brain Demo Scene | `TrafficSimulationDemo` | `TrafficBrainDemo.unity` (120 vehicles) |
+| Build Boulevard Rush Hour Brain Demo Scene | `NguyenTrai` | `TrafficBrainBoulevardDemo.unity` (3,000 vehicles, strict boundary flow) |
+
+The recording commands create a missing demo automatically. Use **Build** again to refresh a local demo after changing its source. This replaces the generated copy, not the source scene. Generated demos are excluded from Git and aren't added to Build Settings. Neither demo requires the HUST character.
 
 ## Generate a New Map
 
@@ -51,16 +65,12 @@ Traffic simulation code also adapts concepts from [maajor/OSMTrafficSim](https:/
 ├── UnityProject/
 │   ├── Assets/
 │   │   ├── Project/
-│   │   │   ├── Editor/            # Road/building generators, editor window, scene setup
+│   │   │   ├── Bootstrap/         # Simulation hosts, streaming and player wiring
+│   │   │   ├── Configuration/     # City assets and material providers
 │   │   │   ├── Hanoi/             # Lighting, materials, shaders, satellite textures
-│   │   │   ├── Runtime/
-│   │   │   │   ├── MapData/       # OSM parser, coordinate transform, road network data
-│   │   │   │   ├── Navigation/    # NavMesh helpers
-│   │   │   │   ├── Traffic/       # Adapters, rendering, HUD, camera viewer
-│   │   │   │   ├── TrafficBrainAdapter/
-│   │   │   │   └── TrafficFramework/
-│   │   │   ├── Scenes/            # Demo and Nguyen Trai density scenes
-│   │   │   └── Tests/             # 15 EditMode and 3 PlayMode test files
+│   │   │   ├── Modules/           # Map import, geometry, traffic, AI, visualization and diagnostics
+│   │   │   ├── Scenes/            # Main demo, Nguyễn Trãi and road network assets
+│   │   │   └── Tests/             # EditMode and PlayMode suites
 │   │   ├── ThirdParty/
 │   │   │   └── BrainFramework/    # Vendored BrainSelector code
 │   │   └── NgaTuSo500.unity

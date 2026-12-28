@@ -17,7 +17,8 @@ namespace Project.Configuration.Hanoi
         IBuildingMaterialProvider,
         IBuildingVariantCatalog,
         IBuildingPrefabProvider,
-        IBuildingVariantMeshProvider
+        IBuildingVariantMeshProvider,
+        IStreetDressingProvider
     {
         [Header("Architecture & Roads")]
         public Material KitMaterial;
@@ -41,6 +42,24 @@ namespace Project.Configuration.Hanoi
 
         [Header("Building Library")]
         public List<BuildingVariant> BuildingLibrary = new List<BuildingVariant>();
+
+        [Header("Street Dressing (Trees, Poles, Clutter, Pedestrians)")]
+        public List<GameObject> TreePrefabs = new List<GameObject>();
+        public GameObject StreetLampArterialPrefab;
+        public GameObject UtilityPoleAlleyPrefab;
+        public GameObject PlanterBoxPrefab;
+        public List<GameObject> SidewalkClutterPrefabs = new List<GameObject>();
+        public List<GameObject> ScooterPrefabs = new List<GameObject>();
+        public Material PowerlineMaterial;
+        public List<GameObject> CharacterPrefabsPS2 = new List<GameObject>();
+        public GameObject TrafficPolicePrefabPS2;
+        public GameObject ProtagonistPrefab;
+
+        [Header("Vehicles (Normalized 3D Traffic Meshes)")]
+        public Mesh MotorbikeMesh;
+        public Mesh SedanMesh;
+        public Mesh TruckMesh;
+        public Mesh BusMesh;
 
         private readonly Dictionary<string, Mesh> _scaledVariantMeshCache = new Dictionary<string, Mesh>();
 
@@ -72,22 +91,39 @@ namespace Project.Configuration.Hanoi
 
         public GameObject GetBuildingVariantPrefab(int libraryIndex)
         {
-            if (BuildingLibrary == null || libraryIndex < 0 || libraryIndex >= BuildingLibrary.Count)
+            var lib = BuildingLibrary;
+            if (lib == null || libraryIndex < 0 || libraryIndex >= lib.Count)
                 return null;
-            var variant = BuildingLibrary[libraryIndex];
+            var variant = lib[libraryIndex];
             return variant != null ? variant.gameObject : null;
         }
 
         public Mesh AcquireTwoSubmeshVariantMesh(int libraryIndex, float scaleX, float scaleZ, out bool callerOwnsMesh)
         {
             callerOwnsMesh = false;
-            if (BuildingLibrary == null || libraryIndex < 0 || libraryIndex >= BuildingLibrary.Count)
+            var lib = BuildingLibrary;
+            if (lib == null || libraryIndex < 0 || libraryIndex >= lib.Count)
                 return null;
-            var variant = BuildingLibrary[libraryIndex];
+            var variant = lib[libraryIndex];
             Mesh mesh = BuildTwoSubmeshVariantMesh(variant, scaleX, scaleZ);
             callerOwnsMesh = mesh != null;
             return mesh;
         }
+
+        public IReadOnlyList<GameObject> GetTreePrefabs() => TreePrefabs;
+        public GameObject GetArterialPolePrefab() => StreetLampArterialPrefab;
+        public GameObject GetAlleyPolePrefab() => UtilityPoleAlleyPrefab;
+        public GameObject GetPlanterBoxPrefab() => PlanterBoxPrefab;
+        public IReadOnlyList<GameObject> GetSidewalkClutterPrefabs() => SidewalkClutterPrefabs;
+        public GameObject GetScooterPrefab(int variantIndex)
+        {
+            if (ScooterPrefabs == null || ScooterPrefabs.Count == 0) return null;
+            int idx = ((variantIndex % ScooterPrefabs.Count) + ScooterPrefabs.Count) % ScooterPrefabs.Count;
+            return ScooterPrefabs[idx];
+        }
+        public Material GetPowerlineMaterial() => PowerlineMaterial;
+        public IReadOnlyList<GameObject> GetCharacterPrefabs() => CharacterPrefabsPS2;
+        public GameObject GetTrafficPolicePrefab() => TrafficPolicePrefabPS2;
 
         private void OnDisable()
         {

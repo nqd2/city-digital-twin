@@ -1,9 +1,11 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using Project.Bootstrap;
 using Project.Import.Osm;
 using Project.RoadNetwork;
+using Project.Traffic;
 using Project.WorldStreaming.Scheduling;
 using Unity.Mathematics;
 using UnityEngine;
@@ -127,6 +129,123 @@ namespace Project.Tests.PlayMode
 
                 Assert.AreEqual(0, worldRoot.transform.childCount,
                     "Shutdown must leave 0 leaked chunk GameObjects under WorldRoot.");
+            }
+            finally
+            {
+                Object.Destroy(hostGo);
+                Object.Destroy(worldRoot);
+                Object.Destroy(anchorGo);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CameraFlythrough_PreservesPerTripPoseContinuityAcrossMultipleEpochSwaps()
+        {
+            string osmPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "TestData", "OSM", "nguyen_trai_r200.osm"));
+            Assert.IsTrue(File.Exists(osmPath), $"Missing OSM fixture: {osmPath}");
+            RoadNetworkData network = new OsmToRoadNetworkParser().ParseFile(osmPath);
+
+            var hostGo = new GameObject("PlayMode_ContinuityHost");
+            var worldRoot = new GameObject("PlayMode_ContinuityWorldRoot");
+            var anchorGo = new GameObject("PlayMode_ContinuityAnchor");
+
+            try
+            {
+                var trafficMgr = hostGo.AddComponent<TrafficSimulationManager>();
+                trafficMgr.AutoStart = false;
+                trafficMgr.RenderVehicles = false;
+                trafficMgr.VehicleCount = 50;
+                trafficMgr.FixedStepSec = 1f / 30f;
+                trafficMgr.InitializeSimulation(network);
+                trafficMgr.Session.SetPaused(true);
+
+                var streamingMgr = hostGo.AddComponent<WorldStreamingManager>();
+                streamingMgr.AutoStart = false;
+                streamingMgr.WorldRoot = worldRoot.transform;
+                streamingMgr.TrafficManager = trafficMgr;
+                streamingMgr.AnchorTransform = anchorGo.transform;
+                streamingMgr.ChunkSizeMeters = 128f;
+                streamingMgr.EnableSimulationResidency = true;
+                streamingMgr.EnableVoronoiMesoOnSwap = true;
+                streamingMgr.MinTicksBetweenSimRebuilds = 4;
+
+                streamingMgr.Policy = new ChunkResidencyPolicy
+                {
+                    Lod0RadiusMeters = 130f,
+                    Lod1RadiusMeters = 300f,
+                    HysteresisMarginMeters = 20f,
+                    PrefetchLookaheadSeconds = 1.5f,
+                    PrefetchMinSpeedMps = 4.0f,
+                    PrefetchPriorityBonus = 100f,
+                    SimEnterRadiusMeters = 140f,
+                    SimExitRadiusMeters = 185f
+                };
+
+                streamingMgr.InitializeWithNetwork(network);
+                anchorGo.transform.position = new Vector3(-120f, 35f, -120f);
+
+                // Settle initial visual chunks
+                for (int f = 0; f < 25; f++) yield return null;
+
+                var prevPositions = new Dictionary<uint, float3>(128);
+                int lastEpoch = streamingMgr.SimulationResidency.CurrentEpochNumber;
+                int epochSwapsObserved = 0;
+                float maxSwapBoundaryJump = 0f;
+
+                for (int step = 0; step < 90; step++)
+                {
+                    float t = step / 89f;
+                    anchorGo.transform.position = Vector3.Lerp(
+                        new Vector3(-120f, 35f, -120f),
+                        new Vector3(120f, 35f, 120f),
+                        t);
+
+                    yield return null;
+
+                    // Advance exactly 1 fixed step (1/30s) so physical max displacement per step is <= ~0.75m
+                    trafficMgr.Session.StepOnce(1f / 30f);
+
+                    int curEpoch = streamingMgr.SimulationResidency.CurrentEpochNumber;
+                    bool swappedThisStep = curEpoch != lastEpoch;
+                    if (swappedThisStep) epochSwapsObserved++;
+                    lastEpoch = curEpoch;
+
+                    var engine = trafficMgr.Engine;
+                    var seen = new HashSet<uint>();
+                    for (int v = 0; v < engine.State.Capacity; v++)
+                    {
+                        if (engine.State.Active[v] == 0) continue;
+                        uint tripId = engine.State.Behavior[v].TripId;
+                        float3 pos = engine.State.Kinematics[v].Position;
+                        seen.Add(tripId);
+
+                        if (prevPositions.TryGetValue(tripId, out float3 prevPos))
+                        {
+                            float disp = math.distance(prevPos, pos);
+                            if (swappedThisStep && disp > maxSwapBoundaryJump)
+                            {
+                                maxSwapBoundaryJump = disp;
+                            }
+                            Assert.LessOrEqual(disp, 1.25f,
+                                $"TripId {tripId} jumped {disp:F3} m across single 30Hz step (epoch={curEpoch}, swapped={swappedThisStep})!");
+                        }
+                        prevPositions[tripId] = pos;
+                    }
+
+                    var dead = new List<uint>();
+                    foreach (var kv in prevPositions)
+                    {
+                        if (!seen.Contains(kv.Key)) dead.Add(kv.Key);
+                    }
+                    for (int i = 0; i < dead.Count; i++) prevPositions.Remove(dead[i]);
+                }
+
+                Assert.GreaterOrEqual(epochSwapsObserved, 2,
+                    "Expected at least 2 epoch swaps across flythrough to exercise multi-swap continuity.");
+
+                streamingMgr.Shutdown();
+                trafficMgr.ClearSimulation();
+                yield return null;
             }
             finally
             {

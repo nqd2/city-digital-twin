@@ -27,9 +27,12 @@ namespace Project.Diagnostics.Editor.Recording
 
         internal string FramePath(int index) => Path.Combine(FramesDirectory, $"frame_{index:D04}.png");
 
-        internal void CopyMidShotPreview(int shot, int shotLength)
+        internal void CopyMidShotPreview(int shot, int shotLength) =>
+            CopyPreviewFrame(shot, shot * shotLength + shotLength / 2);
+
+        internal void CopyPreviewFrame(int shot, int frame)
         {
-            string sourcePath = FramePath(shot * shotLength + shotLength / 2);
+            string sourcePath = FramePath(frame);
             string destPath = Path.Combine(OutputDirectory, $"preview_shot{shot + 1}.png");
             if (File.Exists(sourcePath)) File.Copy(sourcePath, destPath, overwrite: true);
         }

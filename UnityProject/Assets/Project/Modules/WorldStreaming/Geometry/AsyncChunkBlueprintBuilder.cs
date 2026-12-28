@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Project.Geometry.Core.Common;
+using Project.Import.Osm;
+using Project.Map.Osm;
 using Project.WorldStreaming.Data;
 using Project.WorldStreaming.Scheduling;
 
@@ -58,7 +61,8 @@ namespace Project.WorldStreaming.Geometry
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var b = payload.Bounds;
-                    ChunkBlueprintSet set = targetLod == ChunkLodLevel.Lod0
+                    bool isLod0 = targetLod == ChunkLodLevel.Lod0;
+                    ChunkBlueprintSet set = isLod0
                         ? ChunkMeshBlueprintGenerator.BuildLod0(
                             payload.OwnedNetwork,
                             payload.BuildHaloContextNetwork(),
@@ -71,6 +75,13 @@ namespace Project.WorldStreaming.Geometry
                             cancellationToken,
                             _triangulator);
 
+                    if (payload.RawFeatures != null && payload.RawFeatures.Count > 0)
+                    {
+                        List<FeatureRenderRequest> requests = ClassifyRawFeatures(payload.RawFeatures, cancellationToken);
+                        FeatureMeshBuilder.BuildChunkFeatures(requests, set, isLod0, cancellationToken, _triangulator);
+                        set.ComputeMetrics();
+                    }
+
                     return new ChunkBuildArtifact(payload, targetLod, set);
                 }, cancellationToken).ConfigureAwait(false);
             }
@@ -78,6 +89,51 @@ namespace Project.WorldStreaming.Geometry
             {
                 _concurrencyGate.Release();
             }
+        }
+
+        public static List<FeatureRenderRequest> ClassifyRawFeatures(
+            IReadOnlyList<LosslessOsmFeatureRecord> rawFeatures,
+            CancellationToken cancellationToken = default)
+        {
+            var requests = new List<FeatureRenderRequest>(rawFeatures.Count);
+            for (int i = 0; i < rawFeatures.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                LosslessOsmFeatureRecord record = rawFeatures[i];
+                if (record == null) continue;
+
+                ClassifiedFeature classified = FeatureClassification.Classify(record);
+                requests.Add(ToRenderRequest(classified));
+            }
+            return requests;
+        }
+
+        public static FeatureRenderRequest ToRenderRequest(ClassifiedFeature classified)
+        {
+            return new FeatureRenderRequest
+            {
+                OsmKindName = classified.OsmKind.ToString(),
+                OsmId = classified.OsmId,
+                PartIndex = classified.PartIndex,
+                ModelType = (FeatureModelType)(ushort)classified.ModelKind,
+                Representation = (FeatureRepresentationType)(byte)classified.RepresentationKind,
+                Reason = classified.Reason,
+                ExplicitHeightMeters = classified.ExplicitHeightMeters,
+                HeightIsExplicit = classified.HeightIsExplicit,
+                ExplicitWidthMeters = classified.ExplicitWidthMeters,
+                WidthIsExplicit = classified.WidthIsExplicit,
+                ExplicitLevels = classified.ExplicitLevels,
+                LevelsAreExplicit = classified.LevelsAreExplicit,
+                ElevationMeters = classified.ElevationMeters,
+                HasShelter = classified.HasShelter,
+                OrientationDegrees = classified.OrientationDegrees,
+                HasOrientation = classified.HasOrientation,
+                IsLinearOrArea = classified.IsLinearOrArea,
+                Layer = classified.Layer,
+                ColorHexOrKey = classified.ColorHexOrKey,
+                Rings = classified.Rings,
+                RingRoles = classified.RingRoles
+            };
         }
 
         public void Dispose()

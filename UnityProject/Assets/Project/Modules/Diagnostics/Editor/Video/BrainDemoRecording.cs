@@ -3,15 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using BrainFrameWork;
-using Project.Bootstrap;
 using Project.Diagnostics.Editor.Recording;
 using Project.Geometry.Editor;
-using Project.RoadNetwork;
 using Project.RoadNetwork.Unity;
 using Project.Traffic;
 using Project.Traffic.Adapters;
 using Project.TrafficAI.BrainAdapter;
 using Project.Visualization.Rendering;
+using Project.Visualization.UI;
 using Unity.Mathematics;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -38,57 +37,22 @@ namespace Project.Diagnostics.Editor
 
         internal static void Record(BrainVideoPresetConfig preset, bool isBatchmode, List<Pose> cameraTrack = null)
         {
-            var output = new RecordingOutputLayout(preset.OutputFolder);
-            output.ResetFrames();
-            string outDir = output.OutputDirectory;
-            string framesDir = output.FramesDirectory;
-
-            // 1. Open target scene read-only (NEVER save or overwrite any scene)
-            string activeScenePath = preset.ScenePath;
-            string fullScenePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", activeScenePath));
-            if (!File.Exists(fullScenePath))
-            {
-                throw new FileNotFoundException(
-                    $"[TrafficBrainVideoRecorder] Required scene not found: {activeScenePath}",
-                    activeScenePath);
-            }
-
-            EditorSceneManager.OpenScene(activeScenePath, OpenSceneMode.Single);
-
-            // 2. Resolve RoadNetworkData from scene TrafficSimulationManager or DemoRoadNetwork.asset
-            RoadNetworkData data = null;
-            var sceneSimManager = UnityEngine.Object.FindObjectOfType<TrafficSimulationManager>();
-            if (sceneSimManager != null &&
-                sceneSimManager.NetworkAsset != null &&
-                sceneSimManager.NetworkAsset.Data != null &&
-                sceneSimManager.NetworkAsset.Data.Lanes != null &&
-                sceneSimManager.NetworkAsset.Data.Lanes.Count > 0)
-            {
-                data = sceneSimManager.NetworkAsset.Data;
-            }
-            else
-            {
-                var sharedAsset = AssetDatabase.LoadAssetAtPath<RoadNetworkAsset>(TrafficBrainVideoRecorder.SharedDemoNetworkAssetPath);
-                if (sharedAsset != null && sharedAsset.Data != null && sharedAsset.Data.Lanes != null && sharedAsset.Data.Lanes.Count > 0)
-                {
-                    data = sharedAsset.Data;
-                }
-            }
-
-            if (data == null || data.Lanes == null || data.Lanes.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    "[TrafficBrainVideoRecorder] Could not load valid RoadNetworkData from TrafficBrainDemo.unity or DemoRoadNetwork.asset.");
-            }
-
-            Debug.Log($"[TrafficBrainVideoRecorder] Opened {activeScenePath} (read-only). Loaded map: " +
+            if (!isBatchmode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            var sceneSimManager = TrafficBrainDemoSetup.OpenForRecording(preset.ScenePath);
+            var data = sceneSimManager.NetworkAsset.Data;
+            Debug.Log($"[TrafficBrainVideoRecorder] Opened {preset.ScenePath}: " +
                       $"{data.Segments.Count} segments, {data.Lanes.Count} lanes, {data.Junctions.Count} junctions.");
 
-            if (preset.UseMedianShot && (sceneSimManager == null || sceneSimManager.NetworkAsset == null ||
+            if (preset.UseMedianShot && (
                 (cameraTrack == null && sceneSimManager.VehicleCount != preset.TargetVehicles) || !sceneSimManager.Config.StrictBoundaryToBoundaryFlow ||
                 !sceneSimManager.Config.RandomizeInitialFleet ||
                 data.Metadata == null || !Mathf.Approximately(data.Metadata.RadiusMeters, preset.FocusRadiusMeters)))
                 throw new InvalidOperationException("Rebuild the Nguyen Trai boulevard scene before recording this preset.");
+
+            var output = new RecordingOutputLayout(preset.OutputFolder);
+            output.ResetFrames();
+            string outDir = output.OutputDirectory;
+            string framesDir = output.FramesDirectory;
 
             int width = preset.Width;
             int height = preset.Height;
@@ -101,7 +65,7 @@ namespace Project.Diagnostics.Editor
 
             // Reuse a scene camera or create one owned by the capture session.
             using var capture = new OffscreenFrameCaptureSession(
-                Camera.main ?? UnityEngine.Object.FindObjectOfType<Camera>(), "RecordCamera", width, height, 2);
+                sceneSimManager.GetComponent<TrafficSimulationHud>().Viewer.GetComponent<Camera>(), "RecordCamera", width, height, 2);
             Camera cam = capture.Camera;
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.fieldOfView = 55f;

@@ -424,6 +424,14 @@ namespace Project.Traffic
             kin.Speed = newSpeed;
             kin.Acceleration = accel;
             beh.TransitState = (byte)VehicleTransitState.TraversingJunction;
+            if (newSpeed < 0.4f)
+            {
+                beh.WaitTimer += DeltaTime;
+            }
+            else
+            {
+                beh.WaitTimer = 0f;
+            }
 
             bool hasSetOffset = (ov.OverrideFlags & VehicleControlOverride.FlagLateral) != 0 &&
                                 ov.LateralIntent == (byte)LateralControlIntent.SetLateralOffset;

@@ -19,8 +19,27 @@ namespace Project.Traffic
         private bool _isPaused;
         private ITrafficDecisionProvider _attachedDecisionProvider;
         private TrafficDecisionOptions _attachedDecisionOptions = TrafficDecisionOptions.Default;
+        private Func<int, float, bool> _preStepGate;
 
         public event Action<TrafficSimulationEngine> OnSimulationInitialized;
+
+        /// <summary>
+        /// Optional step-boundary gate invoked immediately before each actual fixed simulation step
+        /// in both <see cref="Advance"/> and <see cref="StepOnce"/> (never called when paused or 0 substeps run).
+        /// Return false to hold the step when required streamed simulation data is still loading.
+        /// </summary>
+        public void SetPreStepGate(Func<int, float, bool> gate)
+        {
+            _preStepGate = gate;
+        }
+
+        public void ClearPreStepGate(Func<int, float, bool> gate)
+        {
+            if (_preStepGate == gate)
+            {
+                _preStepGate = null;
+            }
+        }
 
         public TrafficSimulationEngine Engine => _engine;
         public bool IsInitialized => _engine != null && _engine.IsInitialized;
@@ -135,6 +154,13 @@ namespace Project.Traffic
             int subSteps = 0;
             while (_stepAccumulator >= step && subSteps < maxSubSteps)
             {
+                if (_preStepGate != null && !_preStepGate(_engine.StepIndex, step))
+                {
+                    // Hold simulation state without burning steps when required chunk I/O is pending
+                    _stepAccumulator = Mathf.Min(_stepAccumulator, step);
+                    break;
+                }
+
                 _engine.Step(step);
                 _stepAccumulator -= step;
                 subSteps++;
@@ -156,6 +182,10 @@ namespace Project.Traffic
         {
             if (!IsInitialized) return;
             _isPaused = true;
+            if (_preStepGate != null && !_preStepGate(_engine.StepIndex, dt))
+            {
+                return;
+            }
             _engine.Step(dt);
         }
 

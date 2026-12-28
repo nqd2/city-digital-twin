@@ -101,6 +101,8 @@ namespace Project.RoadNetwork.Topology
                         SubSegmentIndex = sliceIdx,
                         RoadName = road.RoadName ?? "",
                         RoadClass = roadClass,
+                        AlleyKind = widthMode == RoadWidthCalibrationMode.VietnamUrbanRealistic && roadClass == RoadClass.Service
+                            ? road.AlleyKind : ServiceAlleyKind.None,
                         Oneway = oneway,
                         ForwardLaneCount = forwardLanes,
                         BackwardLaneCount = backwardLanes,
@@ -253,7 +255,8 @@ namespace Project.RoadNetwork.Topology
                 totalLanes,
                 hasExplicitLanes,
                 widthMode,
-                widthScale);
+                widthScale,
+                road.AlleyKind);
             widthConf = SourceConfidence.Inferred;
         }
 

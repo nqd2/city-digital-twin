@@ -23,10 +23,12 @@ namespace Project.Import.Osm
                 buildings.Add(new CanonicalBuilding
                 {
                     OsmWayId = f.OsmWayId,
+                    Layer = f.Layer,
                     Name = f.Name,
                     BuildingType = f.BuildingType,
                     BuildingLevels = f.BuildingLevels,
                     Height = f.Height,
+                    MinHeight = f.MinHeight,
                     RoofShape = f.RoofShape,
                     FootprintLocal = f.FootprintLocal,
                     OsmNodeIds = f.OsmNodeIds

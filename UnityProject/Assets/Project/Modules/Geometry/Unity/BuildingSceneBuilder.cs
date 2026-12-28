@@ -29,6 +29,8 @@ namespace Project.Geometry.Unity
         private readonly IBuildingMaterialProvider _materials;
         private readonly IBuildingVariantCatalog _variantCatalog;
         private readonly IBuildingVariantMeshProvider _variantMeshProvider;
+        private readonly IBuildingPrefabProvider _prefabProvider;
+        private readonly Func<GameObject, Transform, GameObject> _prefabInstantiator;
         private readonly IPolygonTriangulator2D _triangulator;
         private readonly Func<string, Material> _legacyMaterialResolver;
 
@@ -47,13 +49,22 @@ namespace Project.Geometry.Unity
             IBuildingVariantCatalog variantCatalog = null,
             IBuildingVariantMeshProvider variantMeshProvider = null,
             IPolygonTriangulator2D triangulator = null,
-            Func<string, Material> legacyMaterialResolver = null)
+            Func<string, Material> legacyMaterialResolver = null,
+            IBuildingPrefabProvider prefabProvider = null,
+            Func<GameObject, Transform, GameObject> prefabInstantiator = null)
         {
             _materials = materials;
             _variantCatalog = variantCatalog;
             _variantMeshProvider = variantMeshProvider;
+            _prefabProvider = prefabProvider;
+            _prefabInstantiator = prefabInstantiator ?? DefaultRuntimeInstantiate;
             _triangulator = triangulator ?? EarClippingTriangulator2D.Instance;
             _legacyMaterialResolver = legacyMaterialResolver;
+        }
+
+        private static GameObject DefaultRuntimeInstantiate(GameObject prefab, Transform parent)
+        {
+            return UnityEngine.Object.Instantiate(prefab, parent);
         }
 
         public void Dispose()
@@ -244,6 +255,15 @@ namespace Project.Geometry.Unity
             var cleanPts = FootprintObbSolver.CleanFootprint(building.FootprintLocal);
             if (cleanPts.Length < 3) return null;
 
+            cleanPts = BuildingRoadClearanceClipper.ClipAgainstRoads(building, cleanPts, RoadSegments, out bool wasClipped);
+            if (wasClipped)
+            {
+                Vector3 sum = Vector3.zero;
+                for (int i = 0; i < cleanPts.Length; i++) sum += cleanPts[i];
+                center = sum / cleanPts.Length;
+                center.y = BaseElevationY;
+            }
+
             float polyArea = Mathf.Abs(FootprintObbSolver.ComputeSignedAreaXZ(cleanPts));
             Obb2D obb = FootprintObbSolver.ComputeMinimumAreaObb(cleanPts);
             float rectangularity = obb.Area > 0.1f ? Mathf.Clamp01(polyArea / obb.Area) : 0f;
@@ -280,7 +300,8 @@ namespace Project.Geometry.Unity
             Transform parent,
             GeometryResourceOwner owner)
         {
-            if (_variantCatalog == null || _variantMeshProvider == null || rectangularity < 0.80f || building.BuildingLevels > 7.5f)
+            if (_variantCatalog == null || (_variantMeshProvider == null && _prefabProvider == null) ||
+                rectangularity < 0.80f || building.BuildingLevels > 7.5f || building.MinHeight > 0.05f)
                 return null;
 
             float dotU = Mathf.Abs(Vector2.Dot(nearestRoadDir, obb.AxisU));
@@ -328,6 +349,31 @@ namespace Project.Geometry.Unity
             float scaleX = frontage / Mathf.Max(chosen.Frontage, 0.1f);
             float scaleZ = fit.scale;
 
+            Vector2 facadeOrigin2D = obb.Center + facadeDir2D * (lotDepth * 0.5f);
+            Vector3 worldPos = new Vector3(facadeOrigin2D.x, BaseElevationY, facadeOrigin2D.y);
+            Quaternion worldRot = Quaternion.LookRotation(new Vector3(facadeDir2D.x, 0f, facadeDir2D.y), Vector3.up);
+
+            // Prefer instantiating multi-material LOD prefabs (e.g. LibraryV2) when IBuildingPrefabProvider is supplied
+            if (_prefabProvider != null)
+            {
+                GameObject variantPrefab = _prefabProvider.GetBuildingVariantPrefab(chosen.LibraryIndex);
+                if (variantPrefab != null)
+                {
+                    float desiredDepthScale = lotDepth / Mathf.Max(chosen.Depth, 0.1f);
+                    float safeScaleZ = Mathf.Clamp(Mathf.Min(scaleZ, desiredDepthScale), 0.42f, 1.18f);
+                    GameObject inst = _prefabInstantiator(variantPrefab, parent);
+                    if (inst != null)
+                    {
+                        inst.name = objName;
+                        inst.transform.SetPositionAndRotation(worldPos, worldRot);
+                        inst.transform.localScale = new Vector3(scaleX, 1.0f, safeScaleZ);
+                        owner?.TrackOwnedGameObject(inst);
+                        return inst;
+                    }
+                }
+            }
+
+            if (_variantMeshProvider == null) return null;
             Mesh mesh = _variantMeshProvider.AcquireTwoSubmeshVariantMesh(chosen.LibraryIndex, scaleX, scaleZ, out bool callerOwnsMesh);
             if (mesh == null) return null;
 
@@ -342,10 +388,6 @@ namespace Project.Geometry.Unity
             {
                 owner?.RegisterOwnedMesh(mesh);
             }
-
-            Vector2 facadeOrigin2D = obb.Center + facadeDir2D * (lotDepth * 0.5f);
-            Vector3 worldPos = new Vector3(facadeOrigin2D.x, BaseElevationY, facadeOrigin2D.y);
-            Quaternion worldRot = Quaternion.LookRotation(new Vector3(facadeDir2D.x, 0f, facadeDir2D.y), Vector3.up);
 
             int vCount = mesh.vertexCount;
             var uv2 = new Vector4[vCount];

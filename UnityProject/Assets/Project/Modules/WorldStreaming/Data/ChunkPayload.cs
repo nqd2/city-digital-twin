@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Project.Map.Osm;
 using Project.RoadNetwork;
 using Project.WorldStreaming.Spatial;
 
@@ -7,7 +8,8 @@ namespace Project.WorldStreaming.Data
 {
     /// <summary>
     /// Immutable-by-convention data payload for a single streamed chunk.
-    /// Holds features exclusively owned by <see cref="Coord"/> plus a read-only 1-ring boundary halo
+    /// Holds features exclusively owned by <see cref="Coord"/>, optional lossless OSM feature records,
+    /// cross-chunk owner dependencies for multi-chunk long features, and a read-only 1-ring boundary halo
     /// of neighboring road segments/junctions so geometry builders can synthesize seamless tapers and sidewalks.
     /// </summary>
     public sealed class ChunkPayload
@@ -17,19 +19,25 @@ namespace Project.WorldStreaming.Data
         public RoadNetworkData OwnedNetwork { get; }
         public IReadOnlyList<CanonicalRoadSegment> BoundaryHaloSegments { get; }
         public IReadOnlyList<CanonicalJunction> BoundaryHaloJunctions { get; }
+        public IReadOnlyList<LosslessOsmFeatureRecord> RawFeatures { get; }
+        public IReadOnlyList<ChunkCoord> OwnerDependencies { get; }
 
         public ChunkPayload(
             ChunkCoord coord,
             ChunkBounds2D bounds,
             RoadNetworkData ownedNetwork,
             IReadOnlyList<CanonicalRoadSegment> boundaryHaloSegments = null,
-            IReadOnlyList<CanonicalJunction> boundaryHaloJunctions = null)
+            IReadOnlyList<CanonicalJunction> boundaryHaloJunctions = null,
+            IReadOnlyList<LosslessOsmFeatureRecord> rawFeatures = null,
+            IReadOnlyList<ChunkCoord> ownerDependencies = null)
         {
             Coord = coord;
             Bounds = bounds;
             OwnedNetwork = ownedNetwork ?? new RoadNetworkData();
             BoundaryHaloSegments = boundaryHaloSegments ?? Array.Empty<CanonicalRoadSegment>();
             BoundaryHaloJunctions = boundaryHaloJunctions ?? Array.Empty<CanonicalJunction>();
+            RawFeatures = rawFeatures ?? Array.Empty<LosslessOsmFeatureRecord>();
+            OwnerDependencies = ownerDependencies ?? Array.Empty<ChunkCoord>();
         }
 
         public bool IsEmpty =>
@@ -38,7 +46,8 @@ namespace Project.WorldStreaming.Data
             (OwnedNetwork.Buildings == null || OwnedNetwork.Buildings.Count == 0) &&
             (OwnedNetwork.WaterBodies == null || OwnedNetwork.WaterBodies.Count == 0) &&
             (OwnedNetwork.LandAreas == null || OwnedNetwork.LandAreas.Count == 0) &&
-            (OwnedNetwork.Trees == null || OwnedNetwork.Trees.Count == 0);
+            (OwnedNetwork.Trees == null || OwnedNetwork.Trees.Count == 0) &&
+            (RawFeatures == null || RawFeatures.Count == 0);
 
         /// <summary>
         /// Creates a shallow halo-augmented <see cref="RoadNetworkData"/> view containing owned + halo

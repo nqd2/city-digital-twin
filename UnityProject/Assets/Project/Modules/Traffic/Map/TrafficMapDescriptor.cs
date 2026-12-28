@@ -27,6 +27,9 @@ namespace Project.Traffic
         public long SegmentId;
         public ulong OsmWayId;
         public TrafficRoadClass RoadClass = TrafficRoadClass.Residential;
+        public bool IsNarrowAlley;
+        // A source restriction may narrow, never expand, the graph's physical eligibility rules.
+        public VehicleTypeMask AllowedVehicleMask = VehicleTypeMask.All;
         public bool IsOneway;
         public bool IsRoundabout;
         public bool IsBridge;
@@ -62,6 +65,8 @@ namespace Project.Traffic
         public bool IsRoundabout;
         public sbyte Layer;
         public bool IsMinorService;
+        // A short approach was absorbed into this lane inside a wider crossing.
+        internal bool RequiresCurbEntry;
 
         /// <summary>
         /// Optional explicit downstream successor lane IDs.

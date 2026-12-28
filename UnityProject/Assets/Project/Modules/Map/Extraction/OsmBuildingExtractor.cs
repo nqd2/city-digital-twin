@@ -12,10 +12,12 @@ namespace Project.Map.Extraction
     public class OsmBuildingFeature
     {
         public ulong OsmWayId;
+        public sbyte Layer;
         public string Name = "";
         public string BuildingType = "yes";
         public float BuildingLevels = 3.0f;
         public float Height = 10.5f;
+        public float MinHeight = 0.0f;
         public string RoofShape = "flat";
         public Vector3[] FootprintLocal;
         public ulong[] OsmNodeIds;
@@ -81,6 +83,16 @@ namespace Project.Map.Extraction
                     height = pH;
                 }
 
+                float minHeight = 0.0f;
+                if (rawWay.Tags.TryGetValue("min_height", out string minHStr))
+                {
+                    float parsedMinH = OsmTagReader.ParseWidthValue(minHStr);
+                    if (parsedMinH > 0f && height > parsedMinH + 0.5f)
+                    {
+                        minHeight = parsedMinH;
+                    }
+                }
+
                 string name = OsmTagReader.ReadLocalizedName(rawWay.Tags, preferEnglish: true);
 
                 string roofShape = "flat";
@@ -89,10 +101,12 @@ namespace Project.Map.Extraction
                 buildings.Add(new OsmBuildingFeature
                 {
                     OsmWayId = rawWay.Id,
+                    Layer = OsmTagReader.ParseLayer(rawWay.Tags, out _, out _),
                     Name = name,
                     BuildingType = bldType,
                     BuildingLevels = levels,
                     Height = height,
+                    MinHeight = minHeight,
                     RoofShape = roofShape,
                     FootprintLocal = footprint.ToArray(),
                     OsmNodeIds = nodeIds.ToArray()

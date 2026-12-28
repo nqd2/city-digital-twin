@@ -1,3 +1,4 @@
+using Project.Configuration.Hanoi;
 using Project.Traffic;
 using Project.Visualization.Rendering;
 using UnityEngine;
@@ -14,6 +15,10 @@ namespace Project.Bootstrap
     [MovedFrom(true, "Project.Runtime.Traffic", "Project.Runtime.Traffic", "TrafficSimulationManager")]
     public class TrafficSimulationManager : TrafficSimulationHostBehaviour
     {
+        [Header("Hanoi V2 Visuals")]
+        [Tooltip("Optional HanoiMaterialCatalog supplying V2 3D vehicle meshes (motorbike, sedan, truck, bus).")]
+        public HanoiMaterialCatalog MaterialCatalog;
+
         private TrafficVisualRenderer _renderer;
         private TrafficLaneWireframeRenderer _wireframeRenderer;
 
@@ -21,11 +26,25 @@ namespace Project.Bootstrap
         {
             if (RenderVehicles)
             {
-                _renderer = new TrafficVisualRenderer
-                {
-                    UseInstanceColors = ColorVehiclesByBrain
-                };
+                _renderer = CreateVehicleRenderer();
             }
+        }
+
+        private TrafficVisualRenderer CreateVehicleRenderer()
+        {
+            var renderer = new TrafficVisualRenderer
+            {
+                UseInstanceColors = ColorVehiclesByBrain
+            };
+            if (MaterialCatalog != null)
+            {
+                renderer.SetVehicleMeshes(
+                    MaterialCatalog.MotorbikeMesh,
+                    MaterialCatalog.SedanMesh,
+                    MaterialCatalog.TruckMesh,
+                    MaterialCatalog.BusMesh);
+            }
+            return renderer;
         }
 
         protected override void OnRenderFrame()
@@ -37,7 +56,7 @@ namespace Project.Bootstrap
             {
                 if (_renderer == null)
                 {
-                    _renderer = new TrafficVisualRenderer();
+                    _renderer = CreateVehicleRenderer();
                 }
 
                 // Honor the legacy host tint switch without changing serialized manager settings.

@@ -81,6 +81,9 @@ namespace Project.Geometry.Core.Sidewalks
             new Vector2(KerbWidth, KerbHeight),
         };
 
+        public static float GetSidewalkWidth(CanonicalRoadSegment segment) =>
+            segment.IsNarrowAlley ? 0f : GetSidewalkWidth(segment.RoadClass);
+
         public static float GetSidewalkWidth(RoadClass rc)
         {
             switch (rc)

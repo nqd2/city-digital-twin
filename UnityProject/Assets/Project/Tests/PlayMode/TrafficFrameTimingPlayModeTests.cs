@@ -21,7 +21,7 @@ namespace Project.Tests.PlayMode
     [Category("Benchmark")]
     public class TrafficFrameTimingPlayModeTests
     {
-        private const string ScenePath = "Assets/Project/Scenes/NguyenTrai_500.unity";
+        private const string ScenePath = "Assets/Project/Scenes/NguyenTrai.unity";
         private const int WarmupFrames = 15;
         private const int MeasuredFrames = 45;
 
@@ -79,7 +79,14 @@ namespace Project.Tests.PlayMode
                 SceneManager.sceneLoaded -= OnLoaded;
             }
 
-            Assert.IsNotNull(manager, "TrafficSimulationManager must exist in NguyenTrai_500.unity.");
+            Assert.IsNotNull(manager, "TrafficSimulationManager must exist in NguyenTrai.unity.");
+
+            float deadline = Time.realtimeSinceStartup + 30f;
+            while (!manager.IsInitialized && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.IsTrue(manager.IsInitialized, "TrafficSimulationManager must initialize from streamed chunks.");
+
+            Assert.AreEqual(500, manager.VehicleCount, "The saved benchmark fleet must default to 500.");
 
             using var mainThread = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 64);
             using var renderThread = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Render Thread", 64);
@@ -135,7 +142,7 @@ namespace Project.Tests.PlayMode
                 $"RenderThread Med/P95={profile.RenderThreadMedianMs:F3}/{profile.RenderThreadP95Ms:F3}ms | " +
                 $"ProfGC Med/P95={profile.GcAllocBytesMedianPerFrame:F0}/{profile.GcAllocBytesP95PerFrame:F0}B/f");
 
-            Assert.Greater(profile.ActiveVehicles, 100, "NguyenTrai_500 must simulate active vehicles.");
+            Assert.Greater(profile.ActiveVehicles, 100, "NguyenTrai must simulate active vehicles.");
             Assert.Less(profile.SimCpuMedianMs, 16.0, "Simulation CPU median time must stay within 16ms budget.");
         }
 

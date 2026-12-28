@@ -31,6 +31,23 @@ namespace Project.Traffic
             out VehicleType vType,
             out byte subLane)
         {
+            return PickOriginLaneWithClearance(
+                graph, state, in config, SpawnProtectionVolume.Disabled, 2.0f,
+                ref rng, out vType, out subLane, out _);
+        }
+
+        public int PickOriginLaneWithClearance(
+            TrafficGraphData graph,
+            TrafficSimulationState state,
+            in TrafficConfig config,
+            in SpawnProtectionVolume spawnProtection,
+            float spawnDistAlongLane,
+            ref Unity.Mathematics.Random rng,
+            out VehicleType vType,
+            out byte subLane,
+            out bool deferredByProtection)
+        {
+            deferredByProtection = false;
             vType = config.SampleVehicleType(ref rng);
             VehicleSpec spec = VehicleSpec.Get(vType, config.Profile);
             subLane = 0;
@@ -42,11 +59,41 @@ namespace Project.Traffic
             if (poolLen == 0) return -1;
 
             int maxAttempts = strictBoundary ? math.max(12, poolLen) : 12;
+
+            // Fast unaltered path when no camera spawn protection is active (preserves exact historical RNG & replay!)
+            if (!spawnProtection.IsEnabled)
+            {
+                for (int attempt = 0; attempt < maxAttempts; attempt++)
+                {
+                    int laneIdx = useBoundary
+                        ? graph.BoundaryEntryLanes[rng.NextInt(0, poolLen)]
+                        : corePool[rng.NextInt(0, poolLen)];
+
+                    LaneData lane = graph.Lanes[laneIdx];
+                    if (lane.Length < spec.Length + 3.0f) continue;
+
+                    if ((lane.AllowedVehicleMask & (byte)VehicleSpec.ToMask(vType)) == 0)
+                    {
+                        vType = VehicleType.Motorbike;
+                        spec = VehicleSpec.Get(vType, config.Profile);
+                    }
+
+                    if (state.LaneStats[laneIdx].TailClearance >= spec.Length + 3.0f)
+                    {
+                        subLane = SampleSubLane(in lane, in spec, in config, ref rng);
+                        return laneIdx;
+                    }
+                }
+                return -1;
+            }
+
+            // Protected path: preserve exact bounded RNG sampling first, then check true 3D spawn OBB without extra RNG draws.
+            int firstSampledPoolPos = -1;
+            bool rejectedByView = false;
             for (int attempt = 0; attempt < maxAttempts; attempt++)
             {
-                int laneIdx = useBoundary
-                    ? graph.BoundaryEntryLanes[rng.NextInt(0, poolLen)]
-                    : corePool[rng.NextInt(0, poolLen)];
+                int poolPos = rng.NextInt(0, poolLen);
+                int laneIdx = useBoundary ? graph.BoundaryEntryLanes[poolPos] : corePool[poolPos];
 
                 LaneData lane = graph.Lanes[laneIdx];
                 if (lane.Length < spec.Length + 3.0f) continue;
@@ -57,15 +104,79 @@ namespace Project.Traffic
                     spec = VehicleSpec.Get(vType, config.Profile);
                 }
 
-                // Require enough entry clearance so newly spawned vehicle never overlaps an existing queue
                 if (state.LaneStats[laneIdx].TailClearance >= spec.Length + 3.0f)
                 {
                     subLane = SampleSubLane(in lane, in spec, in config, ref rng);
-                    return laneIdx;
+                    if (IsOriginCandidateSafeAndRoutable(
+                        graph, laneIdx, spawnDistAlongLane, vType, in spec, subLane, config.Profile, in spawnProtection))
+                    {
+                        return laneIdx;
+                    }
+
+                    rejectedByView = true;
+                    firstSampledPoolPos = poolPos;
+                    break;
                 }
             }
 
+            if (!rejectedByView) return -1;
+
+            // Deterministic zero-RNG fallback scan over remaining candidates matching vType, clearance, reachability, and view safety.
+            byte reqMask = (byte)VehicleSpec.ToMask(vType);
+            for (int offset = 1; offset < poolLen; offset++)
+            {
+                int candPoolPos = (firstSampledPoolPos + offset) % poolLen;
+                int candLaneIdx = useBoundary ? graph.BoundaryEntryLanes[candPoolPos] : corePool[candPoolPos];
+                LaneData candLane = graph.Lanes[candLaneIdx];
+
+                if ((candLane.AllowedVehicleMask & reqMask) == 0) continue;
+                if (candLane.Length < spec.Length + 3.0f) continue;
+                if (state.LaneStats[candLaneIdx].TailClearance < spec.Length + 3.0f) continue;
+
+                byte candSubLane = (spec.CanUseSubLane != 0 && candLane.AllowsSubLane)
+                    ? (byte)math.min((int)subLane, math.max(0, candLane.SubLaneCount - 1))
+                    : (byte)0;
+
+                if (IsOriginCandidateSafeAndRoutable(
+                    graph, candLaneIdx, spawnDistAlongLane, vType, in spec, candSubLane, config.Profile, in spawnProtection))
+                {
+                    subLane = candSubLane;
+                    return candLaneIdx;
+                }
+            }
+
+            deferredByProtection = true;
             return -1;
+        }
+
+        private bool IsOriginCandidateSafeAndRoutable(
+            TrafficGraphData graph,
+            int laneIdx,
+            float distAlongLane,
+            VehicleType vType,
+            in VehicleSpec spec,
+            byte subLane,
+            TrafficProfile profile,
+            in SpawnProtectionVolume spawnProtection)
+        {
+            LaneData lane = graph.Lanes[laneIdx];
+            float latOffset = TrafficGraphQueries.ComputeSubLaneOffset(lane, vType, spec, subLane, profile);
+            TrafficGraphQueries.EvaluatePolyline(
+                graph.LaneCenterlinePoints, graph.LaneCenterlineCumDist,
+                lane.CenterlineStart, lane.CenterlineCount,
+                math.clamp(distAlongLane, 0f, lane.Length), lane.EntryPosition, lane.EntryForward,
+                out float3 pos, out float3 fwd);
+
+            float3 right = new float3(fwd.z, 0f, -fwd.x);
+            pos += right * latOffset;
+
+            if (spawnProtection.IntersectsVehicleSpawnBox(pos, fwd, spec.Length, spec.Width, spec.Height))
+            {
+                return false;
+            }
+
+            ReachableTargets targets = GetReachableTargets(graph, laneIdx, vType);
+            return targets.DrivableLanes.Length > 0 || targets.BoundaryExits.Length > 0;
         }
 
         public int PickDestinationLane(
