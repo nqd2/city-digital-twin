@@ -35,10 +35,10 @@ namespace Project.Geometry.Unity.Rendering
             if (_cache.TryGetValue(id, out var cached)) return cached;
 
             var tpl = new CachedPrefabTemplate { Supported = true, Parts = new List<PrefabPart>() };
-            var filters = prefab.GetComponentsInChildren<MeshFilter>(true);
+            var filters = CollectTargetMeshFilters(prefab);
             Matrix4x4 rootInv = prefab.transform.worldToLocalMatrix;
 
-            for (int i = 0; i < filters.Length; i++)
+            for (int i = 0; i < filters.Count; i++)
             {
                 var mf = filters[i];
                 var mr = mf.GetComponent<MeshRenderer>();
@@ -84,6 +84,30 @@ namespace Project.Geometry.Unity.Rendering
         public void Clear()
         {
             _cache.Clear();
+        }
+
+        private static List<MeshFilter> CollectTargetMeshFilters(GameObject prefab)
+        {
+            var result = new List<MeshFilter>(4);
+            var lodGroup = prefab.GetComponentInChildren<LODGroup>(true);
+            if (lodGroup != null)
+            {
+                LOD[] lods = lodGroup.GetLODs();
+                if (lods != null && lods.Length > 0 && lods[0].renderers != null)
+                {
+                    for (int i = 0; i < lods[0].renderers.Length; i++)
+                    {
+                        Renderer ren = lods[0].renderers[i];
+                        if (ren == null) continue;
+                        var mf = ren.GetComponent<MeshFilter>();
+                        if (mf != null) result.Add(mf);
+                    }
+                    if (result.Count > 0) return result;
+                }
+            }
+
+            result.AddRange(prefab.GetComponentsInChildren<MeshFilter>(true));
+            return result;
         }
 
         public static Bounds TransformBounds(Bounds local, Matrix4x4 m)

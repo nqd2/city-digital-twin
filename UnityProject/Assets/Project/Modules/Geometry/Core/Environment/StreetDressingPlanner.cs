@@ -28,18 +28,21 @@ namespace Project.Geometry.Core.Environment
         {
             var plan = new StreetDressingPlan();
             RoadNetworkData src = context ?? owned;
-            if (owned?.Segments == null || owned.Segments.Count == 0 || src?.Segments == null)
+            if (src?.Segments == null || src.Segments.Count == 0)
                 return plan;
 
             var majorOneways = CollectMajorOneways(src);
             var powerBp = new MeshBlueprint("Chunk_Powerlines", 256);
+            var seenSegIds = new HashSet<long>();
 
-            for (int s = 0; s < owned.Segments.Count; s++)
+            for (int s = 0; s < src.Segments.Count; s++)
             {
-                var seg = owned.Segments[s];
+                var seg = src.Segments[s];
                 if (seg == null || seg.Layer != 0 || seg.Polyline == null || seg.Polyline.Length < 2)
                     continue;
                 if (IsNonVehicular(seg.RoadClass))
+                    continue;
+                if (!seenSegIds.Add(seg.SegmentId))
                     continue;
 
                 float halfW = (seg.TotalWidth > 0f ? seg.TotalWidth : 4.6f) * 0.5f;
@@ -50,6 +53,10 @@ namespace Project.Geometry.Core.Environment
 
                 if (walkW < 0.8f && !isAlley) continue;
 
+                float segPad = halfW + kerbW + Mathf.Max(walkW, 3.0f) + 2.0f;
+                if (!PolylineAabbOverlapsBounds(seg.Polyline, minX - segPad, maxX + segPad, minZ - segPad, maxZ + segPad))
+                    continue;
+
                 float totalLen = ComputePolylineLength(seg.Polyline);
                 if (totalLen < 12f) continue;
 
@@ -59,11 +66,12 @@ namespace Project.Geometry.Core.Environment
                     float sideSign = sideIdx == 0 ? 1f : -1f;
                     int segSeed = unchecked((int)(seg.SegmentId * 397L) ^ (sideIdx * 7919));
 
-                    // Detect if this side faces the dual-carriageway central median
+                    // Detect if this side faces the dual-carriageway central median (test midpoint + local chunk point for long multi-chunk arterials)
                     SampleAlongPolyline(seg.Polyline, totalLen * 0.5f, out Vector3 midPt, out Vector3 midFwd);
                     Vector3 midRight = Vector3.Cross(Vector3.up, midFwd).normalized * sideSign;
                     bool isMedianSide = isArterial && seg.Oneway != OnewayType.TwoWay &&
-                        IsTowardOtherMajorOneway(new Vector2(midPt.x, midPt.z), new Vector2(midRight.x, midRight.z), new Vector2(midFwd.x, midFwd.z), seg.SegmentId, majorOneways);
+                        (IsTowardOtherMajorOneway(new Vector2(midPt.x, midPt.z), new Vector2(midRight.x, midRight.z), new Vector2(midFwd.x, midFwd.z), seg.SegmentId, majorOneways) ||
+                         IsLocalSampleTowardOtherMajorOneway(seg, minX, maxX, minZ, maxZ, sideSign, majorOneways));
 
                     float sidewalkY = isAlley ? 0f : SidewalkMetrics.StreamedKerbHeight;
 
@@ -257,6 +265,69 @@ namespace Project.Geometry.Core.Environment
         internal static bool IsInBounds(Vector3 p, float minX, float maxX, float minZ, float maxZ)
         {
             return p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ;
+        }
+
+        private static bool PolylineAabbOverlapsBounds(
+            Vector3[] poly, float minX, float maxX, float minZ, float maxZ)
+        {
+            float pMinX = float.MaxValue, pMaxX = float.MinValue;
+            float pMinZ = float.MaxValue, pMaxZ = float.MinValue;
+            for (int i = 0; i < poly.Length; i++)
+            {
+                Vector3 p = poly[i];
+                if (p.x < pMinX) pMinX = p.x;
+                if (p.x > pMaxX) pMaxX = p.x;
+                if (p.z < pMinZ) pMinZ = p.z;
+                if (p.z > pMaxZ) pMaxZ = p.z;
+            }
+            return pMaxX >= minX && pMinX <= maxX && pMaxZ >= minZ && pMinZ <= maxZ;
+        }
+
+        private static bool IsLocalSampleTowardOtherMajorOneway(
+            CanonicalRoadSegment seg,
+            float minX,
+            float maxX,
+            float minZ,
+            float maxZ,
+            float sideSign,
+            List<CanonicalRoadSegment> majors)
+        {
+            if (majors == null || majors.Count < 2 || seg.Polyline == null || seg.Polyline.Length < 2)
+                return false;
+
+            float cx = (minX + maxX) * 0.5f;
+            float cz = (minZ + maxZ) * 0.5f;
+            float bestDistSq = float.MaxValue;
+            Vector3 bestPt = Vector3.zero;
+            Vector3 bestFwd = Vector3.forward;
+
+            for (int i = 1; i < seg.Polyline.Length; i++)
+            {
+                Vector3 a = seg.Polyline[i - 1]; a.y = 0f;
+                Vector3 b = seg.Polyline[i]; b.y = 0f;
+                Vector3 ab = b - a;
+                float lenSq = ab.sqrMagnitude;
+                if (lenSq < 1e-6f) continue;
+
+                float t = Mathf.Clamp01(((cx - a.x) * ab.x + (cz - a.z) * ab.z) / lenSq);
+                Vector3 pt = a + ab * t;
+                float dSq = (pt.x - cx) * (pt.x - cx) + (pt.z - cz) * (pt.z - cz);
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestPt = pt;
+                    bestFwd = ab / Mathf.Sqrt(lenSq);
+                }
+            }
+
+            if (bestDistSq == float.MaxValue) return false;
+            Vector3 outDir = Vector3.Cross(Vector3.up, bestFwd).normalized * sideSign;
+            return IsTowardOtherMajorOneway(
+                new Vector2(bestPt.x, bestPt.z),
+                new Vector2(outDir.x, outDir.z),
+                new Vector2(bestFwd.x, bestFwd.z),
+                seg.SegmentId,
+                majors);
         }
 
         private static bool IsArterial(RoadClass rc)

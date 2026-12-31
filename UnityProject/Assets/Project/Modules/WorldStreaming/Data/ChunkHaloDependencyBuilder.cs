@@ -13,6 +13,80 @@ namespace Project.WorldStreaming.Data
     /// </summary>
     internal static class ChunkHaloDependencyBuilder
     {
+        public static void AddCrossedWaterBodyDependencies(
+            CanonicalWaterBody water,
+            ChunkCoord owner,
+            WorldChunkGrid grid,
+            ChunkPartitionResult state,
+            HashSet<ChunkCoord> intersectedScratch)
+        {
+            if (water == null) return;
+
+            intersectedScratch.Clear();
+            if (water.IsArea)
+            {
+                CollectIntersectedChunksForClosedRing(water.OuterPolygonLocal, grid, intersectedScratch);
+                if (water.InnerHoles != null)
+                {
+                    for (int h = 0; h < water.InnerHoles.Count; h++)
+                    {
+                        CollectIntersectedChunksForClosedRing(water.InnerHoles[h]?.Points, grid, intersectedScratch);
+                    }
+                }
+            }
+            else if (water.CenterlineLocal != null && water.CenterlineLocal.Length >= 2)
+            {
+                CollectIntersectedChunksForPolyline(water.CenterlineLocal, grid, intersectedScratch);
+            }
+
+            foreach (ChunkCoord crossed in intersectedScratch)
+            {
+                state.ExpandBounds(crossed);
+                if (crossed == owner) continue;
+                state.GetBucket(crossed).OwnerDependencies.Add(owner);
+            }
+        }
+
+        private static void CollectIntersectedChunksForClosedRing(
+            Vector3[] ring,
+            WorldChunkGrid grid,
+            HashSet<ChunkCoord> result)
+        {
+            if (ring == null || ring.Length < 2) return;
+            float cs = grid.ChunkSizeMeters;
+            for (int i = 0; i < ring.Length; i++)
+            {
+                Vector3 a = ring[i];
+                Vector3 b = ring[(i + 1) % ring.Length];
+                ChunkCoord ca = grid.WorldToChunk(a);
+                ChunkCoord cb = grid.WorldToChunk(b);
+                result.Add(ca);
+                result.Add(cb);
+                if (ca == cb) continue;
+
+                int minX = Math.Min(ca.X, cb.X);
+                int maxX = Math.Max(ca.X, cb.X);
+                int minZ = Math.Min(ca.Z, cb.Z);
+                int maxZ = Math.Max(ca.Z, cb.Z);
+                for (int x = minX; x <= maxX; x++)
+                {
+                    float x0 = x * cs;
+                    float x1 = x0 + cs;
+                    for (int z = minZ; z <= maxZ; z++)
+                    {
+                        var candidate = new ChunkCoord(x, z);
+                        if (result.Contains(candidate)) continue;
+                        float z0 = z * cs;
+                        float z1 = z0 + cs;
+                        if (SegmentIntersectsAabb2D(a.x, a.z, b.x, b.z, x0, x1, z0, z1, out _, out _))
+                        {
+                            result.Add(candidate);
+                        }
+                    }
+                }
+            }
+        }
+
         public static void AddCrossedSegmentHalosAndDependencies(
             CanonicalRoadSegment seg,
             ChunkCoord owner,

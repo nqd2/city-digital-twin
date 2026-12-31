@@ -179,8 +179,9 @@ namespace Project.Geometry.Core.Common
             }
 
             // 5. Vietnamese street dressing plan (trees, utility poles, sagging catenary powerlines, sidewalk clutter)
+            // Dress every road passing through this chunk (owned + halo context); half-open [min, max) bounds prevent duplicates.
             cancellationToken.ThrowIfCancellationRequested();
-            if (owned.Segments != null && owned.Segments.Count > 0)
+            if (context.Segments != null && context.Segments.Count > 0)
             {
                 set.StreetDressing = StreetDressingPlanner.PlanForChunk(
                     owned, context, minX, maxX, minZ, maxZ, hasSidewalks: true);

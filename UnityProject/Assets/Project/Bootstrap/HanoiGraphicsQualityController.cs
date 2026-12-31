@@ -115,7 +115,7 @@ namespace Project.Bootstrap
             SubChunkBuildingHiZCuller.Current.UpdateVisibility(ctx);
 
             // 3. Rigged Pedestrian FOV + Spherical Distance Animation Culling
-            Ps2PedestrianActor.UpdateAllCulling(ctx, isUltra ? 150f : 105f);
+            Ps2PedestrianActor.UpdateAllCulling(ctx, isUltra ? 100f : 70f);
 
             // 4. GPU Compute Frustum + Conservative Hi-Z + DrawMeshInstancedIndirect Street Props & Trees
             GpuIndirectPropRegistry.Current.RenderAll(ctx, isUltra);
@@ -138,7 +138,7 @@ namespace Project.Bootstrap
             bool isUltra = preset == HanoiGraphicsPreset.Ultra;
 
             QualitySettings.shadows = ShadowQuality.All;
-            QualitySettings.shadowDistance = isUltra ? 240f : 150f;
+            QualitySettings.shadowDistance = isUltra ? 160f : 110f;
 
             // Per-layer spherical cull distances (small clutter / pedestrians / props / LOD0 buildings)
             if (_camera != null)

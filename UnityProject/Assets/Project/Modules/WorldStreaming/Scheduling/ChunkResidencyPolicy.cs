@@ -36,14 +36,14 @@ namespace Project.WorldStreaming.Scheduling
 
         public static ChunkResidencyPolicy Default => new ChunkResidencyPolicy
         {
-            Lod0RadiusMeters = 320f,
-            Lod1RadiusMeters = 768f,
-            HysteresisMarginMeters = 48f,
-            PrefetchLookaheadSeconds = 3.0f,
+            Lod0RadiusMeters = 80f,
+            Lod1RadiusMeters = 160f,
+            HysteresisMarginMeters = 16f,
+            PrefetchLookaheadSeconds = 2.0f,
             PrefetchMinSpeedMps = 4.0f,
             PrefetchPriorityBonus = 180f,
-            SimEnterRadiusMeters = 384f,
-            SimExitRadiusMeters = 460f
+            SimEnterRadiusMeters = 96f,
+            SimExitRadiusMeters = 136f
         };
 
         public void Validate()

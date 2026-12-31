@@ -76,7 +76,7 @@ namespace Project.Map.Osm
                     SourcePbfSha256 = sha256Hex,
                     OriginLatitude = originLatitude,
                     OriginLongitude = originLongitude,
-                    ScaleCorrection = 1.0
+                    ScaleCorrection = origin.ScaleCorrectionFactor
                 },
                 Nodes = nodes.ToArray(),
                 Ways = ways.ToArray(),
@@ -522,7 +522,12 @@ namespace Project.Map.Osm
                 {
                     case 0: ReadVarint(); break;
                     case 1: _pos += 8; break;
-                    case 2: _pos += (int)ReadVarint(); break;
+                    case 2:
+                    {
+                        int skipLen = (int)ReadVarint();
+                        _pos += skipLen;
+                        break;
+                    }
                     case 5: _pos += 4; break;
                     default: throw new InvalidDataException($"Unsupported protobuf wire type: {wireType}");
                 }

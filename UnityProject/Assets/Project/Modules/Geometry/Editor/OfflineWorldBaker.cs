@@ -13,7 +13,7 @@ namespace Project.Geometry.Editor
     /// </summary>
     public static class OfflineWorldBaker
     {
-        public const float DefaultChunkSizeMeters = 256.0f;
+        public const float DefaultChunkSizeMeters = 128.0f;
         public const string DefaultStoreFolderName = "HanoiMap";
         public const string DefaultRelativeOsmPbf = "../TestData/OSM/hanoi.osm.pbf";
 

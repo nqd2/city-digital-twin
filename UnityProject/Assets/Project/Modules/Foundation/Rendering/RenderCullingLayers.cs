@@ -30,10 +30,10 @@ namespace Project.Foundation.Rendering
         public static float[] BuildLayerCullDistances(bool ultraPreset, float farClip, float minBuildingCullDistance = 0f)
         {
             var distances = new float[32];
-            distances[ClutterLayer] = ultraPreset ? 135f : 85f;
-            distances[PedestrianLayer] = ultraPreset ? 150f : 105f;
-            distances[StreetPropsLayer] = ultraPreset ? 380f : 260f;
-            float baseDist = Mathf.Min(farClip, ultraPreset ? 950f : 620f);
+            distances[ClutterLayer] = ultraPreset ? 85f : 55f;
+            distances[PedestrianLayer] = ultraPreset ? 100f : 70f;
+            distances[StreetPropsLayer] = ultraPreset ? 240f : 180f;
+            float baseDist = Mathf.Min(farClip, ultraPreset ? 360f : 280f);
             distances[BuildingsLayer] = Mathf.Max(baseDist, minBuildingCullDistance);
             return distances;
         }

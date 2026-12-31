@@ -73,6 +73,56 @@ namespace Project.Tests.EditMode
         }
 
         [Test]
+        public void StreetDressingPlanner_MultiChunkBoulevard_DressesNonOwnerCrossedChunksWithoutDuplicates()
+        {
+            // A 360m arterial segment spanning 3 x 128m chunks: [0,128), [128,256), [256,384).
+            // Only the middle chunk owns the segment; outer chunks receive it via context (halo).
+            var context = new RoadNetworkData();
+            var seg = new CanonicalRoadSegment
+            {
+                SegmentId = 9001,
+                RoadClass = RoadClass.Primary,
+                Oneway = OnewayType.Forward,
+                TotalWidth = 10.5f,
+                Layer = 0,
+                Polyline = new[]
+                {
+                    new Vector3(0f, 0f, 10f),
+                    new Vector3(0f, 0f, 370f)
+                }
+            };
+            context.Segments.Add(seg);
+            var emptyOwned = new RoadNetworkData();
+            var middleOwned = new RoadNetworkData();
+            middleOwned.Segments.Add(seg);
+
+            StreetDressingPlan p0 = StreetDressingPlanner.PlanForChunk(emptyOwned, context, -64f, 64f, 0f, 128f, hasSidewalks: true);
+            StreetDressingPlan p1 = StreetDressingPlanner.PlanForChunk(middleOwned, context, -64f, 64f, 128f, 256f, hasSidewalks: true);
+            StreetDressingPlan p2 = StreetDressingPlanner.PlanForChunk(emptyOwned, context, -64f, 64f, 256f, 384f, hasSidewalks: true);
+
+            StreetDressingPlan[] plans = { p0, p1, p2 };
+            var uniqueKeys = new HashSet<string>();
+            for (int c = 0; c < plans.Length; c++)
+            {
+                int trees = 0;
+                int poles = 0;
+                for (int i = 0; i < plans[c].Items.Count; i++)
+                {
+                    var item = plans[c].Items[i];
+                    if (item.Kind == StreetDressingKind.Tree) trees++;
+                    if (item.Kind == StreetDressingKind.ArterialPole) poles++;
+                    string key = $"{item.Kind}:{item.Position.x:F2}:{item.Position.z:F2}";
+                    Assert.IsTrue(uniqueKeys.Add(key), $"Duplicate placement across chunk seams: {key}");
+                }
+
+                Assert.Greater(trees, 2, $"Chunk {c} crossed by multi-chunk boulevard must receive trees.");
+                Assert.Greater(poles, 2, $"Chunk {c} crossed by multi-chunk boulevard must receive streetlamp poles.");
+                Assert.IsNotNull(plans[c].Powerlines, $"Chunk {c} crossed by multi-chunk boulevard must receive powerlines.");
+                Assert.Greater(plans[c].Powerlines.Vertices.Count, 0);
+            }
+        }
+
+        [Test]
         public void TrafficVisualRenderer_SupportsCustom3DMeshesAndFallbackUnitBox_CleanDispose()
         {
             var dummyMesh = new Mesh { name = "DummyVehicleMesh" };

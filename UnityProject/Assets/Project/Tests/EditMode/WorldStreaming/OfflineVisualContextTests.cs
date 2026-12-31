@@ -67,7 +67,7 @@ namespace Project.Tests.EditMode.WorldStreaming
                     OriginLongitude = 105.854444, ScaleCorrection = transform.ScaleCorrectionFactor
                 },
                 Nodes = nodes.ToArray(), Ways = ways.ToArray()
-            }, _directory);
+            }, _directory, chunkSizeMeters: 256f);
             _store = new OfflineChunkStore(_directory, maxConcurrentReads: 1);
         }
 

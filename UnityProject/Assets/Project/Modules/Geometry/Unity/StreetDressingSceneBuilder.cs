@@ -265,15 +265,15 @@ namespace Project.Geometry.Unity
         {
             switch (kind)
             {
-                case StreetDressingKind.Tree: return 340f;
-                case StreetDressingKind.ArterialPole: return 250f;
-                case StreetDressingKind.AlleyPole: return 200f;
-                case StreetDressingKind.UmbrellaStall: return 165f;
+                case StreetDressingKind.Tree: return 220f;
+                case StreetDressingKind.ArterialPole: return 185f;
+                case StreetDressingKind.AlleyPole: return 155f;
+                case StreetDressingKind.UmbrellaStall: return 125f;
                 case StreetDressingKind.ScooterA:
-                case StreetDressingKind.ScooterB: return 135f;
+                case StreetDressingKind.ScooterB: return 105f;
                 case StreetDressingKind.PlanterBox:
-                case StreetDressingKind.TrafficSign: return 120f;
-                default: return 85f;
+                case StreetDressingKind.TrafficSign: return 90f;
+                default: return 60f;
             }
         }
 

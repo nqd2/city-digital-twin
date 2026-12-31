@@ -159,7 +159,7 @@ namespace Project.WorldStreaming.Data
             PartitionRestrictions(network, grid, state, junctionOwner);
 
             // 5. Buildings, WaterBodies, LandAreas, Trees (strictly single owner).
-            PartitionEnvironmentFeatures(network, grid, state);
+            PartitionEnvironmentFeatures(network, grid, state, intersectedScratch);
 
             // 6. Lossless feature records: primary single-owner record (PartIndex = 0) + clipped PartIndex >= 1 slices for multi-chunk non-road lines.
             PartitionLosslessFeatures(losslessFeatures, grid, state, roadWayIds, intersectedScratch);
@@ -301,7 +301,8 @@ namespace Project.WorldStreaming.Data
         private static void PartitionEnvironmentFeatures(
             RoadNetworkData network,
             WorldChunkGrid grid,
-            ChunkPartitionResult state)
+            ChunkPartitionResult state,
+            HashSet<ChunkCoord> intersectedScratch)
         {
             var seenBuildings = new HashSet<ulong>();
             for (int i = 0; i < network.Buildings.Count; i++)
@@ -332,6 +333,8 @@ namespace Project.WorldStreaming.Data
                 ChunkCoord owner = grid.WorldToChunk(anchor);
                 state.ExpandBounds(owner);
                 state.GetBucket(owner).Owned.WaterBodies.Add(w);
+                ChunkHaloDependencyBuilder.AddCrossedWaterBodyDependencies(
+                    w, owner, grid, state, intersectedScratch);
             }
 
             var seenLand = new HashSet<ulong>();

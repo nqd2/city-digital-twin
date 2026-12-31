@@ -69,8 +69,6 @@ namespace Project.Geometry.Unity.Rendering
             Current.ClearAll();
         }
 
-        private static readonly Bounds InfiniteWorldBounds = new Bounds(Vector3.zero, Vector3.one * 100000f);
-
         private readonly GpuIndirectPrefabInspector _prefabInspector = new GpuIndirectPrefabInspector();
         private readonly GpuIndirectBufferSet _bufferSet = new GpuIndirectBufferSet();
         private readonly Dictionary<(int meshId, int submesh, int matId, int layer, bool shadow), RenderBucket> _bucketLookup =
@@ -299,8 +297,8 @@ namespace Project.Geometry.Unity.Rendering
             _bufferSet.ResetIndirectArgsForFrame();
 
             float shadowCap = ultraPreset
-                ? Mathf.Min(ctx.ShadowDistance, 220f)
-                : Mathf.Min(ctx.ShadowDistance, 145f);
+                ? Mathf.Min(ctx.ShadowDistance, 150f)
+                : Mathf.Min(ctx.ShadowDistance, 100f);
 
             GpuIndirectCullingUtility.BindCommonParams(
                 _cullCompute,
@@ -330,6 +328,10 @@ namespace Project.Geometry.Unity.Rendering
             _cullCompute.Dispatch(_cullKernel, groups, 1, 1);
 
             Camera drawCamera = targetCamera ?? ctx.CulledCamera;
+            // Center indirect draw bounds on the active camera and draw on DefaultLayer:
+            // GPU compute already enforces per-prop maxDistance/frustum/Hi-Z culling, whereas passing
+            // bucket.Layer with a world-origin Bounds gets CPU-culled by Camera.layerCullDistances when far from (0,0,0).
+            var drawBounds = new Bounds(ctx.CameraPosition, new Vector3(1200f, 400f, 1200f));
 
             // Issue Indirect Draw Calls (1 per unique mesh/submesh/material bucket — 0 CPU instance loop)
             for (int b = 0; b < uploadedBuckets; b++)
@@ -342,13 +344,13 @@ namespace Project.Geometry.Unity.Rendering
                     bucket.Mesh,
                     bucket.SubmeshIndex,
                     bucket.Material,
-                    InfiniteWorldBounds,
+                    drawBounds,
                     _bufferSet.MainArgsBuffer,
                     argsOffsetBytes,
                     bucket.MainBlock,
                     ShadowCastingMode.Off,
                     receiveShadows: true,
-                    layer: bucket.Layer,
+                    layer: RenderCullingLayers.DefaultLayer,
                     camera: drawCamera);
 
                 if (bucket.CastShadows)
@@ -357,13 +359,13 @@ namespace Project.Geometry.Unity.Rendering
                         bucket.Mesh,
                         bucket.SubmeshIndex,
                         bucket.Material,
-                        InfiniteWorldBounds,
+                        drawBounds,
                         _bufferSet.ShadowArgsBuffer,
                         argsOffsetBytes,
                         bucket.ShadowBlock,
                         ShadowCastingMode.ShadowsOnly,
                         receiveShadows: false,
-                        layer: bucket.Layer,
+                        layer: RenderCullingLayers.DefaultLayer,
                         camera: drawCamera);
                 }
             }

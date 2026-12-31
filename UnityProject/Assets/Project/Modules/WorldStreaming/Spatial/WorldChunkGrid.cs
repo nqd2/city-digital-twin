@@ -7,11 +7,11 @@ namespace Project.WorldStreaming.Spatial
 {
     /// <summary>
     /// Deterministic square metric spatial partition grid on the XZ plane anchored to a single
-    /// world <see cref="CoordinateTransform"/>. Default chunk size is 256m x 256m.
+    /// world <see cref="CoordinateTransform"/>. Default chunk size is 128m x 128m.
     /// </summary>
     public sealed class WorldChunkGrid
     {
-        public const float DefaultChunkSizeMeters = 256.0f;
+        public const float DefaultChunkSizeMeters = 128.0f;
 
         public float ChunkSizeMeters { get; }
         public CoordinateTransform WorldOrigin { get; }

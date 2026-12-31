@@ -17,7 +17,7 @@ RenderSettings:
   m_Fog: 1
   m_FogColor: {r: 0.78, g: 0.69, b: 0.59, a: 1}
   m_FogMode: 3
-  m_FogDensity: 0.00115
+  m_FogDensity: 0.0032
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
   m_AmbientSkyColor: {r: 0.5, g: 0.58, b: 0.76, a: 1}
@@ -352,20 +352,20 @@ MonoBehaviour:
   RequireOfflineStore: 1
   OfflineTargetVehicles: 500
   OfflineRandomSeed: 20261119
-  ChunkSizeMeters: 256
+  ChunkSizeMeters: 128
   Policy:
-    Lod0RadiusMeters: 160
-    Lod1RadiusMeters: 320
-    HysteresisMarginMeters: 24
+    Lod0RadiusMeters: 80
+    Lod1RadiusMeters: 160
+    HysteresisMarginMeters: 16
     PrefetchLookaheadSeconds: 1.5
     PrefetchMinSpeedMps: 1
     PrefetchPriorityBonus: 160
-    SimEnterRadiusMeters: 200
-    SimExitRadiusMeters: 260
+    SimEnterRadiusMeters: 96
+    SimExitRadiusMeters: 136
   Budget:
     FrameUploadBudgetMs: 6
     MaxConcurrentWorkerBuilds: 4
-    MaxResidentChunks: 32
+    MaxResidentChunks: 48
     MaxResidentMeshBytes: 402653184
     MaxDisposalsPerFrame: 4
   GenerateColliders: 1
@@ -646,7 +646,7 @@ Camera:
     width: 1
     height: 1
   near clip plane: 0.18
-  far clip plane: 850
+  far clip plane: 380
   field of view: 56
   orthographic: 0
   orthographic size: 5

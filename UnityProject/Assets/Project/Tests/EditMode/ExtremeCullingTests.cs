@@ -173,18 +173,18 @@ namespace Project.Tests.EditMode
         public void RenderCullingLayers_HonorsMinBuildingCullDistanceParityWithLod0Exit()
         {
             float[] defaultBalanced = RenderCullingLayers.BuildLayerCullDistances(ultraPreset: false, farClip: 1200f, minBuildingCullDistance: 0f);
-            Assert.GreaterOrEqual(defaultBalanced[RenderCullingLayers.BuildingsLayer], 620f);
+            Assert.GreaterOrEqual(defaultBalanced[RenderCullingLayers.BuildingsLayer], 280f);
 
-            float[] belowBase = RenderCullingLayers.BuildLayerCullDistances(ultraPreset: false, farClip: 1200f, minBuildingCullDistance: 480f);
-            Assert.GreaterOrEqual(belowBase[RenderCullingLayers.BuildingsLayer], 620f);
+            float[] belowBase = RenderCullingLayers.BuildLayerCullDistances(ultraPreset: false, farClip: 1200f, minBuildingCullDistance: 200f);
+            Assert.GreaterOrEqual(belowBase[RenderCullingLayers.BuildingsLayer], 280f);
 
-            const float lod0ExitWithMargin = 860f;
+            const float lod0ExitWithMargin = 420f;
             float[] expandedBalanced = RenderCullingLayers.BuildLayerCullDistances(ultraPreset: false, farClip: 1200f, minBuildingCullDistance: lod0ExitWithMargin);
-            Assert.GreaterOrEqual(expandedBalanced[RenderCullingLayers.BuildingsLayer], Mathf.Max(620f, lod0ExitWithMargin));
+            Assert.GreaterOrEqual(expandedBalanced[RenderCullingLayers.BuildingsLayer], Mathf.Max(280f, lod0ExitWithMargin));
 
-            const float largeLod0Exit = 1120f;
+            const float largeLod0Exit = 520f;
             float[] expandedUltra = RenderCullingLayers.BuildLayerCullDistances(ultraPreset: true, farClip: 1200f, minBuildingCullDistance: largeLod0Exit);
-            Assert.GreaterOrEqual(expandedUltra[RenderCullingLayers.BuildingsLayer], Mathf.Max(950f, largeLod0Exit));
+            Assert.GreaterOrEqual(expandedUltra[RenderCullingLayers.BuildingsLayer], Mathf.Max(360f, largeLod0Exit));
         }
 
         [Test]

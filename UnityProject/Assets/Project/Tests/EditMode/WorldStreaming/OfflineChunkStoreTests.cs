@@ -175,9 +175,9 @@ namespace Project.Tests.EditMode.WorldStreaming
 
                 // 4. Verify non-road long railway line (way 7001) emitted derived PartIndex >= 1 slices across crossed chunks
                 var railwayPartIndices = new List<ushort>();
-                for (int cx = 0; cx <= 3; cx++)
+                foreach (ChunkCoord coord in store.IndexedChunks)
                 {
-                    ChunkPayload p = store.LoadChunkAsync(new ChunkCoord(cx, 1)).GetAwaiter().GetResult();
+                    ChunkPayload p = store.LoadChunkAsync(coord).GetAwaiter().GetResult();
                     for (int i = 0; i < p.RawFeatures.Count; i++)
                     {
                         var rf = p.RawFeatures[i];
@@ -196,8 +196,8 @@ namespace Project.Tests.EditMode.WorldStreaming
                 Assert.AreEqual(100f, wayPos.z, 0.5f);
                 Assert.IsTrue(store.TryLocateElement(OsmElementKind.Relation, 5001UL, out _, out _));
 
-                // 6. Verify roadless chunk (2,2) inside [min..max] returns a valid empty ChunkPayload; outside returns CanProvideChunk == false
-                var emptyInside = new ChunkCoord(2, 2);
+                // 6. Verify a roadless chunk inside [min..max] (at (600m, 600m)) returns a valid empty ChunkPayload; outside returns CanProvideChunk == false
+                var emptyInside = store.Grid.WorldToChunkXZ(600f, 600f);
                 Assert.IsTrue(store.CanProvideChunk(emptyInside));
                 Assert.IsFalse(store.HasIndexedPayload(emptyInside));
                 ChunkPayload emptyPayload = store.LoadChunkAsync(emptyInside).GetAwaiter().GetResult();

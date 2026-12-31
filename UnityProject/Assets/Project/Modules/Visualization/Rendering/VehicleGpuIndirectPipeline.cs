@@ -24,10 +24,9 @@ namespace Project.Visualization.Rendering
             public Vector4 HelmetColor;
         }
 
-        private const float MaxVehicleShadowDistance = 130f;
+        private const float MaxVehicleShadowDistance = 100f;
         private const float HiZDynamicExtentPadXZ = 0.6f;
 
-        private static readonly Bounds InfiniteWorldBounds = new Bounds(Vector3.zero, Vector3.one * 100000f);
         private static readonly int VehicleDataBufId = Shader.PropertyToID("_GpuVehicleData");
 
         private readonly int _meshTypeCount;
@@ -155,7 +154,7 @@ namespace Project.Visualization.Rendering
             in Vector4 helmetColor,
             bool padForHiZ)
         {
-            float maxDist = type == VehicleType.Motorbike ? 460f : 650f;
+            float maxDist = type == VehicleType.Motorbike ? 220f : 280f;
             Vector3 extents = ResolveVehicleHalfExtents(type);
             float centerY = worldPos.y + extents.y;
             if (padForHiZ)
@@ -240,6 +239,7 @@ namespace Project.Visualization.Rendering
             _cullCompute.Dispatch(_cullKernel, groups, 1, 1);
 
             UnityEngine.Camera drawCamera = targetCamera ?? ctx.CulledCamera;
+            var drawBounds = new Bounds(ctx.CameraPosition, new Vector3(1200f, 400f, 1200f));
 
             for (int m = 0; m < _meshTypeCount; m++)
             {
@@ -248,12 +248,12 @@ namespace Project.Visualization.Rendering
                 int offsetBytes = m * 5 * sizeof(uint);
 
                 Graphics.DrawMeshInstancedIndirect(
-                    mesh, 0, vehicleMaterial, InfiniteWorldBounds,
+                    mesh, 0, vehicleMaterial, drawBounds,
                     _mainArgsBuffer, offsetBytes, _mainBlocks[m],
                     ShadowCastingMode.Off, receiveShadows: true, layer: 0, camera: drawCamera);
 
                 Graphics.DrawMeshInstancedIndirect(
-                    mesh, 0, vehicleMaterial, InfiniteWorldBounds,
+                    mesh, 0, vehicleMaterial, drawBounds,
                     _shadowArgsBuffer, offsetBytes, _shadowBlocks[m],
                     ShadowCastingMode.ShadowsOnly, receiveShadows: false, layer: 0, camera: drawCamera);
             }
