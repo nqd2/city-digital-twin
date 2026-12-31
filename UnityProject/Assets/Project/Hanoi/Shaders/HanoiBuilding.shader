@@ -11,6 +11,9 @@ Shader "Hanoi/Building"
     {
         [MainTexture] _BaseMap ("Trim Albedo (optional)", 2D) = "white" {}
         [MainColor] _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
+        [Normal] _BumpMap ("Surface Detail Normal (optional)", 2D) = "bump" {}
+        _BumpScale ("Detail Normal Scale", Range(0, 2)) = 0.0
+        _BumpTiling ("Detail Normal World Tiling", Range(0.05, 4)) = 0.35
         _Smoothness ("Smoothness", Range(0, 1)) = 0.15
 
         [Header(Per house paint palette)]
@@ -239,6 +242,12 @@ Shader "Hanoi/Building"
                 half d = HanoiDirt(input.positionWS, input.positionOS, input.normalWS, input.seed.x) * dirtAmt * lerp(0.5, 1.0, paint) * (1.0 - 0.7 * glassCov);
                 s.albedo = lerp(albedo, albedo * half3(0.50, 0.47, 0.40), d);
                 s.smoothness *= 1.0 - 0.5 * d;
+
+                if (_BumpScale > 0.001h && glassCov < 0.5h)
+                {
+                    float2 wp = abs(input.normalWS.x) > abs(input.normalWS.z) ? input.positionWS.zy : input.positionWS.xy;
+                    s.normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, wp * max(_BumpTiling, 0.05h)), _BumpScale * (1.0h - glassCov));
+                }
             }
             ENDHLSL
         }

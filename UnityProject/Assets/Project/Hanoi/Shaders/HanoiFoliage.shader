@@ -229,6 +229,50 @@ Shader "Hanoi/Foliage"
 
         Pass
         {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On Cull Off
+            HLSLPROGRAM
+            #pragma target 2.0
+            #pragma vertex FoliageNormalsVertex
+            #pragma fragment FoliageNormalsFragment
+            #pragma multi_compile_instancing
+
+            struct LeafInput
+            {
+                float3 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float2 uv : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct LeafVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                half3 normalWS : TEXCOORD1;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+            LeafVaryings FoliageNormalsVertex(LeafInput i)
+            {
+                LeafVaryings o = (LeafVaryings)0;
+                UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                float3 swayedOS = ApplyFoliageWind(i.positionOS, TransformObjectToWorld(i.positionOS));
+                o.positionCS = GetVertexPositionInputs(swayedOS).positionCS;
+                o.normalWS = TransformObjectToWorldNormal(i.normalOS);
+                o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
+                return o;
+            }
+            half4 FoliageNormalsFragment(LeafVaryings i) : SV_Target
+            {
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+                return half4(NormalizeNormalPerPixel(i.normalWS), 0.0h);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
             Name "DepthOnly"
             Tags { "LightMode" = "DepthOnly" }
             ZWrite On

@@ -15,7 +15,7 @@ Material:
   m_InvalidKeywords:
   - _PROCEDURAL_ON
   m_LightmapFlags: 4
-  m_EnableInstancingVariants: 0
+  m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
   m_CustomRenderQueue: -1
   stringTagMap: {}
@@ -28,8 +28,14 @@ Material:
         m_Texture: {fileID: 2800000, guid: 81dffeae380b9204e947052dfa290029, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 2800000, guid: e169fbac60c6f5641b698e4d839adcb8, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BumpScale: 0.55
+    - _BumpTiling: 0.35
     - _DirtMax: 0.85
     - _DirtMin: 0.03
     - _DirtyShare: 0.15
@@ -41,7 +47,7 @@ Material:
     - _RailTexMode: 3
     - _Smoothness: 0.15
     m_Colors:
-    - _BaseColor: {r: 0.84, g: 0.84, b: 0.84, a: 1}
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _GlassRect: {r: -2, g: -2, b: -1, a: -1}
     - _InteriorRect: {r: 0.25146, g: 0.50146, b: 0.37354, a: 0.62354}
     - _LightColor: {r: 1, g: 0.8, b: 0.55, a: 1}

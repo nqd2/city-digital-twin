@@ -131,6 +131,17 @@ void HanoiFragment(
     s.normalTS = half3(0, 0, 1);
     HanoiSurface(input, inputData.viewDirectionWS, s);
 
+    if (abs(s.normalTS.x) + abs(s.normalTS.y) > 1e-4h)
+    {
+        half3 nWS = inputData.normalWS;
+        half3 rawT = input.tangentWS.xyz;
+        half tLen = length(rawT);
+        half3 tWS = tLen > 1e-3h ? (rawT / tLen) : normalize(cross(abs(nWS.y) > 0.9h ? half3(0, 0, 1) : half3(0, 1, 0), nWS));
+        half3 bWS = normalize(cross(nWS, tWS)) * (tLen > 1e-3h ? input.tangentWS.w : 1.0h);
+        inputData.normalWS = normalize(s.normalTS.x * tWS + s.normalTS.y * bWS + s.normalTS.z * nWS);
+        s.normalTS = half3(0, 0, 1);
+    }
+
     half4 color = UniversalFragmentPBR(inputData, s);
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
     color.a = 1;

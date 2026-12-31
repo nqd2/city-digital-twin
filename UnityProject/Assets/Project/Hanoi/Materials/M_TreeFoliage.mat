@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: M_TreeFoliage
-  m_Shader: {fileID: 4800000, guid: f13ff8a7d66ecbb4b8b051837c037052, type: 3}
+  m_Shader: {fileID: 4800000, guid: 484daa5c084697c4193888226e70caa4, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -24,15 +24,33 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: c529c431fd84b0448a5917702af98a4b, type: 3}
+        m_Texture: {fileID: 2800000, guid: e1a426dcef090234282eac34ffbe2dc3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 2800000, guid: 3207d29ed1ef0aa4195654665b5119e0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _EmissionMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MetallicGlossMap:
+        m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BumpScale: 0.55
+    - _Cull: 0
     - _Cutoff: 0.42
-    - _Smoothness: 0.12
+    - _DirtStrength: 0
+    - _Metallic: 0
+    - _Smoothness: 0.24
+    - _VertexColorStrength: 1
     - _WindAmp: 0.05
     - _WindSpeed: 1.35
     m_Colors:
-    - _BaseColor: {r: 0.45, g: 0.62, b: 0.3, a: 1}
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []

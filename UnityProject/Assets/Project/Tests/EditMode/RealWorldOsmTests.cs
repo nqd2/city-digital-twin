@@ -4,9 +4,15 @@ using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
-using Project.Editor;
-using Project.Runtime.MapData;
-using Project.Runtime.Traffic;
+using Project.Foundation.Spatial;
+using Project.Geometry.Editor;
+using Project.Map.Cache;
+using Project.Map.Client;
+using Project.Import.Osm;
+using Project.RoadNetwork;
+using Project.RoadNetwork.Validation;
+using Project.Traffic;
+using Project.Traffic.Adapters;
 using Unity.Collections;
 
 namespace Project.Tests.EditMode
@@ -70,7 +76,7 @@ namespace Project.Tests.EditMode
             Assert.AreEqual(0, report.ErrorCount, "Validator errors on real data:\n" +
                 string.Join("\n", report.Issues.Where(i => i.Severity == ValidationIssue.SeverityLevel.Error).Take(10)));
 
-            using (var graph = TrafficGraphBuilder.Build(data, Allocator.Temp))
+            using (var graph = TrafficGraphBuilder.Build(OsmRoadNetworkMapAdapter.ToMapDescriptor(data), Allocator.Temp))
             {
                 Assert.IsTrue(graph.IsCreated);
                 Assert.AreEqual(data.Lanes.Count, graph.Lanes.Length);

@@ -1,0 +1,73 @@
+#pragma kernel CopyDepthToMip0
+#pragma kernel DownsampleMip
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+Texture2D<float> _CameraDepthTex;
+Texture2D<float> _SrcMip;
+RWTexture2D<float> _DstMip;
+
+uint2 _SrcSize;
+uint2 _DstSize;
+
+float CombineFarthestDepth(float a, float b)
+{
+#if UNITY_REVERSED_Z
+    return min(a, b);
+#else
+    return max(a, b);
+#endif
+}
+
+float SampleDepthClamped(uint2 coord, uint2 maxCoord)
+{
+    uint2 c = min(coord, maxCoord);
+    return _CameraDepthTex.Load(int3(c, 0));
+}
+
+[numthreads(8, 8, 1)]
+void CopyDepthToMip0(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _DstSize.x || id.y >= _DstSize.y) return;
+
+    uint2 maxSrc = max(_SrcSize, uint2(1, 1)) - uint2(1, 1);
+    uint2 srcStart = (id.xy * _SrcSize) / _DstSize;
+    uint2 srcEnd = max(srcStart, (((id.xy + uint2(1, 1)) * _SrcSize + _DstSize - uint2(1, 1)) / _DstSize) - uint2(1, 1));
+    srcEnd = min(srcEnd, maxSrc);
+
+    uint2 span = min(srcEnd - srcStart, uint2(9u, 9u));
+    uint2 clampedEnd = srcStart + span;
+
+    float farthest = SampleDepthClamped(srcStart, maxSrc);
+    [loop]
+    for (uint y = srcStart.y; y <= clampedEnd.y; y++)
+    {
+        [loop]
+        for (uint x = srcStart.x; x <= clampedEnd.x; x++)
+        {
+            float d = SampleDepthClamped(uint2(x, y), maxSrc);
+            farthest = CombineFarthestDepth(farthest, d);
+        }
+    }
+    _DstMip[id.xy] = farthest;
+}
+
+[numthreads(8, 8, 1)]
+void DownsampleMip(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _DstSize.x || id.y >= _DstSize.y) return;
+
+    uint2 maxSrc = max(_SrcSize, uint2(1, 1)) - uint2(1, 1);
+    uint2 p00 = min(id.xy * 2, maxSrc);
+    uint2 p10 = min(p00 + uint2(1, 0), maxSrc);
+    uint2 p01 = min(p00 + uint2(0, 1), maxSrc);
+    uint2 p11 = min(p00 + uint2(1, 1), maxSrc);
+
+    float d00 = _SrcMip.Load(int3(p00, 0));
+    float d10 = _SrcMip.Load(int3(p10, 0));
+    float d01 = _SrcMip.Load(int3(p01, 0));
+    float d11 = _SrcMip.Load(int3(p11, 0));
+
+    float farthest = CombineFarthestDepth(CombineFarthestDepth(d00, d10), CombineFarthestDepth(d01, d11));
+    _DstMip[id.xy] = farthest;
+}

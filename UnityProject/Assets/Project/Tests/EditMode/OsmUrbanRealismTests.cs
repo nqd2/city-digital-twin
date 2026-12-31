@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
-using Project.Editor;
-using Project.Runtime.MapData;
+using Project.Configuration.Hanoi;
+using Project.Foundation.Spatial;
+using Project.Geometry.Core.Environment;
+using Project.Geometry.Editor;
+using Project.Geometry.Editor.Hanoi;
+using Project.Map.Client;
+using Project.Import.Osm;
+using Project.RoadNetwork;
 using UnityEngine;
 
 namespace Project.Tests.EditMode
@@ -212,6 +218,169 @@ namespace Project.Tests.EditMode
             finally
             {
                 UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void SlippyTileMath_MultiChunkSplit_CoversExactGridWithoutGapsOrOverlap()
+        {
+            const int minX = 416230, maxX = 416243; // 14 cols
+            const int minY = 230850, maxY = 230863; // 14 rows
+            var chunks = SlippyTileMath.ComputeChunkGrid(minX, maxX, minY, maxY, maxTilesPerChunk: 8);
+
+            Assert.AreEqual(4, chunks.Count, "14x14 tile grid with max 8 per chunk must split into 2x2 chunks.");
+            var covered = new HashSet<(int, int)>();
+            foreach (var c in chunks)
+            {
+                Assert.LessOrEqual(c.Cols, 8);
+                Assert.LessOrEqual(c.Rows, 8);
+                for (int y = c.MinTileY; y <= c.MaxTileY; y++)
+                {
+                    for (int x = c.MinTileX; x <= c.MaxTileX; x++)
+                    {
+                        Assert.IsTrue(covered.Add((x, y)), $"Tile ({x},{y}) was overlapped by multiple chunks.");
+                    }
+                }
+            }
+            Assert.AreEqual(14 * 14, covered.Count, "All 196 tiles must be covered without gaps.");
+        }
+
+        [Test]
+        public void SlippyTileMath_EsriPlaceholderDetection_RejectsUniformLowByteTile()
+        {
+            // Simulated Esri "Map data not yet available" grey placeholder (~2.5KB JPEG, uniform pale grey)
+            byte[] smallBytes = new byte[2521];
+            var greyPixels = new Color32[256];
+            for (int i = 0; i < greyPixels.Length; i++) greyPixels[i] = new Color32(215, 215, 215, 255);
+            Assert.IsTrue(SlippyTileMath.IsLikelyEsriPlaceholderTile(smallBytes, greyPixels));
+
+            // Simulated real high-detail satellite tile (~15KB JPEG, varied roofs/foliage/roads)
+            byte[] realBytes = new byte[14981];
+            var detailPixels = new Color32[256];
+            for (int i = 0; i < detailPixels.Length; i++)
+            {
+                detailPixels[i] = new Color32((byte)((i * 37) % 255), (byte)((i * 73) % 255), (byte)((i * 19) % 255), 255);
+            }
+            Assert.IsFalse(SlippyTileMath.IsLikelyEsriPlaceholderTile(realBytes, detailPixels));
+        }
+
+        [Test]
+        public void OsmGroundMaskGenerator_RasterizesRoadsParksBuildingsWater_ToCorrectChannels()
+        {
+            var data = new RoadNetworkData();
+            data.Metadata.RadiusMeters = 100f;
+
+            // Road across z = 0 (x in [-80..80], width = 10m)
+            data.Segments.Add(new CanonicalRoadSegment
+            {
+                SegmentId = 1,
+                Layer = 0,
+                RoadClass = RoadClass.Primary,
+                TotalWidth = 10f,
+                Polyline = new[] { new Vector3(-80f, 0f, 0f), new Vector3(80f, 0f, 0f) }
+            });
+
+            // Park at x in [-60..-20], z in [20..60] with a hole at [-48..-32, 32..48]
+            data.LandAreas.Add(new CanonicalLandArea
+            {
+                OsmId = 10,
+                Kind = LandAreaKind.Park,
+                OuterPolygonLocal = new[]
+                {
+                    new Vector3(-60f, 0f, 20f), new Vector3(-20f, 0f, 20f),
+                    new Vector3(-20f, 0f, 60f), new Vector3(-60f, 0f, 60f)
+                },
+                InnerHoles = new List<PolygonRing>
+                {
+                    new PolygonRing
+                    {
+                        Points = new[]
+                        {
+                            new Vector3(-48f, 0f, 32f), new Vector3(-32f, 0f, 32f),
+                            new Vector3(-32f, 0f, 48f), new Vector3(-48f, 0f, 48f)
+                        }
+                    }
+                }
+            });
+
+            // Building at x in [20..50], z in [20..50]
+            data.Buildings.Add(new CanonicalBuilding
+            {
+                FootprintLocal = new[]
+                {
+                    new Vector3(20f, 0f, 20f), new Vector3(50f, 0f, 20f),
+                    new Vector3(50f, 0f, 50f), new Vector3(20f, 0f, 50f)
+                }
+            });
+
+            // Lake at x in [20..60], z in [-60..-20]
+            data.WaterBodies.Add(new CanonicalWaterBody
+            {
+                OsmId = 30,
+                Kind = WaterBodyKind.Lake,
+                IsArea = true,
+                OuterPolygonLocal = new[]
+                {
+                    new Vector3(20f, 0f, -60f), new Vector3(60f, 0f, -60f),
+                    new Vector3(60f, 0f, -20f), new Vector3(20f, 0f, -20f)
+                }
+            });
+
+            Vector3 sw = new Vector3(-100f, 0f, -100f);
+            Vector3 ne = new Vector3(100f, 0f, 100f);
+            Texture2D mask = OsmGroundMaskGenerator.Generate(data, sw, ne, persistAsset: false, resolution: 256);
+            try
+            {
+                Assert.IsNotNull(mask);
+
+                Color SampleAt(Vector3 p)
+                {
+                    Vector2 uv = OsmGroundMaskGenerator.WorldToMaskUV(p, sw, ne);
+                    return mask.GetPixelBilinear(uv.x, uv.y);
+                }
+
+                Color onRoad = SampleAt(new Vector3(0f, 0f, 0f));
+                Color onPark = SampleAt(new Vector3(-55f, 0f, 40f));
+                Color inParkHole = SampleAt(new Vector3(-40f, 0f, 40f));
+                Color onBldg = SampleAt(new Vector3(35f, 0f, 35f));
+                Color onLake = SampleAt(new Vector3(40f, 0f, -40f));
+                Color onEmpty = SampleAt(new Vector3(-75f, 0f, -75f));
+
+                Assert.Greater(onRoad.r, 0.85f, "Road center must populate R channel.");
+                Assert.Greater(onPark.g, 0.70f, "Park polygon must populate G channel.");
+                Assert.Less(inParkHole.g, 0.15f, "Park InnerHole must clear G channel.");
+                Assert.Greater(onBldg.b, 0.70f, "Building footprint must populate B channel.");
+                Assert.Greater(onLake.a, 0.85f, "Lake polygon must populate A channel.");
+                Assert.Less(onEmpty.r + onEmpty.g + onEmpty.b + onEmpty.a, 0.05f, "Empty ground must be zero across all RGBA channels.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mask);
+            }
+        }
+
+        [Test]
+        public void HanoiLighting_Presets_ConfigureSoftShadowsTrilightAndSkyBounceFill()
+        {
+            foreach (HanoiLightingPreset preset in new[]
+            {
+                HanoiLightingPreset.HanoiSoftDaylight,
+                HanoiLightingPreset.GoldenHour,
+                HanoiLightingPreset.SoftOvercast
+            })
+            {
+                Light sun = HanoiLighting.Apply(updateReflectionEnvironment: false, preset: preset);
+                Assert.IsNotNull(sun, $"Preset {preset} must configure main directional sun.");
+                Assert.AreEqual(LightShadows.Soft, sun.shadows, $"Preset {preset} must enable Soft Shadows.");
+                Assert.Less(sun.shadowStrength, 0.85f, $"Preset {preset} shadowStrength should remain soft (< 0.85).");
+                Assert.AreEqual(UnityEngine.Rendering.AmbientMode.Trilight, RenderSettings.ambientMode, "AmbientMode must be Trilight to prevent black shaded walls.");
+
+                GameObject fillGo = GameObject.Find(HanoiLighting.SkyBounceLightName);
+                Assert.IsNotNull(fillGo, $"Preset {preset} must create {HanoiLighting.SkyBounceLightName}.");
+                Light fill = fillGo.GetComponent<Light>();
+                Assert.IsNotNull(fill);
+                Assert.AreEqual(LightShadows.None, fill.shadows, "SkyBounceFillLight must not cast harsh secondary shadows.");
+                Assert.Greater(fill.intensity, 0.15f, "SkyBounceFillLight must contribute luminous shadow fill.");
             }
         }
     }

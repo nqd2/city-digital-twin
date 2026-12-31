@@ -1,0 +1,22 @@
+{
+    "name": "Project.Visualization",
+    "rootNamespace": "Project.Visualization",
+    "references": [
+        "Project.Foundation",
+        "Project.RoadNetwork",
+        "Project.Traffic",
+        "UnityEngine.UI",
+        "Unity.InputSystem",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

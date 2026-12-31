@@ -1,7 +1,8 @@
 using System.Collections.Generic;
 using NUnit.Framework;
-using Project.Runtime.MapData;
-using Project.Runtime.Traffic;
+using Project.RoadNetwork;
+using Project.Traffic;
+using Project.Traffic.Adapters;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
@@ -131,7 +132,7 @@ namespace Project.Tests.EditMode
             ConnectLanes(lShort, lGoal, jMerge, TurnDirection.Straight);
             ConnectLanes(lLong, lGoal, jMerge, TurnDirection.Straight);
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 15f, TrafficConfig.Default, initialCapacity: 32, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 15f, TrafficConfig.Default, initialCapacity: 32, spawnInitialFleet: false))
             using (var outPath = new NativeArray<int>(16, Allocator.Temp))
             {
                 // Uncongested: should pick L0 -> L1 -> L3
@@ -162,7 +163,7 @@ namespace Project.Tests.EditMode
             cfg.ApplyProfileDefaults(TrafficProfile.InternationalHighway);
             cfg.EnableDynamicLaneSelection = false;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 // Leader car stopped at dist = 70m, follower car approaching at 13 m/s from dist = 25m
                 int leader = engine.SpawnVehicleManual(VehicleType.Car, 0, 70f, 0f, destinationLaneIndex: 0, computeAStarRoute: false);
@@ -201,7 +202,7 @@ namespace Project.Tests.EditMode
             cfg.ApplyProfileDefaults(TrafficProfile.InternationalHighway);
             cfg.EnableDynamicLaneSelection = false;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 // Stopped motorbike on sublane 0 at dist=40m; moving motorbike on sublane 1 at dist=20m
                 int stoppedMoto = engine.SpawnVehicleManual(VehicleType.Motorbike, 0, 40f, 0f, subLaneIndex: 0, destinationLaneIndex: 0, computeAStarRoute: false);
@@ -244,7 +245,7 @@ namespace Project.Tests.EditMode
             cfg.ApplyProfileDefaults(TrafficProfile.VietnamUrban);
             cfg.EnableDynamicLaneSelection = false;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 Assert.AreEqual(3, engine.Graph.Lanes[0].SubLaneCount, "3.5m lane must support 3 motorbike sub-lanes.");
                 Assert.IsTrue(engine.Graph.Lanes[0].AllowsRightFiltering, "3.5m lane must allow Vietnam motorbike right-filtering past cars.");
@@ -304,7 +305,7 @@ namespace Project.Tests.EditMode
             var cfg = TrafficConfig.Default;
             cfg.ApplyProfileDefaults(TrafficProfile.VietnamUrban);
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 var pathBuf = new NativeArray<int>(16, Allocator.Temp);
                 try
@@ -342,7 +343,7 @@ namespace Project.Tests.EditMode
             net.Junctions.Add(junc);
             ConnectLanes(lIn, lOut, junc, TurnDirection.Right);
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 14f, TrafficConfig.Default, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 14f, TrafficConfig.Default, initialCapacity: 16, spawnInitialFleet: false))
             {
                 int car = engine.SpawnVehicleManual(VehicleType.Car, 0, 28f, 8f, destinationLaneIndex: 1, computeAStarRoute: true);
                 float3 prevPos = engine.State.Kinematics[car].Position;
@@ -408,7 +409,7 @@ namespace Project.Tests.EditMode
             cfg.YellowTime = 1.5f;
             cfg.AllRedTime = 0.5f;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 Assert.AreEqual(1, engine.Graph.SignaledJunctionCount);
                 Assert.AreEqual(2, engine.Graph.Junctions[0].PhaseCount, "Orthogonal East/North approaches must cluster into 2 signal phases.");
@@ -464,7 +465,7 @@ namespace Project.Tests.EditMode
             cfg.EnableBlockedJunctionCheck = true;
             cfg.DeadlockTimeoutSec = 20f;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 // Place a stopped car right at the entry of target lane L1 (dist = 3m => TailClearance = 0.8m < 5.8m needed)
                 int blocker = engine.SpawnVehicleManual(VehicleType.Car, 1, 3.0f, 0f, destinationLaneIndex: 1, computeAStarRoute: false);
@@ -521,7 +522,7 @@ namespace Project.Tests.EditMode
             var cfg = TrafficConfig.Default;
             cfg.EnablePriorityRules = true;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 14f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 Assert.AreNotEqual(0UL, engine.Graph.Transitions[0].ConflictMask, "Crossing orthogonal curves must set ConflictMask.");
                 Assert.Greater(engine.Graph.Transitions[0].PriorityRank, engine.Graph.Transitions[1].PriorityRank,
@@ -571,7 +572,7 @@ namespace Project.Tests.EditMode
             var cfg = TrafficConfig.Default;
             cfg.EnableDynamicLaneSelection = true;
 
-            using (var engine = new TrafficSimulationEngine(net, 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
+            using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 0, 15f, cfg, initialCapacity: 16, spawnInitialFleet: false))
             {
                 Assert.AreEqual(1, engine.Graph.Lanes[0].AdjacentRightLaneIndex, "L0 must detect L1 as adjacent right lane.");
                 Assert.AreEqual(0, engine.Graph.Lanes[1].AdjacentLeftLaneIndex, "L1 must detect L0 as adjacent left lane.");
@@ -617,7 +618,7 @@ namespace Project.Tests.EditMode
 
             for (int cycle = 0; cycle < 10; cycle++)
             {
-                using (var engine = new TrafficSimulationEngine(net, 12, 14f, TrafficConfig.Default, initialCapacity: 64))
+                using (var engine = new TrafficSimulationEngine(OsmRoadNetworkMapAdapter.ToMapDescriptor(net), 12, 14f, TrafficConfig.Default, initialCapacity: 64))
                 {
                     Assert.IsTrue(engine.IsInitialized);
                     for (int s = 0; s < 20; s++)

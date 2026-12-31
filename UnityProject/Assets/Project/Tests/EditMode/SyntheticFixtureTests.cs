@@ -3,8 +3,10 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
-using Project.Runtime.MapData;
-using Project.Runtime.Traffic;
+using Project.Import.Osm;
+using Project.RoadNetwork;
+using Project.Traffic;
+using Project.Traffic.Adapters;
 using Unity.Collections;
 using Unity.Mathematics;
 
@@ -298,7 +300,7 @@ namespace Project.Tests.EditMode
             string fixturePath = GetFixturePath("oneway_reverse.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
+            using (var graph = TrafficGraphBuilder.Build(OsmRoadNetworkMapAdapter.ToMapDescriptor(network), Allocator.Temp))
             {
                 Assert.IsTrue(graph.IsCreated, "TrafficGraphData must be successfully created.");
                 Assert.Greater(graph.Lanes.Length, 0, "Graph must contain built lanes.");
@@ -335,7 +337,7 @@ namespace Project.Tests.EditMode
             string fixturePath = GetFixturePath("banned_turn.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
+            using (var graph = TrafficGraphBuilder.Build(OsmRoadNetworkMapAdapter.ToMapDescriptor(network), Allocator.Temp))
             {
                 Assert.IsTrue(graph.IsCreated);
 
@@ -367,7 +369,7 @@ namespace Project.Tests.EditMode
             string fixturePath = GetFixturePath("grade_separation.osm");
             RoadNetworkData network = _parser.ParseFile(fixturePath);
 
-            using (var graph = TrafficGraphBuilder.Build(network, Allocator.Temp))
+            using (var graph = TrafficGraphBuilder.Build(OsmRoadNetworkMapAdapter.ToMapDescriptor(network), Allocator.Temp))
             {
                 Assert.IsTrue(graph.IsCreated);
 

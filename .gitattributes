@@ -1,0 +1,20 @@
+# Prevent line-ending conversion on binary Unity scenes and media/model assets
+*.unity binary
+*.fbx binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tga binary
+*.psd binary
+*.tif binary
+*.tiff binary
+*.exr binary
+*.hdr binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.ttf binary
+*.otf binary
+*.cubemap binary
+*.lighting binary
+*.navmesh binary

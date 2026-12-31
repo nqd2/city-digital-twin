@@ -31,10 +31,14 @@ CBUFFER_START(UnityPerMaterial)
     half4  _PaintColor;
     float4 _PaintRect;
     half   _Cutoff, _EmissionGain;
+    // Phase 1 V2 PBR normal relief on procedural/clipped buildings
+    half   _BumpScale;
+    half   _BumpTiling;
 CBUFFER_END
 
 TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
 TEXTURE2D(_DataMap); SAMPLER(sampler_DataMap);
+TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
 
 // ------------------------------------------------------------------ hashing / noise
 float HanoiHash11(float p) { p = frac(p * 0.1031); p *= p + 33.33; p *= p + p; return frac(p); }
