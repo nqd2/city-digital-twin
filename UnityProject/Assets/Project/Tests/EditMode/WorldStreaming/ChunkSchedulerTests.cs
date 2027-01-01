@@ -84,5 +84,26 @@ namespace Project.Tests.EditMode.WorldStreaming
             CollectionAssert.Contains(plan.ToUnload, new ChunkCoord(20, 20));
             CollectionAssert.DoesNotContain(plan.ToUnload, new ChunkCoord(0, 0));
         }
+
+        [Test]
+        public void HighAltitudeCamera_DemotesDirectlyBelowChunkToLod1WithoutUnloading()
+        {
+            var grid = new WorldChunkGrid(128f);
+            var policy = ChunkResidencyPolicy.Default;
+            var underCamera = new ChunkCoord(0, 0);
+
+            // Low altitude (<= 25m grace) keeps LOD0 directly underneath
+            ChunkLodLevel lowLod = ChunkPriorityScheduler.EvaluateDesiredLod(
+                underCamera, ChunkLodLevel.Unloaded, new StreamingAnchorState(new Vector3(64f, 20f, 64f)), grid, in policy);
+            Assert.AreEqual(ChunkLodLevel.Lod0, lowLod);
+
+            // High overhead map view (Y = 294m): smoothly downgrades to LOD1 white blocks, never Unloaded
+            ChunkLodLevel highLodFromLod0 = ChunkPriorityScheduler.EvaluateDesiredLod(
+                underCamera, ChunkLodLevel.Lod0, new StreamingAnchorState(new Vector3(64f, 294f, 64f)), grid, in policy);
+            ChunkLodLevel highLodFromUnloaded = ChunkPriorityScheduler.EvaluateDesiredLod(
+                underCamera, ChunkLodLevel.Unloaded, new StreamingAnchorState(new Vector3(64f, 294f, 64f)), grid, in policy);
+            Assert.AreEqual(ChunkLodLevel.Lod1, highLodFromLod0);
+            Assert.AreEqual(ChunkLodLevel.Lod1, highLodFromUnloaded);
+        }
     }
 }

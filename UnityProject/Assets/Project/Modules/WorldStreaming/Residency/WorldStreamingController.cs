@@ -114,7 +114,8 @@ namespace Project.WorldStreaming.Residency
             _sharedBuildingBuilder = new BuildingSceneBuilder(
                 _materialProviders.Buildings,
                 _materialProviders.BuildingVariants,
-                _materialProviders.BuildingVariantMeshes);
+                _materialProviders.BuildingVariantMeshes,
+                prefabProvider: _materialProviders.BuildingPrefabs);
 
             // Pre-index immutable in-memory partition topology deterministically so simulation scheduling
             // never depends on background mesh worker completion timing or LOD switches.

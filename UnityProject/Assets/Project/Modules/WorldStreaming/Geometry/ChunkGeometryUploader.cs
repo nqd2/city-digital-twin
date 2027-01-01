@@ -145,6 +145,12 @@ namespace Project.WorldStreaming.Geometry
                             "Roads_LOD1", _instance.Root.transform, bp.Lod1RoadProxy,
                             _materialCache.GetAsphaltMaterial(), addCollider: false, castShadows: false, receiveShadows: true, owner: _owner);
                     }
+                    if (bp.ElevatedViaducts != null && !bp.ElevatedViaducts.IsEmpty)
+                    {
+                        UnityMeshFactory.CreateMeshObject(
+                            "ElevatedViaducts_LOD1", _instance.Root.transform, bp.ElevatedViaducts,
+                            _materialCache.GetKerbMaterial(), addCollider: false, castShadows: true, receiveShadows: true, owner: _owner);
+                    }
                     if (bp.Lod1BuildingProxy != null && !bp.Lod1BuildingProxy.IsEmpty)
                     {
                         UnityMeshFactory.CreateMeshObject(
@@ -245,6 +251,12 @@ namespace Project.WorldStreaming.Geometry
                         UnityMeshFactory.CreateMeshObject(
                             "Sidewalks", _roadsParent, bp.Sidewalk,
                             _materialCache.GetSidewalkMaterial(), addCollider: _generateColliders, owner: _owner);
+                    }
+                    if (bp.ElevatedViaducts != null && !bp.ElevatedViaducts.IsEmpty)
+                    {
+                        UnityMeshFactory.CreateMeshObject(
+                            "ElevatedViaducts", _roadsParent, bp.ElevatedViaducts,
+                            _materialCache.GetKerbMaterial(), addCollider: _generateColliders, castShadows: true, receiveShadows: true, owner: _owner);
                     }
                     if (bp.GroundPlane != null && !bp.GroundPlane.IsEmpty)
                     {

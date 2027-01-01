@@ -4,6 +4,13 @@ using UnityEngine;
 
 namespace Project.Geometry.Core.Buildings
 {
+    internal enum OccupancyZoneKind : byte
+    {
+        OsmBuilding = 0,
+        Lot = 1,
+        PocketGreen = 2
+    }
+
     internal struct RectZone
     {
         public Vector2 Center;
@@ -11,6 +18,9 @@ namespace Project.Geometry.Core.Buildings
         public Vector2 V;
         public float HalfU;
         public float HalfV;
+        public OccupancyZoneKind Kind;
+        public int RowId;
+        public int LotId;
     }
 
     /// <summary>Dynamic occupancy for mapped buildings and already allocated lots.</summary>
@@ -18,9 +28,32 @@ namespace Project.Geometry.Core.Buildings
     {
         private const float CellSize = 12.0f;
 
+        /// <summary>Concrete wall and roof-eaves clearance inflated around OSM building OBBs.</summary>
+        internal const float OsmBuildingClearanceMargin = 0.40f;
+
+        /// <summary>Additional rear overhang margin reserved behind tube-house lots against OSM buildings.</summary>
+        internal const float OsmBuildingExtraRearMargin = 0.15f;
+
+        /// <summary>Per-lot side eaves half-margin against non-same-row lots (0.15m + 0.15m = 0.30m gap).</summary>
+        internal const float NonSameRowSideHalfMargin = 0.15f;
+
+        /// <summary>Per-lot rear overhang half-margin against non-same-row lots (0.35m + 0.35m = 0.70m back-to-back gap).</summary>
+        internal const float NonSameRowRearHalfMargin = 0.35f;
+
+        /// <summary>Minimum facade-direction dot product (~10 deg) for same-row party-wall sharing.</summary>
+        internal const float SameRowParallelDotThreshold = 0.985f;
+
         private readonly Dictionary<(int, int), List<RectZone>> _grid = new Dictionary<(int, int), List<RectZone>>();
 
-        public void AddRect(Vector2 center, Vector2 axisU, float halfU, Vector2 axisV, float halfV)
+        public void AddRect(
+            Vector2 center,
+            Vector2 axisU,
+            float halfU,
+            Vector2 axisV,
+            float halfV,
+            OccupancyZoneKind kind = OccupancyZoneKind.PocketGreen,
+            int rowId = 0,
+            int lotId = 0)
         {
             var r = new RectZone
             {
@@ -28,7 +61,10 @@ namespace Project.Geometry.Core.Buildings
                 U = axisU.normalized,
                 V = axisV.normalized,
                 HalfU = halfU,
-                HalfV = halfV
+                HalfV = halfV,
+                Kind = kind,
+                RowId = rowId,
+                LotId = lotId
             };
             float extX = Mathf.Abs(r.U.x) * halfU + Mathf.Abs(r.V.x) * halfV;
             float extY = Mathf.Abs(r.U.y) * halfU + Mathf.Abs(r.V.y) * halfV;
@@ -53,24 +89,105 @@ namespace Project.Geometry.Core.Buildings
             }
         }
 
-        public bool IsLotOccupied(Vector2 facadeCenter, Vector2 tangent, Vector2 facadeDir, float width, float depth)
+        public bool IsLotOccupied(
+            Vector2 facadeCenter,
+            Vector2 tangent,
+            Vector2 facadeDir,
+            float width,
+            float depth,
+            int rowId = 0,
+            int lotId = 0,
+            bool enforceClearance = true)
         {
-            var lot = new RectZone { Center = facadeCenter - facadeDir * (depth * 0.5f), U = tangent,
-                V = facadeDir, HalfU = width * 0.5f, HalfV = depth * 0.5f };
-            float x = Mathf.Abs(tangent.x) * lot.HalfU + Mathf.Abs(facadeDir.x) * lot.HalfV;
-            float z = Mathf.Abs(tangent.y) * lot.HalfU + Mathf.Abs(facadeDir.y) * lot.HalfV;
-            for (int gx = Mathf.FloorToInt((lot.Center.x - x) / CellSize); gx <= Mathf.FloorToInt((lot.Center.x + x) / CellSize); gx++)
-            for (int gz = Mathf.FloorToInt((lot.Center.y - z) / CellSize); gz <= Mathf.FloorToInt((lot.Center.y + z) / CellSize); gz++)
+            Vector2 u = tangent.normalized;
+            Vector2 v = facadeDir.normalized;
+            var exactLot = new RectZone
+            {
+                Center = facadeCenter - v * (depth * 0.5f),
+                U = u,
+                V = v,
+                HalfU = width * 0.5f,
+                HalfV = depth * 0.5f,
+                Kind = OccupancyZoneKind.Lot,
+                RowId = rowId,
+                LotId = lotId
+            };
+
+            RectZone paddedLot = enforceClearance
+                ? PadLotZone(exactLot, NonSameRowSideHalfMargin, NonSameRowRearHalfMargin)
+                : exactLot;
+            RectZone osmQueryLot = enforceClearance
+                ? PadLotZone(exactLot, 0f, OsmBuildingExtraRearMargin)
+                : exactLot;
+
+            // Expand grid lookup bounds by both query padding and max neighbor lot padding so
+            // zones across cell borders are never missed.
+            float otherPad = enforceClearance ? NonSameRowRearHalfMargin : 0f;
+            float extX = Mathf.Abs(u.x) * paddedLot.HalfU + Mathf.Abs(v.x) * paddedLot.HalfV + otherPad;
+            float extZ = Mathf.Abs(u.y) * paddedLot.HalfU + Mathf.Abs(v.y) * paddedLot.HalfV + otherPad;
+
+            int x0 = Mathf.FloorToInt((paddedLot.Center.x - extX) / CellSize);
+            int x1 = Mathf.FloorToInt((paddedLot.Center.x + extX) / CellSize);
+            int z0 = Mathf.FloorToInt((paddedLot.Center.y - extZ) / CellSize);
+            int z1 = Mathf.FloorToInt((paddedLot.Center.y + extZ) / CellSize);
+
+            for (int gx = x0; gx <= x1; gx++)
+            for (int gz = z0; gz <= z1; gz++)
             {
                 if (!_grid.TryGetValue((gx, gz), out var list)) continue;
-                foreach (var r in list)
+                for (int i = 0; i < list.Count; i++)
                 {
-                    // Separating axes of both oriented rectangles. Touching party walls are allowed.
-                    if (!Separated(lot, r, lot.U) && !Separated(lot, r, lot.V) &&
-                        !Separated(lot, r, r.U) && !Separated(lot, r, r.V)) return true;
+                    RectZone r = list[i];
+
+                    if (r.Kind == OccupancyZoneKind.Lot)
+                    {
+                        if (lotId > 0 && r.LotId == lotId) continue;
+
+                        bool sameRowParallel = rowId > 0 && r.RowId == rowId &&
+                                               Vector2.Dot(v, r.V) >= SameRowParallelDotThreshold;
+                        if (sameRowParallel || !enforceClearance)
+                        {
+                            // Touching party walls between parallel same-row neighbors are allowed.
+                            if (Overlaps(exactLot, r)) return true;
+                        }
+                        else
+                        {
+                            RectZone otherPadded = PadLotZone(r, NonSameRowSideHalfMargin, NonSameRowRearHalfMargin);
+                            if (Overlaps(paddedLot, otherPadded)) return true;
+                        }
+                    }
+                    else if (r.Kind == OccupancyZoneKind.OsmBuilding)
+                    {
+                        if (Overlaps(osmQueryLot, r)) return true;
+                    }
+                    else
+                    {
+                        if (Overlaps(exactLot, r)) return true;
+                    }
                 }
             }
             return false;
+        }
+
+        private static RectZone PadLotZone(RectZone z, float sidePad, float rearPad)
+        {
+            return new RectZone
+            {
+                Center = z.Center - z.V * (rearPad * 0.5f),
+                U = z.U,
+                V = z.V,
+                HalfU = z.HalfU + sidePad,
+                HalfV = z.HalfV + rearPad * 0.5f,
+                Kind = z.Kind,
+                RowId = z.RowId,
+                LotId = z.LotId
+            };
+        }
+
+        private static bool Overlaps(RectZone a, RectZone b)
+        {
+            return !Separated(a, b, a.U) && !Separated(a, b, a.V) &&
+                   !Separated(a, b, b.U) && !Separated(a, b, b.V);
         }
 
         private static bool Separated(RectZone a, RectZone b, Vector2 axis)
@@ -115,7 +232,11 @@ namespace Project.Geometry.Core.Buildings
                 if (pts.Length < 3) continue;
                 var box = FootprintObbSolver.ComputeMinimumAreaObb(pts);
                 if (box.SizeU <= 0f || box.SizeV <= 0f || box.SizeU >= 1e6f) continue;
-                occ.AddRect(box.Center, box.AxisU, box.SizeU * 0.5f, box.AxisV, box.SizeV * 0.5f);
+                occ.AddRect(
+                    box.Center,
+                    box.AxisU, box.SizeU * 0.5f + OsmBuildingClearanceMargin,
+                    box.AxisV, box.SizeV * 0.5f + OsmBuildingClearanceMargin,
+                    OccupancyZoneKind.OsmBuilding);
             }
             return occ;
         }

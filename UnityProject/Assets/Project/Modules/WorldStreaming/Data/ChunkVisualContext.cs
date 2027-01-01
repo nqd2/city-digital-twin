@@ -9,7 +9,9 @@ namespace Project.WorldStreaming.Data
     /// <summary>Worker-local spatial broad phase for roads, facades, water seams, and lot exclusions.</summary>
     internal sealed class ChunkVisualContext
     {
-        private const float MarginMeters = 35f;
+        // Covers 2 * StreetLotPlanner.MaxExpandedLotDepth + 8m = 64m so adjacent chunks
+        // see identical opposing streets, lots, and OSM buildings across chunk seams.
+        internal const float MarginMeters = 64f;
         private const int MaxSecondHopChunkDistance = 8;
 
         private readonly ChunkCoord _sourceCoord;

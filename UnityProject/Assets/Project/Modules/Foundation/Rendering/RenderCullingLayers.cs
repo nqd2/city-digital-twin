@@ -33,8 +33,9 @@ namespace Project.Foundation.Rendering
             distances[ClutterLayer] = ultraPreset ? 85f : 55f;
             distances[PedestrianLayer] = ultraPreset ? 100f : 70f;
             distances[StreetPropsLayer] = ultraPreset ? 240f : 180f;
-            float baseDist = Mathf.Min(farClip, ultraPreset ? 360f : 280f);
-            distances[BuildingsLayer] = Mathf.Max(baseDist, minBuildingCullDistance);
+            // Never cull active LOD0 buildings via spherical layer distance before LOD1 replaces them
+            // (prevents high-altitude overhead LOD holes when 3D distance exceeds 2D streaming rings).
+            distances[BuildingsLayer] = Mathf.Max(farClip, minBuildingCullDistance);
             return distances;
         }
     }

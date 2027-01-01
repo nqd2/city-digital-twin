@@ -44,6 +44,8 @@ namespace Project.WorldStreaming.Scheduling
     /// </summary>
     public sealed class ChunkPriorityScheduler
     {
+        public const float AltitudeLodGraceMeters = 25f;
+
         private readonly List<ChunkCoord> _candidateScratch = new List<ChunkCoord>();
         private readonly HashSet<ChunkCoord> _evaluatedScratch = new HashSet<ChunkCoord>();
 
@@ -54,7 +56,10 @@ namespace Project.WorldStreaming.Scheduling
             WorldChunkGrid grid,
             in ChunkResidencyPolicy policy)
         {
-            float dist = ComputeEffectiveDistance(coord, anchor, grid, in policy);
+            float distXZ = ComputeEffectiveDistanceXZ(coord, anchor, grid, in policy);
+            float altitude = Mathf.Max(0f, anchor.Position.y - AltitudeLodGraceMeters);
+            float distLod0 = altitude > 0f ? Mathf.Sqrt(distXZ * distXZ + altitude * altitude) : distXZ;
+
             float lod0Enter = policy.Lod0RadiusMeters;
             float lod0Exit = policy.Lod0RadiusMeters + policy.HysteresisMarginMeters;
             float lod1Enter = policy.Lod1RadiusMeters;
@@ -63,16 +68,16 @@ namespace Project.WorldStreaming.Scheduling
             switch (currentLod)
             {
                 case ChunkLodLevel.Lod0:
-                    if (dist <= lod0Exit) return ChunkLodLevel.Lod0;
-                    return dist <= lod1Exit ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
+                    if (distLod0 <= lod0Exit) return ChunkLodLevel.Lod0;
+                    return distXZ <= lod1Exit ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
 
                 case ChunkLodLevel.Lod1:
-                    if (dist <= lod0Enter) return ChunkLodLevel.Lod0;
-                    return dist <= lod1Exit ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
+                    if (distLod0 <= lod0Enter) return ChunkLodLevel.Lod0;
+                    return distXZ <= lod1Exit ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
 
                 default: // Unloaded
-                    if (dist <= lod0Enter) return ChunkLodLevel.Lod0;
-                    return dist <= lod1Enter ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
+                    if (distLod0 <= lod0Enter) return ChunkLodLevel.Lod0;
+                    return distXZ <= lod1Enter ? ChunkLodLevel.Lod1 : ChunkLodLevel.Unloaded;
             }
         }
 
@@ -191,7 +196,7 @@ namespace Project.WorldStreaming.Scheduling
             plan.ToUnload.Sort();
         }
 
-        private static float ComputeEffectiveDistance(
+        private static float ComputeEffectiveDistanceXZ(
             ChunkCoord coord,
             StreamingAnchorState anchor,
             WorldChunkGrid grid,

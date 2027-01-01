@@ -44,6 +44,7 @@ namespace Project.Geometry.Unity
         private GeometryResourceOwner _builderFallbackOwner;
         private LegacyMaterialSet _defaultLegacyMaterials;
         private Material _facadeKitMat;
+        private readonly Dictionary<GameObject, Vector4> _prefabLocalXzBoundsCache = new Dictionary<GameObject, Vector4>();
 
         public BuildingSceneBuilder(
             IBuildingMaterialProvider materials,
@@ -73,6 +74,7 @@ namespace Project.Geometry.Unity
             _builderFallbackOwner?.Dispose();
             _builderFallbackOwner = null;
             _defaultLegacyMaterials = null;
+            _prefabLocalXzBoundsCache.Clear();
         }
 
         private LegacyMaterialSet GetOrCreateLegacyMaterials(GeometryResourceOwner instanceOwner, ref LegacyMaterialSet instanceSet)
@@ -304,8 +306,10 @@ namespace Project.Geometry.Unity
             Transform parent,
             GeometryResourceOwner owner)
         {
+            // Require high rectangularity (>= 0.92) so L-shaped/notched OSM footprints use exact procedural
+            // extrusion instead of expanding a rectangular prefab OBB into neighboring buildings.
             if (_variantCatalog == null || (_variantMeshProvider == null && _prefabProvider == null) ||
-                rectangularity < 0.80f || building.BuildingLevels > 7.5f || building.MinHeight > 0.05f)
+                rectangularity < 0.92f || building.BuildingLevels > 7.5f || building.MinHeight > 0.05f)
                 return null;
 
             float dotU = Mathf.Abs(Vector2.Dot(nearestRoadDir, obb.AxisU));
@@ -350,30 +354,56 @@ namespace Project.Geometry.Unity
             var floorMatches = candidates.Where(v => Mathf.Abs(v.Floors - targetFloors) <= bestFloorDiff).ToList();
             var chosen = floorMatches[hash % floorMatches.Count];
 
-            float scaleX = frontage / Mathf.Max(chosen.Frontage, 0.1f);
-            float scaleZ = Mathf.Min(fit.scale, lotDepth / Mathf.Max(chosen.Depth, 0.1f));
-            if (scaleZ < 0.42f) return null;
+            const float footprintInsetMeters = 0.06f;
 
+            // Local +X of Quaternion.LookRotation((fx, 0, fz), up) is Cross(up, forward) = (+fz, -fx).
+            Vector2 right2D = new Vector2(facadeDir2D.y, -facadeDir2D.x);
             Vector2 facadeOrigin2D = obb.Center + facadeDir2D * (lotDepth * 0.5f);
             var tangent = new Vector2(-facadeDir2D.y, facadeDir2D.x);
-            if (Clearance != null && Clearance.LimitDepth(facadeOrigin2D, tangent, facadeDir2D, frontage, lotDepth, chosen.Height) < lotDepth - 0.001f)
-                return null;
-            Vector3 worldPos = new Vector3(facadeOrigin2D.x, BaseElevationY, facadeOrigin2D.y);
+            if (Clearance != null)
+            {
+                if (Clearance.LimitDepth(facadeOrigin2D, tangent, facadeDir2D, frontage, lotDepth, chosen.Height) < lotDepth - 0.001f)
+                    return null;
+
+                // Reject rectangular prefab if its actual inset mesh envelope would intrude into any neighboring OSM building.
+                Vector2 halfW = right2D * Mathf.Max(0.25f, frontage * 0.5f - footprintInsetMeters);
+                Vector2 halfD = facadeDir2D * Mathf.Max(0.25f, lotDepth * 0.5f - footprintInsetMeters);
+                var obbCcw = new[]
+                {
+                    obb.Center - halfW - halfD,
+                    obb.Center + halfW - halfD,
+                    obb.Center + halfW + halfD,
+                    obb.Center - halfW + halfD
+                };
+                if (Clearance.OverlapsOtherBuilding(building, obbCcw))
+                    return null;
+            }
+
             Quaternion worldRot = Quaternion.LookRotation(new Vector3(facadeDir2D.x, 0f, facadeDir2D.y), Vector3.up);
 
-            // Prefer instantiating multi-material LOD prefabs (e.g. LibraryV2) when IBuildingPrefabProvider is supplied
+            // Prefer instantiating multi-material LOD prefabs (e.g. LibraryV2) when IBuildingPrefabProvider is supplied.
             if (_prefabProvider != null)
             {
                 GameObject variantPrefab = _prefabProvider.GetBuildingVariantPrefab(chosen.LibraryIndex);
                 if (variantPrefab != null)
                 {
-                    float safeScaleZ = Mathf.Min(scaleZ, 1.18f);
+                    Vector4 xzBounds = GetPrefabLocalXzBounds(variantPrefab, chosen);
+                    if (!TryComputeContainedTransform(
+                        obb.Center, facadeDir2D, right2D, frontage, lotDepth, footprintInsetMeters,
+                        xzBounds.x, xzBounds.y, xzBounds.z, xzBounds.w,
+                        out Vector2 fittedPos2D, out float fitScaleX, out float fitScaleZ))
+                    {
+                        return null;
+                    }
+
+                    Vector3 worldPos = new Vector3(fittedPos2D.x, BaseElevationY, fittedPos2D.y);
                     GameObject inst = _prefabInstantiator(variantPrefab, parent);
                     if (inst != null)
                     {
                         inst.name = objName;
                         inst.transform.SetPositionAndRotation(worldPos, worldRot);
-                        inst.transform.localScale = new Vector3(scaleX, 1.0f, safeScaleZ);
+                        inst.transform.localScale = new Vector3(fitScaleX, 1.0f, fitScaleZ);
+                        owner?.RegisterSharedHierarchyAssets(inst);
                         owner?.TrackOwnedGameObject(inst);
                         return inst;
                     }
@@ -381,6 +411,21 @@ namespace Project.Geometry.Unity
             }
 
             if (_variantMeshProvider == null) return null;
+
+            // Fallback scaled-mesh path: inset nominal LibraryV2 overhangs (side 4.20/4.00, front +0.72, rear -9.25)
+            // and re-center using the acquired mesh's exact bounds so it stays strictly inside the OSM footprint.
+            float nominalMinX = -chosen.Frontage * 0.525f;
+            float nominalMaxX = chosen.Frontage * 0.525f;
+            float nominalMinZ = -chosen.Depth * 1.03f;
+            float nominalMaxZ = 0.72f;
+            if (!TryComputeContainedTransform(
+                obb.Center, facadeDir2D, right2D, frontage, lotDepth, footprintInsetMeters,
+                nominalMinX, nominalMaxX, nominalMinZ, nominalMaxZ,
+                out Vector2 fallbackPos2D, out float scaleX, out float scaleZ))
+            {
+                return null;
+            }
+
             Mesh mesh = _variantMeshProvider.AcquireTwoSubmeshVariantMesh(chosen.LibraryIndex, scaleX, scaleZ, out bool callerOwnsMesh);
             if (mesh == null) return null;
 
@@ -396,14 +441,26 @@ namespace Project.Geometry.Unity
                 owner?.RegisterOwnedMesh(mesh);
             }
 
+            Bounds mb = mesh.bounds;
+            if (mb.size.x > 0.05f && mb.size.z > 0.05f)
+            {
+                float meshCenterX = (mb.min.x + mb.max.x) * 0.5f;
+                float meshFrontZ = Mathf.Max(0f, mb.max.z);
+                fallbackPos2D = obb.Center
+                    + facadeDir2D * (lotDepth * 0.5f - footprintInsetMeters - meshFrontZ)
+                    - right2D * meshCenterX;
+            }
+
+            Vector3 fallbackWorldPos = new Vector3(fallbackPos2D.x, BaseElevationY, fallbackPos2D.y);
+
             int vCount = mesh.vertexCount;
             var uv2 = new Vector4[vCount];
-            Vector4 seedVal = new Vector4(worldPos.x, worldPos.y, worldPos.z, 2.0f);
+            Vector4 seedVal = new Vector4(fallbackWorldPos.x, fallbackWorldPos.y, fallbackWorldPos.z, 2.0f);
             for (int i = 0; i < vCount; i++) uv2[i] = seedVal;
             mesh.SetUVs(2, uv2);
 
             var go = new GameObject(objName);
-            go.transform.SetPositionAndRotation(worldPos, worldRot);
+            go.transform.SetPositionAndRotation(fallbackWorldPos, worldRot);
             if (parent != null) go.transform.SetParent(parent, true);
 
             var mf = go.AddComponent<MeshFilter>();
@@ -422,6 +479,119 @@ namespace Project.Geometry.Unity
             }
 
             return go;
+        }
+
+        private Vector4 GetPrefabLocalXzBounds(GameObject prefab, BuildingVariantSpec chosen)
+        {
+            if (_prefabLocalXzBoundsCache.TryGetValue(prefab, out Vector4 cached))
+                return cached;
+
+            float minX = float.MaxValue, maxX = float.MinValue;
+            float minZ = float.MaxValue, maxZ = float.MinValue;
+            bool found = false;
+
+            var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
+            Matrix4x4 rootInv = prefab.transform.worldToLocalMatrix;
+
+            // Prefer LOD0 mesh if present (exact visual detail extents including awnings/eaves);
+            // otherwise union all MeshFilters under the prefab.
+            MeshFilter lod0 = null;
+            for (int i = 0; i < mfs.Length; i++)
+            {
+                if (mfs[i] != null && mfs[i].sharedMesh != null && mfs[i].name.EndsWith("_LOD0"))
+                {
+                    lod0 = mfs[i];
+                    break;
+                }
+            }
+
+            if (lod0 != null)
+            {
+                AccumulateMeshLocalXzBounds(lod0, rootInv, ref minX, ref maxX, ref minZ, ref maxZ, ref found);
+            }
+            else
+            {
+                for (int i = 0; i < mfs.Length; i++)
+                {
+                    if (mfs[i] != null && mfs[i].sharedMesh != null)
+                    {
+                        AccumulateMeshLocalXzBounds(mfs[i], rootInv, ref minX, ref maxX, ref minZ, ref maxZ, ref found);
+                    }
+                }
+            }
+
+            Vector4 result = found && (maxX - minX) > 0.1f && (maxZ - minZ) > 0.1f
+                ? new Vector4(minX, maxX, minZ, maxZ)
+                : new Vector4(
+                    -Mathf.Max(chosen.Frontage, 1f) * 0.525f,
+                    Mathf.Max(chosen.Frontage, 1f) * 0.525f,
+                    -Mathf.Max(chosen.Depth, 1f) * 1.03f,
+                    0.72f);
+
+            _prefabLocalXzBoundsCache[prefab] = result;
+            return result;
+        }
+
+        private static void AccumulateMeshLocalXzBounds(
+            MeshFilter mf,
+            Matrix4x4 rootInv,
+            ref float minX,
+            ref float maxX,
+            ref float minZ,
+            ref float maxZ,
+            ref bool found)
+        {
+            Bounds b = mf.sharedMesh.bounds;
+            Matrix4x4 xform = rootInv * mf.transform.localToWorldMatrix;
+            Vector3 c = b.center;
+            Vector3 e = b.extents;
+            for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+            {
+                Vector3 localCorner = xform.MultiplyPoint3x4(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
+                if (localCorner.x < minX) minX = localCorner.x;
+                if (localCorner.x > maxX) maxX = localCorner.x;
+                if (localCorner.z < minZ) minZ = localCorner.z;
+                if (localCorner.z > maxZ) maxZ = localCorner.z;
+            }
+            found = true;
+        }
+
+        private static bool TryComputeContainedTransform(
+            Vector2 obbCenter,
+            Vector2 facadeDir2D,
+            Vector2 right2D,
+            float frontage,
+            float lotDepth,
+            float insetMeters,
+            float meshMinX,
+            float meshMaxX,
+            float meshMinZ,
+            float meshMaxZ,
+            out Vector2 worldPos2D,
+            out float scaleX,
+            out float scaleZ)
+        {
+            float targetW = Mathf.Max(0.5f, frontage - insetMeters * 2f);
+            float targetD = Mathf.Max(0.5f, lotDepth - insetMeters * 2f);
+            float meshW = Mathf.Max(0.1f, meshMaxX - meshMinX);
+            float meshD = Mathf.Max(0.1f, meshMaxZ - meshMinZ);
+
+            scaleX = targetW / meshW;
+            scaleZ = Mathf.Min(targetD / meshD, 1.18f);
+            if (scaleZ < 0.35f)
+            {
+                worldPos2D = default;
+                return false;
+            }
+
+            float meshCenterX = (meshMinX + meshMaxX) * 0.5f;
+            float meshFrontZ = Mathf.Max(0f, meshMaxZ);
+            worldPos2D = obbCenter
+                + facadeDir2D * (lotDepth * 0.5f - insetMeters - meshFrontZ * scaleZ)
+                - right2D * (meshCenterX * scaleX);
+            return true;
         }
 
         private GameObject GenerateLegacySolidBuilding(

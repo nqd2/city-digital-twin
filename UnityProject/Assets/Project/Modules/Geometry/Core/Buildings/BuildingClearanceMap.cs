@@ -14,6 +14,7 @@ namespace Project.Geometry.Core.Buildings
         private const float LayerStep = 5f;
         private readonly Dictionary<(int, int), List<Zone>> _cells = new Dictionary<(int, int), List<Zone>>();
         private readonly List<Zone> _large = new List<Zone>();
+        private readonly BuildingOverlapResolver.SpatialIndex _buildingOverlaps;
 
         private sealed class Zone
         {
@@ -38,6 +39,10 @@ namespace Project.Geometry.Core.Buildings
         {
             if (data == null) return;
             AddRoads(data.Segments, data.Junctions, hasSidewalks ? -1f : 0f);
+            if (data.Buildings != null && data.Buildings.Count > 0)
+            {
+                _buildingOverlaps = BuildingOverlapResolver.BuildIndex(data.Buildings);
+            }
             if (data.WaterBodies != null)
             {
                 foreach (var water in data.WaterBodies)
@@ -211,10 +216,32 @@ namespace Project.Geometry.Core.Buildings
                 if (next.Length < 3) return Array.Empty<Vector3>();
                 ring = next;
             }
+            if (_buildingOverlaps != null)
+            {
+                Vector2[] resolved = BuildingOverlapResolver.Resolve(
+                    building, cleanPts, ring, min, max, _buildingOverlaps, out bool overlapClipped);
+                if (overlapClipped)
+                {
+                    wasClipped = true;
+                    if (resolved.Length < 3) return Array.Empty<Vector3>();
+                    ring = resolved;
+                }
+            }
             if (!wasClipped) return cleanPts;
             var result = new Vector3[ring.Length];
             for (int i = 0; i < ring.Length; i++) result[i] = new Vector3(ring[i].x, cleanPts[0].y, ring[i].y);
             return result;
+        }
+
+        /// <summary>
+        /// Returns true if <paramref name="ccwPolygon"/> has strict interior overlap with any other
+        /// OSM building in this clearance map whose vertical range overlaps <paramref name="subject"/>.
+        /// </summary>
+        internal bool OverlapsOtherBuilding(CanonicalBuilding subject, Vector2[] ccwPolygon)
+        {
+            if (_buildingOverlaps == null || subject == null || ccwPolygon == null || ccwPolygon.Length < 3)
+                return false;
+            return BuildingOverlapResolver.OverlapsAnyOtherBuilding(subject, ccwPolygon, _buildingOverlaps);
         }
 
         /// <summary>First obstruction across the entire frontage, measured back from a fixed facade.</summary>

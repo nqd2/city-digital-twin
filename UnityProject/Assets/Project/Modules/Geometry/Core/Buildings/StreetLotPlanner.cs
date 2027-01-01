@@ -12,12 +12,14 @@ namespace Project.Geometry.Core.Buildings
         public float Depth;
         public float Width;
         public int Seed;
+        public int LotId;
     }
 
     internal sealed class PlannedLotRow
     {
         public List<PlannedLot> Lots;
         public int Seed;
+        public int RowId;
     }
 
     public sealed class StreetLotPlanResult
@@ -55,11 +57,13 @@ namespace Project.Geometry.Core.Buildings
             clearance ??= new BuildingClearanceMap(data, hasSidewalks);
             var occ = LotSpatialOccupancy.BuildInitialOccupancy(data, clearance);
             var majorOneways = CollectMajorOnewaySegments(data);
+            int nextRowId = 0;
+            int nextLotId = 0;
 
-            PlanRoadsideInfillPass(data, hasSidewalks, alleysPass: false, occ, clearance, majorOneways, result.RoadsideRows, result.PocketGreenSpots, bounds);
+            PlanRoadsideInfillPass(data, hasSidewalks, alleysPass: false, occ, clearance, majorOneways, result.RoadsideRows, result.PocketGreenSpots, bounds, ref nextRowId, ref nextLotId);
             if (enableServiceAlleyInfill)
             {
-                PlanRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, clearance, majorOneways, result.RoadsideRows, result.PocketGreenSpots, bounds);
+                PlanRoadsideInfillPass(data, hasSidewalks, alleysPass: true, occ, clearance, majorOneways, result.RoadsideRows, result.PocketGreenSpots, bounds, ref nextRowId, ref nextLotId);
             }
 
             // Expand all roadside tube houses inward simultaneously in lockstep waves so opposing streets
@@ -186,7 +190,10 @@ namespace Project.Geometry.Core.Buildings
             BuildingClearanceMap clearance,
             List<CanonicalRoadSegment> majorOneways,
             List<PlannedLotRow> outRows,
-            List<Vector3> pocketGreenSpots, Rect? bounds)
+            List<Vector3> pocketGreenSpots,
+            Rect? bounds,
+            ref int nextRowId,
+            ref int nextLotId)
         {
             foreach (var seg in data.Segments)
             {
@@ -215,11 +222,11 @@ namespace Project.Geometry.Core.Buildings
 
                 PlanAlongPolylineContinuous(
                     seg.Polyline, leftOff, setback, +1f,
-                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, clearance, majorOneways, seg.SegmentId, outRows, pocketGreenSpots, bounds);
+                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, clearance, majorOneways, seg.SegmentId, outRows, pocketGreenSpots, bounds, ref nextRowId, ref nextLotId);
 
                 PlanAlongPolylineContinuous(
                     seg.Polyline, rightOff, setback, -1f,
-                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, clearance, majorOneways, seg.SegmentId + 99991L, outRows, pocketGreenSpots, bounds);
+                    minDepth, cornerMargin, checkMedian, seg.SegmentId, occ, clearance, majorOneways, seg.SegmentId + 99991L, outRows, pocketGreenSpots, bounds, ref nextRowId, ref nextLotId);
             }
         }
 
@@ -253,7 +260,10 @@ namespace Project.Geometry.Core.Buildings
             List<CanonicalRoadSegment> majorOneways,
             long seedBase,
             List<PlannedLotRow> outRows,
-            List<Vector3> pocketGreenSpots, Rect? bounds)
+            List<Vector3> pocketGreenSpots,
+            Rect? bounds,
+            ref int nextRowId,
+            ref int nextLotId)
         {
             int n = polyline.Length;
             if (n < 2) return;
@@ -274,18 +284,21 @@ namespace Project.Geometry.Core.Buildings
 
             var currentRow = new List<PlannedLot>();
             int rowIndex = 0;
+            int currentRowId = ++nextRowId;
             Vector3 prevFwd = Vector3.zero;
             int segHint = 0;
 
-            void FlushCurrentRow()
+            void FlushCurrentRow(ref int rowIdCounter)
             {
                 if (currentRow.Count == 0) return;
                 outRows.Add(new PlannedLotRow
                 {
                     Lots = new List<PlannedLot>(currentRow),
-                    Seed = unchecked((int)seedBase) + rowIndex++
+                    Seed = unchecked((int)seedBase) + rowIndex++,
+                    RowId = currentRowId
                 });
                 currentRow.Clear();
+                currentRowId = ++rowIdCounter;
             }
 
             for (float cursor = startCursor; cursor <= endLimit; cursor += DefaultLotWidth)
@@ -308,7 +321,7 @@ namespace Project.Geometry.Core.Buildings
 
                 if (prevFwd.sqrMagnitude > 0.5f && Vector3.Dot(prevFwd, fwd) < 0.90f)
                 {
-                    FlushCurrentRow();
+                    FlushCurrentRow(ref nextRowId);
                 }
                 prevFwd = fwd;
 
@@ -326,7 +339,7 @@ namespace Project.Geometry.Core.Buildings
                 if ((checkDualCarriagewayMedian && IsInsideDualCarriagewayMedian(f2, out2D, tangent2D, selfSegmentId, majorOneways)) ||
                     IsPointBetweenDualCarriageways(f2, majorOneways))
                 {
-                    FlushCurrentRow();
+                    FlushCurrentRow(ref nextRowId);
                     continue;
                 }
 
@@ -336,17 +349,20 @@ namespace Project.Geometry.Core.Buildings
                 // The strip between the facade and its own carriageway may be pavement, but
                 // never another lot, water or protected land. Check the entire frontage, not a ray.
                 Vector2 roadEdge = f2 + facade2D * setback;
-                bool placed = !occ.IsLotOccupied(roadEdge, tangent2D, facade2D, DefaultLotWidth, setback + chosenDepth) &&
+                bool placed = !occ.IsLotOccupied(roadEdge, tangent2D, facade2D, DefaultLotWidth, setback + chosenDepth, currentRowId) &&
                               clearance.LimitDepth(f2, tangent2D, out2D, DefaultLotWidth, setback, ignorePavement: true) >= setback &&
                               clearance.LimitDepth(f2, tangent2D, facade2D, DefaultLotWidth + EavesSideClearance * 2f, chosenDepth) >= chosenDepth;
 
                 if (placed)
                 {
+                    int lotId = ++nextLotId;
                     Vector2 back2D = -facade2D;
+                    // Store facade2D (pointing toward street) as V so -V consistently encodes rear direction.
                     occ.AddRect(
                         f2 + back2D * (chosenDepth * 0.5f),
                         tangent2D, DefaultLotWidth * 0.5f,
-                        back2D, chosenDepth * 0.5f);
+                        facade2D, chosenDepth * 0.5f,
+                        OccupancyZoneKind.Lot, currentRowId, lotId);
 
                     currentRow.Add(new PlannedLot
                     {
@@ -354,25 +370,26 @@ namespace Project.Geometry.Core.Buildings
                         FacadeDir = facadeDir,
                         Depth = chosenDepth,
                         Width = DefaultLotWidth,
-                        Seed = lotHash
+                        Seed = lotHash,
+                        LotId = lotId
                     });
                 }
                 else
                 {
                     if (pocketGreenSpots != null &&
-                        !occ.IsLotOccupied(f2, tangent2D, facade2D, 2.4f, PocketGreenMinDepth) &&
+                        !occ.IsLotOccupied(f2, tangent2D, facade2D, 2.4f, PocketGreenMinDepth, enforceClearance: false) &&
                         clearance.LimitDepth(f2, tangent2D, facade2D, 2.4f, PocketGreenMinDepth) >= PocketGreenMinDepth)
                     {
                         Vector2 back2D = -facade2D;
                         Vector2 spot = f2 + back2D * (PocketGreenMinDepth * 0.65f);
-                        occ.AddRect(spot, tangent2D, 1.5f, back2D, 1.3f);
+                        occ.AddRect(spot, tangent2D, 1.5f, facade2D, 1.3f, OccupancyZoneKind.PocketGreen);
                         pocketGreenSpots.Add(new Vector3(spot.x, 0f, spot.y));
                     }
-                    FlushCurrentRow();
+                    FlushCurrentRow(ref nextRowId);
                 }
             }
 
-            FlushCurrentRow();
+            FlushCurrentRow(ref nextRowId);
         }
 
         private static void ExpandRoadsideLotsInward(
@@ -390,7 +407,8 @@ namespace Project.Geometry.Core.Buildings
                 bool anyExpanded = false;
                 for (int r = 0; r < roadsideRows.Count; r++)
                 {
-                    var lots = roadsideRows[r].Lots;
+                    var row = roadsideRows[r];
+                    var lots = row.Lots;
                     if (lots == null) continue;
 
                     for (int i = 0; i < lots.Count; i++)
@@ -410,10 +428,14 @@ namespace Project.Geometry.Core.Buildings
                         // Measure from the original facade: a boundary that touched just one rear corner
                         // in the last wave must still stop us, even if the new strip starts on that boundary.
                         float extra = clearance.LimitDepth(f2, tangent2D, facade2D, lot.Width + EavesSideClearance * 2f, lot.Depth + step) - lot.Depth;
-                        if (extra < 0.01f || occ.IsLotOccupied(stripStart, tangent2D, facade2D, lot.Width, extra))
+                        if (extra < 0.01f || occ.IsLotOccupied(stripStart, tangent2D, facade2D, lot.Width, extra, row.RowId, lot.LotId))
                             continue;
 
-                        occ.AddRect(stripStart + back2D * (extra * 0.5f), tangent2D, lot.Width * 0.5f, back2D, extra * 0.5f);
+                        occ.AddRect(
+                            stripStart + back2D * (extra * 0.5f),
+                            tangent2D, lot.Width * 0.5f,
+                            facade2D, extra * 0.5f,
+                            OccupancyZoneKind.Lot, row.RowId, lot.LotId);
                         lot.Depth += extra;
                         lots[i] = lot;
                         anyExpanded = true;

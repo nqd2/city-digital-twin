@@ -25,6 +25,7 @@ namespace Project.Geometry.Core.Common
         public MeshBlueprint Sidewalk;
         public MeshBlueprint Kerb;
         public MeshBlueprint CornerApron;
+        public MeshBlueprint ElevatedViaducts;
 
         public MeshBlueprint Lod1RoadProxy;
         public MeshBlueprint Lod1BuildingProxy;
@@ -66,6 +67,7 @@ namespace Project.Geometry.Core.Common
             Accum(Sidewalk);
             Accum(Kerb);
             Accum(CornerApron);
+            Accum(ElevatedViaducts);
             Accum(Lod1RoadProxy);
             Accum(Lod1BuildingProxy);
             Accum(WaterLakes);

@@ -149,6 +149,15 @@ namespace Project.Geometry.Core.Common
                 }
                 if (!sw.Kerb.IsEmpty) set.Kerb = sw.Kerb;
                 if (!sw.CornerApron.IsEmpty) set.CornerApron = sw.CornerApron;
+
+                // 3b. Elevated concrete viaduct superstructure (box girder, parapets, T-piers)
+                cancellationToken.ThrowIfCancellationRequested();
+                MeshBlueprint viaducts = ElevatedViaductBuilder.Build(
+                    owned.Segments, context, taperSolver,
+                    spacing: DefaultMeshSpacing,
+                    layerElevationStep: LayerElevationStep,
+                    includePiers: true);
+                if (viaducts != null && !viaducts.IsEmpty) set.ElevatedViaducts = viaducts;
             }
 
             // 4. Water & Land areas
@@ -203,10 +212,50 @@ namespace Project.Geometry.Core.Common
         private static StreetLotPlanResult PlanLots(RoadNetworkData context, BuildingClearanceMap clearance,
             float minX, float maxX, float minZ, float maxZ)
         {
-            // Neighbours compete for space before facade ownership is applied. Keep a full lot of padding.
-            const float pad = StreetLotPlanner.MaxExpandedLotDepth + 5f;
+            // Neighbours compete for space before facade ownership is applied. Keep symmetric two-sided expansion padding,
+            // then drop out-of-chunk rows/spots while keeping any seam-straddling row intact for deterministic picking.
+            const float pad = StreetLotPlanner.MaxExpandedLotDepth * 2f + 8f;
             var bounds = Rect.MinMaxRect(minX - pad, minZ - pad, maxX + pad, maxZ + pad);
-            return StreetLotPlanner.Plan(context, true, clearance: clearance, bounds: bounds);
+            StreetLotPlanResult plan = StreetLotPlanner.Plan(context, true, clearance: clearance, bounds: bounds);
+            FilterStreetLotsToChunk(plan, minX, maxX, minZ, maxZ);
+            return plan;
+        }
+
+        private static void FilterStreetLotsToChunk(
+            StreetLotPlanResult plan, float minX, float maxX, float minZ, float maxZ)
+        {
+            if (plan == null) return;
+
+            for (int r = plan.RoadsideRows.Count - 1; r >= 0; r--)
+            {
+                var lots = plan.RoadsideRows[r]?.Lots;
+                bool hasOwnedLot = false;
+                if (lots != null)
+                {
+                    for (int i = 0; i < lots.Count; i++)
+                    {
+                        Vector3 p = lots[i].FacadePos;
+                        if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ)
+                        {
+                            hasOwnedLot = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasOwnedLot)
+                {
+                    plan.RoadsideRows.RemoveAt(r);
+                }
+            }
+
+            for (int i = plan.PocketGreenSpots.Count - 1; i >= 0; i--)
+            {
+                Vector3 p = plan.PocketGreenSpots[i];
+                if (p.x < minX || p.x >= maxX || p.z < minZ || p.z >= maxZ)
+                {
+                    plan.PocketGreenSpots.RemoveAt(i);
+                }
+            }
         }
 
         public static ChunkBlueprintSet BuildLod1(
@@ -231,6 +280,15 @@ namespace Project.Geometry.Core.Common
             {
                 MeshBlueprint roadProxy = Lod1RoadRibbonBuilder.BuildBatchedRibbon(owned.Segments, contextSegments: context.Segments);
                 if (!roadProxy.IsEmpty) set.Lod1RoadProxy = roadProxy;
+
+                MeshBlueprint viaducts = ElevatedViaductBuilder.Build(
+                    owned.Segments, context, taperSolver: null,
+                    spacing: 14.0f,
+                    layerElevationStep: LayerElevationStep,
+                    includePiers: true,
+                    meshName: "LOD1_ElevatedViaducts_Proxy",
+                    emitTopUnderSlab: false);
+                if (viaducts != null && !viaducts.IsEmpty) set.ElevatedViaducts = viaducts;
             }
 
             cancellationToken.ThrowIfCancellationRequested();

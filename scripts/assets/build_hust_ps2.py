@@ -20,9 +20,10 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import shutil
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 try:
     import bmesh
@@ -40,6 +41,29 @@ except ModuleNotFoundError:
     HAS_PIL = False
 
 ATLAS_SZ = 512
+
+CLIPS = {
+    "Idle": "Idle_Loop",
+    "Walk": "Walk_Loop",
+    "Run": "Jog_Fwd_Loop",
+    "Jump": "Jump_Start",
+    "HitStumble": "Hit_Chest",
+}
+
+
+def _default_motion() -> Path:
+    candidates = [
+        Path(os.environ["PS2_STORY_SHORTS_DIR"]) / "assets/animations/UAL1_Standard.glb"
+        if "PS2_STORY_SHORTS_DIR" in os.environ
+        else None,
+        Path.home() / ".cache/tech-talk-tiktok-assets/ps2-story-shorts/animations/UAL1_Standard.glb",
+        Path.home() / ".cache/tech-talk-tiktok-assets/blender-story-shorts/animations/UAL1_Standard.glb",
+        Path.home() / ".gemini/config/plugins/tech-talk-tiktok/skills/ps2-story-shorts/assets/animations/UAL1_Standard.glb",
+    ]
+    for c in candidates:
+        if c and c.exists():
+            return c
+    return candidates[-1]
 
 # Clean non-bleeding atlas regions (PIL top-down pixels)
 RECT_SHIRT_FRONT = (0, 0, 176, 176)
@@ -351,11 +375,11 @@ def build_hust_ps2_mesh(atlas_png: Path):
         sh_c = Vector((s * 0.168, 0.006, 1.332))
         loop_idx = [(3, 2), (4, 2), (5, 2), (5, 3), (5, 4), (4, 4), (3, 4), (3, 3)]
         for idx, (rk, ri) in enumerate(loop_idx):
-            vid = t_vrings[rk][ri if s > 0 else (ri + 6) % 12]
+            vid = t_vrings[rk][ri if s > 0 else (12 - ri) % 12]
             # Order: 0=front-bot, 1=front-mid, 2=front-top, 3=top, 4=back-top, 5=back-mid, 6=back-bot, 7=bot
-            ang = -3 * math.pi / 4 - idx * math.tau / 8  # clockwise matching outward normal
-            ty = -math.cos(ang) * 0.068
-            tz = math.sin(ang) * 0.072
+            ang = -3 * math.pi / 4 - idx * math.tau / 8
+            ty = math.cos(ang) * 0.068  # -Y front for idx=0..2, +Y back for idx=4..6
+            tz = math.sin(ang) * 0.072  # -Z bottom for idx=0,6,7, +Z top for idx=2..4
             tx = sh_c.x + s * (0.006 * math.cos(ang) ** 2 - 0.012 * max(0.0, math.sin(ang)))
             pm.verts[vid] = pm.verts[vid].lerp(Vector((tx, sh_c.y + ty, sh_c.z + tz)), 0.72)
 
@@ -398,7 +422,7 @@ def build_hust_ps2_mesh(atlas_png: Path):
     # 2. SEAMLESS ARMS (extruded DIRECTLY from the 8-vertex torso armhole — ZERO floating shoulder step!)
     for s in (1.0, -1.0):
         hole_pairs = [(3, 2), (4, 2), (5, 2), (5, 3), (5, 4), (4, 4), (3, 4), (3, 3)]
-        edge_v = [t_vrings[rk][ri if s > 0 else (ri + 6) % 12] for rk, ri in hole_pairs]
+        edge_v = [t_vrings[rk][ri if s > 0 else (12 - ri) % 12] for rk, ri in hole_pairs]
         # Match exact winding outward along arm axis (+X for Left, -X for Right)
         sh = Vector((s * 0.172, 0.006, 1.335))
         dvec = Vector((s * 0.72, 0.0, -0.69)).normalized()
@@ -433,12 +457,11 @@ def build_hust_ps2_mesh(atlas_png: Path):
                 ua = uu0 + (uu1 - uu0) * (i / n)
                 ub = uu0 + (uu1 - uu0) * ((i + 1) / n)
                 q = [r0[i], r0[j], r1[j], r1[i]]
-                nrm = (pm.verts[q[1]] - pm.verts[q[0]]).cross(pm.verts[q[2]] - pm.verts[q[0]])
-                cen = (pm.verts[q[0]] + pm.verts[q[2]]) * 0.5 - sh
-                radial = cen - dvec * cen.dot(dvec)
-                if nrm.dot(radial) < 0:
+                uvs = [(ua, va), (ub, va), (ub, vb), (ua, vb)]
+                if s > 0:
                     q.reverse()
-                pm.f(q, [(ua, va), (ub, va), (ub, vb), (ua, vb)])
+                    uvs.reverse()
+                pm.f(q, uvs)
 
         prev = edge_v
         # Short sleeve extruded smoothly from torso socket -> cuff
@@ -571,11 +594,11 @@ def build_hust_ps2_mesh(atlas_png: Path):
 
     # 5. CHUNKY AUTHENTIC PS2 HAIR CAP (NO red seam bleed, NO bald crown, flat swept bangs!)
     hair_rings = [
-        [(x * 1.07, y * 1.07 + 0.008, z + 0.006) for x, y, z in h_rings[3]],
-        [(x * 1.11, y * 1.11 + 0.006, z + 0.010) for x, y, z in h_rings[4]],
-        [(x * 1.13, y * 1.12 + 0.004, z + 0.016) for x, y, z in h_rings[5]],
-        [(x * 1.14, y * 1.12 + 0.002, z + 0.022) for x, y, z in h_rings[6]],
-        [(x * 1.10, y * 1.08, z + 0.026) for x, y, z in h_rings[7]],
+        [(x * 1.07, y * 1.07 + 0.008, z + 0.004) for x, y, z in h_rings[3]],
+        [(x * 1.11, y * 1.11 + 0.006, z + 0.006) for x, y, z in h_rings[4]],
+        [(x * 1.13, y * 1.12 + 0.004, z + 0.009) for x, y, z in h_rings[5]],
+        [(x * 1.14, y * 1.12 + 0.002, z + 0.011) for x, y, z in h_rings[6]],
+        [(x * 1.10, y * 1.08, z + 0.010) for x, y, z in h_rings[7]],
     ]
     for ri, r in enumerate(hair_rings):
         for si in range(n_h):
@@ -600,10 +623,24 @@ def build_hust_ps2_mesh(atlas_png: Path):
         ((-0.086, -0.062, 1.682), (-0.088, -0.012, 1.682), (-0.085, -0.008, 1.622), (-0.082, -0.036, 1.632)),
         ((0.088, -0.012, 1.682), (0.086, -0.062, 1.682), (0.082, -0.036, 1.632), (0.085, -0.008, 1.622)),
     ]
+    head_c = Vector((0.0, 0.0, 1.65))
     for tl, tr, br, bl in bang_plates:
-        pm.f([pm.v(tl), pm.v(tr), pm.v(br), pm.v(bl)], [(hu0, hv1), (hu1, hv1), (hu1, hv0), (hu0, hv0)])
-        v_back = [pm.v((p[0] * 0.93, p[1] + 0.014, p[2])) for p in (tl, bl, br, tr)]
-        pm.f(v_back, [(hu0, hv1), (hu0, hv0), (hu1, hv0), (hu1, hv1)])
+        f_q = [pm.v(tl), pm.v(tr), pm.v(br), pm.v(bl)]
+        f_uv = [(hu0, hv1), (hu1, hv1), (hu1, hv0), (hu0, hv0)]
+        f_n = (pm.verts[f_q[1]] - pm.verts[f_q[0]]).cross(pm.verts[f_q[2]] - pm.verts[f_q[0]])
+        f_cen = sum((pm.verts[k] for k in f_q), Vector()) * 0.25
+        if f_n.dot(f_cen - head_c) < 0:
+            f_q.reverse()
+            f_uv.reverse()
+        pm.f(f_q, f_uv)
+        b_q = [pm.v((p[0] * 0.93, p[1] + 0.014, p[2])) for p in (tl, bl, br, tr)]
+        b_uv = [(hu0, hv1), (hu0, hv0), (hu1, hv0), (hu1, hv1)]
+        b_n = (pm.verts[b_q[1]] - pm.verts[b_q[0]]).cross(pm.verts[b_q[2]] - pm.verts[b_q[0]])
+        b_cen = sum((pm.verts[k] for k in b_q), Vector()) * 0.25
+        if b_n.dot(b_cen - head_c) > 0:
+            b_q.reverse()
+            b_uv.reverse()
+        pm.f(b_q, b_uv)
 
     # 6. PELVIS (plain navy tucked smoothly into shirt hem) + TRACK PANTS + SNEAKERS
     pu0, pv0, pu1, pv1 = _rect_uv(RECT_PANTS, pad=1.0)
@@ -685,8 +722,12 @@ def build_hust_ps2_mesh(atlas_png: Path):
 
     bm = bmesh.new()
     bm.from_mesh(mesh)
+    loose = [v for v in bm.verts if not v.link_faces]
+    if loose:
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-    # Ensure both arm & sleeve shells point radially OUTWARD from each arm axis (so lighting & wireframe match symmetrically)
+    # Ensure closed/open cylindrical arm & sleeve shells point radially OUTWARD from each arm axis
+    # (skip cuff lip faces whose normal runs nearly parallel to the arm axis d_o)
     for f in bm.faces:
         c = f.calc_center_median()
         if abs(c.x) > 0.175 and 0.72 < c.z < 1.41:
@@ -696,15 +737,18 @@ def build_hust_ps2_mesh(atlas_png: Path):
             rel = c - sh_o
             if rel.dot(d_o) > 0.01:
                 rad = rel - d_o * rel.dot(d_o)
-                if rad.length > 0.005 and f.normal.dot(rad) < 0:
-                    f.normal_flip()
+                if rad.length > 0.005:
+                    rad_dir = rad.normalized()
+                    dot_r = f.normal.dot(rad_dir)
+                    if abs(dot_r) > 0.35 and dot_r < 0:
+                        f.normal_flip()
     for e in bm.edges:
         e.smooth = e.calc_face_angle(0.0) < math.radians(68)
     bm.to_mesh(mesh)
     bm.free()
     mesh.update()
 
-    mat = bpy.data.materials.new("M_HUST_PS2")
+    mat = bpy.data.materials.new("M_Protagonist_HUST")
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = nodes.get("Principled BSDF")
@@ -730,7 +774,7 @@ def build_hust_ps2_mesh(atlas_png: Path):
 # ==============================================================================
 def make_ps2_rig():
     data = bpy.data.armatures.new("HUST_PS2_Arm")
-    rig = bpy.data.objects.new("Char_HUST_PS2", data)
+    rig = bpy.data.objects.new("Char_Protagonist_VN", data)
     bpy.context.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
@@ -818,9 +862,20 @@ def bind_ps2_weights(rig, body):
     body.modifiers[0].use_deform_preserve_volume = False
 
 
-def retarget_run_preview(rig, motion_path: Path):
-    if not motion_path.exists():
-        return None
+def rest_pose(rig):
+    if rig.animation_data:
+        rig.animation_data.action = None
+    for b in rig.pose.bones:
+        b.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+
+
+def retarget_all_clips(rig, motion_path: Path) -> Dict[str, "bpy.types.Action"]:
+    """Retarget all 5 full locomotion clips from UAL1_Standard.glb onto the PS2 rig."""
+    if not motion_path or not motion_path.exists():
+        raise FileNotFoundError(f"Motion library not found: {motion_path}")
+
+    scene = bpy.context.scene
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(motion_path))
     imported = set(bpy.data.objects) - before
@@ -828,32 +883,197 @@ def retarget_run_preview(rig, motion_path: Path):
     for o in imported:
         if o.type == "MESH":
             o.hide_set(True)
-    mapping = {"Hips": "pelvis", "Spine": "spine_01", "Spine1": "spine_02", "Spine2": "spine_03", "Neck": "neck_01", "Head": "Head"}
+
+    # Arm rest angle matches build_hust_ps2_mesh's dvec = (s*0.72, 0, -0.69)
+    arm_rest_rad = math.atan2(0.69, 0.72)
+    mapping = {
+        "Hips": "pelvis",
+        "Spine": "spine_01",
+        "Spine1": "spine_02",
+        "Spine2": "spine_03",
+        "Neck": "neck_01",
+        "Head": "Head",
+    }
     offsets = {}
     for s, side in ((1, "Left"), (-1, "Right")):
-        for dst, src_n in (("Shoulder", "clavicle"), ("Arm", "upperarm"), ("ForeArm", "lowerarm"), ("Hand", "hand"),
-                           ("UpLeg", "thigh"), ("Leg", "calf"), ("Foot", "foot"), ("ToeBase", "ball")):
+        for dst, src_n in (
+            ("Shoulder", "clavicle"),
+            ("Arm", "upperarm"),
+            ("ForeArm", "lowerarm"),
+            ("Hand", "hand"),
+            ("UpLeg", "thigh"),
+            ("Leg", "calf"),
+            ("Foot", "foot"),
+            ("ToeBase", "ball"),
+        ):
             mapping[side + dst] = src_n + ("_l" if s == 1 else "_r")
             if dst in ("Arm", "ForeArm", "Hand"):
-                offsets[side + dst] = Quaternion((0, 1, 0), -s * math.radians(44))
+                offsets[side + dst] = Quaternion((0, 1, 0), -s * arm_rest_rad)
+
     rest = {b.name: b.matrix_local.to_quaternion() for b in rig.data.bones}
     srest = {b.name: (src.matrix_world @ b.matrix_local).to_quaternion().inverted() for b in src.data.bones}
-    src.animation_data.action = bpy.data.actions["Jog_Fwd_Loop"]
-    rig.animation_data_create().action = None
-    act = bpy.data.actions.new("Run")
-    rig.animation_data.action = act
-    bpy.context.scene.frame_set(23)
-    pose_q = {}
-    for b in rig.pose.bones:
-        sn = mapping[b.name]
-        motion = (src.matrix_world @ src.pose.bones[sn].matrix).to_quaternion() @ srest[sn]
-        pose_q[b.name] = motion @ offsets.get(b.name, Quaternion()) @ rest[b.name]
-        local = (rest[b.name].inverted() @ rest[b.parent.name] @ pose_q[b.parent.name].inverted() @ pose_q[b.name]) if b.parent else (rest[b.name].inverted() @ pose_q[b.name])
-        b.rotation_quaternion = local
-        b.keyframe_insert("rotation_quaternion", frame=23, group=b.name)
+    base = src.matrix_world @ src.data.bones["pelvis"].head_local
+    hip_scale = rig.data.bones["Hips"].head_local.z / max(0.1, base.z)
+
+    mesh_obj = next(o for o in rig.children if o.type == "MESH")
+    soles = [v.index for v in mesh_obj.data.vertices if v.co.z < 0.025]
+
+    actions: Dict[str, "bpy.types.Action"] = {}
+    for name, take in CLIPS.items():
+        if take not in bpy.data.actions:
+            raise KeyError(f"Expected action '{take}' not found in {motion_path}")
+        src.animation_data.action = bpy.data.actions[take]
+        duration = round(src.animation_data.action.frame_range[1])
+        rig.animation_data_create().action = None
+        previous = {}
+        for f in range(duration + 1):
+            scene.frame_set(f)
+            pose_q = {}
+            for b in rig.pose.bones:
+                key = b.name
+                source = mapping[key]
+                motion = (src.matrix_world @ src.pose.bones[source].matrix).to_quaternion() @ srest[source]
+                # Keep short sleeves clear of ribs when arms lower
+                if key.endswith(("Arm", "Hand")):
+                    sign = 1 if key.startswith("Left") else -1
+                    lift = {"Run": 0.11, "Jump": 0.24}.get(name, 0.18)
+                    motion = Quaternion((0, 1, 0), -sign * lift) @ motion
+                    if name == "Run":
+                        swing = src.pose.bones["lowerarm_" + ("l" if sign > 0 else "r")].head
+                        lead = max(0.0, min(1.0, 0.5 - 3.2 * (src.matrix_world @ swing).y))
+                        pitch = (
+                            (0.94 - 1.43 * lead)
+                            if key.endswith(("LeftArm", "RightArm"))
+                            else (-0.60 - 1.44 * lead)
+                        )
+                        side_aim = 0.36 * sign if key.endswith(("LeftArm", "RightArm")) else -0.065 * sign
+                        aim = Vector((side_aim, math.sin(pitch), -math.cos(pitch))).normalized()
+                        align = (motion @ Vector((sign, 0, 0))).rotation_difference(aim)
+                        motion = Quaternion().slerp(align, 0.86) @ motion
+                if name in ("Run", "Jump") and key.endswith("UpLeg"):
+                    forward = -(motion @ Vector((0, 0, -1))).y
+                    motion = Quaternion((1, 0, 0), max(0.0, forward - 0.72) * 0.85) @ motion
+                if (
+                    name in ("Run", "Jump")
+                    and key.endswith(("Leg", "Foot", "ToeBase"))
+                    and not key.endswith("UpLeg")
+                ):
+                    leg = "Left" if key.startswith("Left") else "Right"
+                    upper = pose_q[leg + "UpLeg"] @ rest[leg + "UpLeg"].inverted()
+                    lower_name = mapping[leg + "Leg"]
+                    lower = (src.matrix_world @ src.pose.bones[lower_name].matrix).to_quaternion() @ srest[lower_name]
+                    flex = (upper @ Vector((0, 0, -1))).angle(lower @ Vector((0, 0, -1)))
+                    if flex > 1.53:
+                        if name == "Jump":
+                            axis = (lower @ Vector((0, 0, -1))).cross(upper @ Vector((0, 0, -1)))
+                            if axis.length > 1e-6:
+                                motion = Quaternion(axis.normalized(), flex - 1.53) @ motion
+                        else:
+                            motion = Quaternion((1, 0, 0), -(flex - 1.53) * 0.94) @ motion
+                if name == "Jump" and key in ("Neck", "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"):
+                    parent_b = "Spine2" if key == "Neck" else ("LeftLeg" if key.startswith("Left") else "RightLeg")
+                    inherit = pose_q[parent_b] @ rest[parent_b].inverted()
+                    motion = motion.slerp(inherit, (0.55 if key == "Neck" else 0.35) * max(0.0, 1.0 - f / 4.0))
+
+                pose_q[key] = motion @ offsets.get(key, Quaternion()) @ rest[key]
+                if b.parent:
+                    p = b.parent.name
+                    local = rest[key].inverted() @ rest[p] @ pose_q[p].inverted() @ pose_q[key]
+                else:
+                    local = rest[key].inverted() @ pose_q[key]
+                    dp = (src.matrix_world @ src.pose.bones[source].head - base) * hip_scale
+                    b.location = rest[key].inverted() @ dp
+                    b.keyframe_insert("location", frame=f, group=key)
+                if key in previous and previous[key].dot(local) < 0:
+                    local.negate()
+                previous[key] = local.copy()
+                b.rotation_quaternion = local
+                b.keyframe_insert("rotation_quaternion", frame=f, group=key)
+
+        act = rig.animation_data.action
+        # Foot-plant floor correction: grounded clips stay on Z=0, airborne clips never sink below Z=0
+        for f in range(duration + 1):
+            scene.frame_set(f)
+            points = mesh_obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices
+            floor = min(points[i].co.z for i in soles)
+            if floor < 0.0 or name in ("Idle", "Walk", "HitStumble"):
+                hips = rig.pose.bones["Hips"]
+                hips.location += rest["Hips"].inverted() @ Vector((0, 0, -floor))
+                hips.keyframe_insert("location", frame=f, group="Hips")
+        act.name = name
+        act.use_fake_user = True
+        actions[name] = act
+        print(f"[PS2-HUST] Retargeted clip '{name}' <- '{take}' (frames 0..{duration})")
+
     for o in imported:
         bpy.data.objects.remove(o, do_unlink=True)
-    return act
+    for act in list(bpy.data.actions):
+        if act not in actions.values():
+            bpy.data.actions.remove(act, do_unlink=True)
+    for coll in list(bpy.data.collections):
+        if not coll.all_objects:
+            bpy.data.collections.remove(coll)
+    rest_pose(rig)
+    return actions
+
+
+def retarget_run_preview(rig, motion_path: Path):
+    if not motion_path or not motion_path.exists():
+        return None
+    actions = retarget_all_clips(rig, motion_path)
+    return actions.get("Run")
+
+
+def export_unity(rig, body, actions: Dict[str, "bpy.types.Action"], atlas_png: Path):
+    """Export single-material PS2 HUST protagonist FBX + atlas into UnityProject/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    protag_root = repo_root / "UnityProject/Assets/Project/Hanoi/Protagonist"
+    model_fbx = protag_root / "Models/Char_Protagonist_VN.fbx"
+    tex_png = protag_root / "Textures/Char_Protagonist_HUST.png"
+    model_fbx.parent.mkdir(parents=True, exist_ok=True)
+    tex_png.parent.mkdir(parents=True, exist_ok=True)
+
+    # Guarantee single material named M_Protagonist_HUST mapped to atlas_png
+    assert len(body.data.materials) == 1, f"Expected 1 material, found {len(body.data.materials)}"
+    body.data.materials[0].name = "M_Protagonist_HUST"
+    for poly in body.data.polygons:
+        poly.material_index = 0
+
+    rest_pose(rig)
+    ad = rig.animation_data_create()
+    for tr in list(ad.nla_tracks):
+        ad.nla_tracks.remove(tr)
+    for name, act in actions.items():
+        tr = ad.nla_tracks.new()
+        tr.name = name
+        tr.strips.new(name, 0, act)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.fbx(
+        filepath=str(model_fbx),
+        use_selection=True,
+        object_types={"ARMATURE", "MESH"},
+        axis_forward="-Z",
+        axis_up="Y",
+        apply_scale_options="FBX_SCALE_ALL",
+        add_leaf_bones=False,
+        bake_anim=True,
+        bake_anim_use_nla_strips=True,
+        bake_anim_use_all_actions=False,
+        bake_anim_simplify_factor=0.12,
+        mesh_smooth_type="FACE",
+        path_mode="STRIP",
+    )
+    shutil.copyfile(atlas_png, tex_png)
+
+    for tr in list(ad.nla_tracks):
+        ad.nla_tracks.remove(tr)
+    rest_pose(rig)
+    print(f"[PS2-HUST] Exported Unity FBX: {model_fbx}")
+    print(f"[PS2-HUST] Copied Unity atlas: {tex_png}")
 
 
 def setup_ps2_studio(scene):
@@ -997,8 +1217,10 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("art/HUST_PS2"))
     parser.add_argument("--face", type=Path, default=None)
     parser.add_argument("--atlas", type=Path, default=None)
+    parser.add_argument("--motion", type=Path, default=_default_motion())
     parser.add_argument("--atlas-only", action="store_true")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--unity", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -1012,11 +1234,13 @@ def main():
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    scene.render.fps = 30
     body = build_hust_ps2_mesh(atlas_png)
     rig = make_ps2_rig()
     bind_ps2_weights(rig, body)
-    motion = Path.home() / ".cache/tech-talk-tiktok-assets/ps2-story-shorts/animations/UAL1_Standard.glb"
-    retarget_run_preview(rig, motion)
+    actions = retarget_all_clips(rig, args.motion)
+    if args.unity:
+        export_unity(rig, body, actions, atlas_png)
     cam = setup_ps2_studio(scene)
     bpy.ops.wm.save_as_mainfile(filepath=str(args.out / "HUST_Student_PS2.blend"), compress=True)
     if args.render:
